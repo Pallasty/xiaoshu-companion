@@ -72,6 +72,10 @@
           <input type="checkbox" id="cloudLookupCheck" checked />
           允许云端多轮查证（GitHub/知识库）
         </label>
+        <label class="mode-check" style="margin-left: 0;">
+          <input type="checkbox" id="voiceprintCheck" />
+          启用本地声纹识别（需家长授权，仅存本机）
+        </label>
       </div>
       <form class="text-test-form" id="textForm">
         <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
@@ -97,6 +101,12 @@
           </select>
           <button type="submit">添加</button>
         </form>
+        <div class="drawer-row">
+          <span class="meta-line" id="voiceprintStatusLine">本地声纹：未开启</span>
+          <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
+          <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清当前声纹</button>
+          <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+        </div>
         <div class="drawer-row">
           <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
           <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>

@@ -25,10 +25,12 @@ from .ab_bridge import (
 )
 from .asr import LocalAsrEngine
 from .config import SETTINGS
+from .game_context import GameContext, normalize_game_context
 from .household_store import HouseholdStore, MemberProfile
 from .onkyo_eiscp import OnkyoEiscpClient
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
+from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
 
 logging.basicConfig(
@@ -47,6 +49,7 @@ class ParentControls:
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
     onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
+    voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +59,7 @@ class ParentControls:
             "onkyo_l1_enabled": self.onkyo_l1_enabled,
             "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
             "cloud_lookup_enabled": self.cloud_lookup_enabled,
+            "voiceprint_enabled": self.voiceprint_enabled,
             "cloud_turn_budget": self.cloud_turn_budget,
         }
 
@@ -104,6 +108,7 @@ class SessionRecord:
     history: list[dict[str, str]] = field(default_factory=list)
     last_reply: str = ""
     last_emotion: str = "happy"
+    game_context: GameContext | None = None
     active_task: asyncio.Task[None] | None = None
 
 
@@ -113,6 +118,7 @@ class CompanionRuntime:
     def __init__(self) -> None:
         self.asr = LocalAsrEngine()
         self.tts = LocalMandarinTtsEngine()
+        self.speaker_id = LocalSpeakerIdEngine()
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
         self.onkyo = OnkyoEiscpClient()
@@ -135,8 +141,8 @@ class CompanionRuntime:
         self.started_at = time.time()
 
     async def warmup(self) -> None:
-        logger.info("Warming up local ASR and Kokoro Mandarin TTS...")
-        await asyncio.gather(self.asr.warmup(), self.tts.warmup())
+        logger.info("Warming up local ASR, speaker ID, and Kokoro Mandarin TTS...")
+        await asyncio.gather(self.asr.warmup(), self.tts.warmup(), self.speaker_id.warmup())
         ab_status = await self.ab.get_status()
         fast_ok = await self.router.check_fast_llm_health()
         logger.info(
@@ -458,6 +464,76 @@ async def reject_household_proposal(proposal_id: int):
     return JSONResponse({"ok": True, "proposal": prop.to_dict()})
 
 
+@app.get("/api/household/voiceprints")
+async def get_household_voiceprints():
+    """Local-only voiceprint status and per-member enrolled sample counts."""
+    return JSONResponse(
+        {
+            "ok": True,
+            "voiceprint_enabled": RUNTIME.controls.voiceprint_enabled,
+            "model_ready": RUNTIME.speaker_id.is_model_present(),
+            "counts": RUNTIME.store.voiceprint_counts(),
+        }
+    )
+
+
+@app.post("/api/household/voiceprints/enroll")
+async def enroll_household_voiceprint(payload: dict[str, Any] = Body(...)):
+    """Enroll a local-only speaker embedding vector for a member (raw audio is discarded)."""
+    if not RUNTIME.controls.voiceprint_enabled and not bool(payload.get("consent")):
+        return JSONResponse(
+            {"ok": False, "error": "请先在家长面板开启本地声纹识别授权开关"},
+            status_code=403,
+        )
+    member_id = str(payload.get("member_id") or "").strip()
+    member = RUNTIME.store.get_member(member_id)
+    if member is None:
+        return JSONResponse({"ok": False, "error": "member not found"}, status_code=404)
+    b64 = str(payload.get("audio_b64") or "")
+    mime = str(payload.get("mime_type") or "audio/wav")
+    if not b64:
+        return JSONResponse({"ok": False, "error": "audio_b64 is required"}, status_code=400)
+    try:
+        audio_bytes = base64.b64decode(b64)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid base64 audio"}, status_code=400)
+
+    try:
+        vec, dur_s, elapsed_ms = await RUNTIME.speaker_id.extract_embedding(audio_bytes, mime_type=mime)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"voiceprint extraction failed: {exc}"}, status_code=500)
+    if vec is None:
+        return JSONResponse(
+            {"ok": False, "error": f"录音太短（{dur_s:.2f}s），请清晰说满 1 到 3 秒再录入"},
+            status_code=400,
+        )
+    vp_id = RUNTIME.store.add_voiceprint(member.member_id, vec)
+    return JSONResponse(
+        {
+            "ok": True,
+            "voiceprint_id": vp_id,
+            "member_id": member.member_id,
+            "duration_s": round(dur_s, 2),
+            "elapsed_ms": elapsed_ms,
+            "counts": RUNTIME.store.voiceprint_counts(),
+        }
+    )
+
+
+@app.delete("/api/household/voiceprints")
+async def clear_household_voiceprints(member_id: str | None = None):
+    """Revoke/delete local voiceprint vectors for one member or all members."""
+    deleted = RUNTIME.store.clear_voiceprints(member_id=member_id or None)
+    return JSONResponse(
+        {
+            "ok": True,
+            "deleted": deleted,
+            "member_id": member_id or None,
+            "counts": RUNTIME.store.voiceprint_counts(),
+        }
+    )
+
+
 @app.get("/api/parent/status")
 async def parent_status():
     """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, household members, and turn summaries."""
@@ -493,6 +569,7 @@ async def parent_status():
                     "tts_speed": round(s.tts_speed, 2),
                     "turns": s.turn_seq,
                     "context_turns": len(s.history) // 2,
+                    "game_context": s.game_context.to_dict() if s.game_context else None,
                     "last_active_s_ago": int(time.time() - s.last_active_at),
                 }
                 for s in RUNTIME.sessions.values()
@@ -514,6 +591,8 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
         RUNTIME.controls.onkyo_ducking_enabled = bool(payload["onkyo_ducking_enabled"])
     if "cloud_lookup_enabled" in payload:
         RUNTIME.controls.cloud_lookup_enabled = bool(payload["cloud_lookup_enabled"])
+    if "voiceprint_enabled" in payload:
+        RUNTIME.controls.voiceprint_enabled = bool(payload["voiceprint_enabled"])
     if "cloud_turn_budget" in payload:
         try:
             budget = int(payload["cloud_turn_budget"])
@@ -544,36 +623,71 @@ async def _stream_tts_reply(
     chunks = split_sentences_for_tts(text)
     if not chunks:
         return
-    session.state = "speaking"
-    await _send_json(ws, {"type": "state", "state": "speaking", "emotion": emotion, "turn_id": turn_id})
 
-    for idx, chunk in enumerate(chunks):
+    voice = session.voice
+    speed = session.tts_speed
+    speaking_announced = False
+    next_task: asyncio.Task[tuple[bytes, int]] | None = None
+
+    try:
         if session.turn_seq != turn_id:
             return
-        try:
-            wav_bytes, tts_ms = await RUNTIME.tts.synthesize(
-                chunk,
-                voice=session.voice,
-                speed=session.tts_speed,
-            )
-            RUNTIME.meter.tts_samples_ms.append(tts_ms)
-        except Exception as exc:
-            logger.warning("TTS synthesis failed for chunk %r: %s", chunk, exc)
-            continue
-        if session.turn_seq != turn_id:
-            return
-        await _send_json(
-            ws,
-            {
-                "type": "audio_chunk",
-                "turn_id": turn_id,
-                "seq": idx,
-                "total": len(chunks),
-                "text": chunk,
-                "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
-                "elapsed_ms": tts_ms,
-            },
+        next_task = asyncio.create_task(
+            RUNTIME.tts.synthesize(chunks[0], voice=voice, speed=speed)
         )
+
+        for idx, chunk in enumerate(chunks):
+            if session.turn_seq != turn_id:
+                return
+            current_task = next_task
+            next_task = None
+            assert current_task is not None
+            try:
+                wav_bytes, tts_ms = await current_task
+                RUNTIME.meter.tts_samples_ms.append(tts_ms)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("TTS synthesis failed for chunk %r: %s", chunk, exc)
+                if idx + 1 < len(chunks) and session.turn_seq == turn_id:
+                    next_task = asyncio.create_task(
+                        RUNTIME.tts.synthesize(chunks[idx + 1], voice=voice, speed=speed)
+                    )
+                continue
+
+            if session.turn_seq != turn_id:
+                return
+
+            # Pre-synthesize the next chunk concurrently while sending the current chunk.
+            if idx + 1 < len(chunks):
+                next_task = asyncio.create_task(
+                    RUNTIME.tts.synthesize(chunks[idx + 1], voice=voice, speed=speed)
+                )
+
+            if not speaking_announced:
+                session.state = "speaking"
+                await _send_json(
+                    ws,
+                    {"type": "state", "state": "speaking", "emotion": emotion, "turn_id": turn_id},
+                )
+                speaking_announced = True
+
+            await _send_json(
+                ws,
+                {
+                    "type": "audio_chunk",
+                    "turn_id": turn_id,
+                    "seq": idx,
+                    "total": len(chunks),
+                    "text": chunk,
+                    "emotion": emotion,
+                    "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                    "elapsed_ms": tts_ms,
+                },
+            )
+    finally:
+        if next_task is not None and not next_task.done():
+            next_task.cancel()
 
 
 async def _handle_turn(
@@ -596,9 +710,46 @@ async def _handle_turn(
         if audio_bytes is not None:
             session.state = "thinking"
             await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
-            tr = await RUNTIME.asr.transcribe(audio_bytes, mime_type=mime_type)
+            enrolled_vps = (
+                RUNTIME.store.list_voiceprints() if RUNTIME.controls.voiceprint_enabled else {}
+            )
+            if enrolled_vps:
+                tr, sp_res = await asyncio.gather(
+                    RUNTIME.asr.transcribe(audio_bytes, mime_type=mime_type),
+                    RUNTIME.speaker_id.identify(audio_bytes, mime_type=mime_type, enrolled=enrolled_vps),
+                )
+            else:
+                tr = await RUNTIME.asr.transcribe(audio_bytes, mime_type=mime_type)
+                sp_res = None
             if session.turn_seq != turn_id:
                 return
+            if sp_res is not None:
+                if sp_res.matched and sp_res.member_id:
+                    found_member = RUNTIME.store.get_member(sp_res.member_id)
+                    if found_member is not None and found_member.member_id != session.member_id:
+                        _bind_session_member(session, found_member)
+                        await _send_json(
+                            ws,
+                            {
+                                "type": "member_updated",
+                                "active_member": found_member.to_dict(),
+                                "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                                "context_turns": len(session.history) // 2,
+                                "via": "voiceprint",
+                                "score": round(sp_res.score, 3),
+                            },
+                        )
+                elif sp_res.reason in ("low_confidence", "ambiguous", "audio_too_short"):
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "speaker_uncertain",
+                            "reason": sp_res.reason,
+                            "score": round(sp_res.score, 3),
+                            "current_member_id": session.member_id,
+                            "turn_id": turn_id,
+                        },
+                    )
             asr_ms = tr.elapsed_ms
             RUNTIME.meter.asr_samples_ms.append(asr_ms)
             child_text = tr.text.strip()
@@ -740,8 +891,9 @@ async def _handle_turn(
         session.state = "thinking"
         await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
         scopes = allowed_scopes_for(session.member_id, session.member_role)
+        mem_query = f"{session.game_context.game_name} {child_text}" if session.game_context else child_text
         mem_items = await RUNTIME.ab.search_family_memories(
-            query=child_text,
+            query=mem_query,
             allowed_scopes=scopes,
             limit=5,
         )
@@ -757,6 +909,7 @@ async def _handle_turn(
             max_lookup_steps=SETTINGS.cloud_max_lookup_steps,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
+            game_context=session.game_context,
         )
         fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
@@ -960,6 +1113,8 @@ def _record_turn_summary(
             "member_id": session.member_id,
             "member_name": session.member_name,
             "device": session.device_name,
+            "game_id": session.game_context.game_id if session.game_context else "",
+            "game_scene": session.game_context.scene if session.game_context else "",
             "route": route,
             "asr_ms": asr_ms,
             "llm_ms": llm_ms,
@@ -1024,6 +1179,15 @@ async def companion_ws(ws: WebSocket):
                 name = str(msg.get("device_name") or "").strip()[:40]
                 if name:
                     session.device_name = name
+                if "game_context" in msg:
+                    session.game_context = normalize_game_context(msg.get("game_context"))
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "game_context_updated",
+                            "game_context": session.game_context.to_dict() if session.game_context else None,
+                        },
+                    )
                 req_member_id = str(msg.get("member_id") or "").strip()
                 if req_member_id and req_member_id != session.member_id:
                     found = RUNTIME.store.get_member(req_member_id)
@@ -1057,6 +1221,16 @@ async def companion_ws(ws: WebSocket):
                 else:
                     await _send_json(ws, {"type": "error", "message": "未找到对应的家庭成员。"})
 
+            elif mtype == "set_game_context":
+                session.game_context = normalize_game_context(msg.get("game_context"))
+                await _send_json(
+                    ws,
+                    {
+                        "type": "game_context_updated",
+                        "game_context": session.game_context.to_dict() if session.game_context else None,
+                    },
+                )
+
             elif mtype == "set_voice":
                 voice = str(msg.get("voice") or "")
                 if voice in AVAILABLE_VOICES:
@@ -1084,6 +1258,8 @@ async def companion_ws(ws: WebSocket):
                 text = str(msg.get("text") or "").strip()
                 if not text:
                     continue
+                if "game_context" in msg:
+                    session.game_context = normalize_game_context(msg.get("game_context"))
                 await _cancel_active_turn(session)
                 tid = session.turn_seq
                 session.active_task = asyncio.create_task(
@@ -1095,6 +1271,8 @@ async def companion_ws(ws: WebSocket):
                 mime = str(msg.get("mime_type") or "audio/wav")
                 if not b64:
                     continue
+                if "game_context" in msg:
+                    session.game_context = normalize_game_context(msg.get("game_context"))
                 try:
                     audio_bytes = base64.b64decode(b64)
                 except Exception:

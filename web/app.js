@@ -24,12 +24,14 @@
   const visionConsentCheck = document.getElementById("visionConsentCheck");
   const onkyoL1Check = document.getElementById("onkyoL1Check");
   const cloudLookupCheck = document.getElementById("cloudLookupCheck");
+  const voiceprintCheck = document.getElementById("voiceprintCheck");
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
   const meterLine = document.getElementById("meterLine");
   const onkyoLine = document.getElementById("onkyoLine");
   const memberSelect = document.getElementById("memberSelect");
+  const memberPill = memberSelect ? memberSelect.closest(".member-pill") : null;
   const historyStatsLine = document.getElementById("historyStatsLine");
   const viewHistoryBtn = document.getElementById("viewHistoryBtn");
   const clearMemberHistoryBtn = document.getElementById("clearMemberHistoryBtn");
@@ -38,6 +40,10 @@
   const memberAddForm = document.getElementById("memberAddForm");
   const newMemberName = document.getElementById("newMemberName");
   const newMemberRole = document.getElementById("newMemberRole");
+  const voiceprintStatusLine = document.getElementById("voiceprintStatusLine");
+  const enrollVoiceprintBtn = document.getElementById("enrollVoiceprintBtn");
+  const clearMemberVpBtn = document.getElementById("clearMemberVpBtn");
+  const clearAllVpBtn = document.getElementById("clearAllVpBtn");
   const memoryStatsLine = document.getElementById("memoryStatsLine");
   const viewMemoriesBtn = document.getElementById("viewMemoriesBtn");
   const memoriesList = document.getElementById("memoriesList");
@@ -167,6 +173,9 @@
     if (cloudLookupCheck && typeof c.cloud_lookup_enabled === "boolean") {
       cloudLookupCheck.checked = c.cloud_lookup_enabled;
     }
+    if (voiceprintCheck && typeof c.voiceprint_enabled === "boolean") {
+      voiceprintCheck.checked = c.voiceprint_enabled;
+    }
   }
 
   function applyMembers(members, activeMember) {
@@ -236,15 +245,26 @@
         }
         case "member_updated": {
           applyMembers(msg.members, msg.active_member);
+          if (memberPill) memberPill.classList.remove("needs-confirm");
           const name = msg.active_member ? msg.active_member.display_name : activeMemberId;
           const turns = msg.context_turns || 0;
-          metaLine.textContent = `已切换成员：${name}（已载入近期 ${turns} 轮上下文）`;
-          userBubble.classList.add("hidden");
-          botBubble.textContent = `你好呀 ${name}！现在由小树陪你聊，你想聊什么都可以哦。`;
-          renderCard(null);
+          if (msg.via === "voiceprint") {
+            metaLine.textContent = `声纹已自动识别为 ${name}（相似度 ${msg.score}，载入 ${turns} 轮上下文）`;
+          } else {
+            metaLine.textContent = `已切换成员：${name}（已载入近期 ${turns} 轮上下文）`;
+            userBubble.classList.add("hidden");
+            botBubble.textContent = `你好呀 ${name}！现在由小树陪你聊，你想聊什么都可以哦。`;
+            renderCard(null);
+          }
           if (!parentDrawer.classList.contains("hidden")) {
             refreshHouseholdStatus();
+            refreshVoiceprintStatus();
           }
+          break;
+        }
+        case "speaker_uncertain": {
+          if (memberPill) memberPill.classList.add("needs-confirm");
+          metaLine.textContent = `声纹置信度不足（${msg.reason}，score=${msg.score}），请点右上角手动确认当前说话人`;
           break;
         }
         case "controls_updated": {
@@ -657,12 +677,85 @@
     } catch (_) {}
   }
 
+  async function refreshVoiceprintStatus() {
+    if (!voiceprintStatusLine) return;
+    try {
+      const resp = await fetch("/api/household/voiceprints");
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const cnt = (d.counts && d.counts[activeMemberId]) || 0;
+      const stateTag = !d.model_ready ? "模型未就绪" : d.voiceprint_enabled ? "已开启" : "未开启";
+      voiceprintStatusLine.textContent = `本地声纹[${stateTag}]：当前成员已录 ${cnt} 条样本（建议 2-3 条）`;
+    } catch (_) {}
+  }
+
+  async function recordAndEnrollVoiceprint() {
+    if (!enrollVoiceprintBtn) return;
+    if (voiceprintCheck && !voiceprintCheck.checked) {
+      metaLine.textContent = "请先勾选“启用本地声纹识别”授权开关，再录制样本";
+      return;
+    }
+    enrollVoiceprintBtn.disabled = true;
+    enrollVoiceprintBtn.textContent = "请说话 3 秒…";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      proc.onaudioprocess = (ev) => {
+        chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      };
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      await new Promise((r) => setTimeout(r, 3000));
+      try { proc.disconnect(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      const sr = ctx.sampleRate;
+      try { await ctx.close(); } catch (_) {}
+
+      let totalLen = 0;
+      chunks.forEach((c) => { totalLen += c.length; });
+      const merged = new Float32Array(totalLen);
+      let off = 0;
+      chunks.forEach((c) => { merged.set(c, off); off += c.length; });
+      const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
+
+      const resp = await fetch("/api/household/voiceprints/enroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          member_id: activeMemberId,
+          mime_type: "audio/wav",
+          audio_b64: uint8ToBase64(wavBytes),
+          consent: true,
+        }),
+      });
+      const d = await resp.json();
+      if (resp.ok && d.ok) {
+        metaLine.textContent = `已为当前成员录入本地声纹样本（${d.duration_s}s，耗时 ${d.elapsed_ms}ms）`;
+      } else {
+        metaLine.textContent = `声纹录入失败：${d.error || "请重试"}`;
+      }
+      refreshVoiceprintStatus();
+    } catch (err) {
+      metaLine.textContent = "无法访问麦克风，请允许麦克风权限后再录声纹";
+    } finally {
+      enrollVoiceprintBtn.disabled = false;
+      enrollVoiceprintBtn.textContent = "录制声纹样本(3秒)";
+    }
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
     if (!parentDrawer.classList.contains("hidden")) {
       refreshOnkyoStatus();
       refreshHouseholdStatus();
       refreshProposals();
+      refreshVoiceprintStatus();
     }
   });
 
@@ -746,6 +839,35 @@
   if (cloudLookupCheck) {
     cloudLookupCheck.addEventListener("change", () => {
       sendJson({ type: "set_controls", cloud_lookup_enabled: cloudLookupCheck.checked });
+    });
+  }
+
+  if (voiceprintCheck) {
+    voiceprintCheck.addEventListener("change", () => {
+      sendJson({ type: "set_controls", voiceprint_enabled: voiceprintCheck.checked });
+      setTimeout(refreshVoiceprintStatus, 150);
+    });
+  }
+
+  if (enrollVoiceprintBtn) {
+    enrollVoiceprintBtn.addEventListener("click", recordAndEnrollVoiceprint);
+  }
+
+  if (clearMemberVpBtn) {
+    clearMemberVpBtn.addEventListener("click", async () => {
+      if (!confirm("确定删除当前成员的本地声纹样本吗？")) return;
+      await fetch(`/api/household/voiceprints?member_id=${encodeURIComponent(activeMemberId)}`, { method: "DELETE" });
+      refreshVoiceprintStatus();
+      metaLine.textContent = "已清空当前成员的本地声纹样本";
+    });
+  }
+
+  if (clearAllVpBtn) {
+    clearAllVpBtn.addEventListener("click", async () => {
+      if (!confirm("确定清空全部成员的本地声纹样本吗？")) return;
+      await fetch("/api/household/voiceprints", { method: "DELETE" });
+      refreshVoiceprintStatus();
+      metaLine.textContent = "已清空全部本地声纹样本";
     });
   }
 

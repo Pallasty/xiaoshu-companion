@@ -77,6 +77,11 @@ html, body {
   padding: 4px 10px;
   border-radius: 999px;
   box-shadow: var(--shadow);
+  transition: box-shadow 0.2s ease, background 0.2s ease;
+}
+.member-pill.needs-confirm {
+  background: #fef3c7;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35);
 }
 .member-pill select {
   border: none;

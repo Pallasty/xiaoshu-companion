@@ -152,6 +152,17 @@ class HouseholdStore:
 
                 CREATE INDEX IF NOT EXISTS idx_proposals_status_created
                     ON proposals (status, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS voiceprints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id TEXT NOT NULL,
+                    dim INTEGER NOT NULL,
+                    embedding_json TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_voiceprints_member
+                    ON voiceprints (member_id);
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
@@ -275,6 +286,7 @@ class HouseholdStore:
             if cur.rowcount == 0:
                 return False, "未找到该成员"
             conn.execute("DELETE FROM turns WHERE member_id = ?", (member_id,))
+            conn.execute("DELETE FROM voiceprints WHERE member_id = ?", (member_id,))
             return True, "ok"
 
     def record_turn(
@@ -523,3 +535,53 @@ class HouseholdStore:
                 return None
             row = conn.execute("SELECT * FROM proposals WHERE id = ?", (int(proposal_id),)).fetchone()
             return self._row_to_proposal(row) if row else None
+
+    def add_voiceprint(self, member_id: str, embedding: list[float]) -> int:
+        if not embedding:
+            raise ValueError("embedding must be non-empty")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO voiceprints (member_id, dim, embedding_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (member_id, len(embedding), json.dumps(embedding), now),
+            )
+            return int(cur.lastrowid)
+
+    def list_voiceprints(self, member_id: str | None = None) -> dict[str, list[list[float]]]:
+        with self._lock, self._connect() as conn:
+            if member_id:
+                rows = conn.execute(
+                    "SELECT member_id, embedding_json FROM voiceprints WHERE member_id = ? ORDER BY id ASC",
+                    (member_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT member_id, embedding_json FROM voiceprints ORDER BY member_id ASC, id ASC"
+                ).fetchall()
+        out: dict[str, list[list[float]]] = {}
+        for r in rows:
+            try:
+                vec = json.loads(str(r["embedding_json"]))
+                if isinstance(vec, list) and vec:
+                    out.setdefault(str(r["member_id"]), []).append([float(x) for x in vec])
+            except Exception:
+                continue
+        return out
+
+    def voiceprint_counts(self) -> dict[str, int]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT member_id, COUNT(*) AS cnt FROM voiceprints GROUP BY member_id"
+            ).fetchall()
+        return {str(r["member_id"]): int(r["cnt"]) for r in rows}
+
+    def clear_voiceprints(self, member_id: str | None = None) -> int:
+        with self._lock, self._connect() as conn:
+            if member_id:
+                cur = conn.execute("DELETE FROM voiceprints WHERE member_id = ?", (member_id,))
+            else:
+                cur = conn.execute("DELETE FROM voiceprints")
+            return int(cur.rowcount)

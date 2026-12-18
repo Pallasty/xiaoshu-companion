@@ -65,6 +65,17 @@ class Settings:
     )
     sensevoice_threads: int = int(os.environ.get("XIAOSHU_SENSEVOICE_THREADS", "4"))
     whisper_model: str = os.environ.get("XIAOSHU_WHISPER_MODEL", "small")
+
+    # Local speaker recognition / voiceprint (sherpa-onnx 3D-Speaker, local-only, parent-gated)
+    speaker_model: Path = Path(
+        os.environ.get(
+            "XIAOSHU_SPEAKER_MODEL",
+            "/4TNVMe3/xiaoshu-companion-runtime/models/speaker/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        )
+    )
+    speaker_threads: int = int(os.environ.get("XIAOSHU_SPEAKER_THREADS", "4"))
+    speaker_threshold: float = float(os.environ.get("XIAOSHU_SPEAKER_THRESHOLD", "0.62"))
+    speaker_margin: float = float(os.environ.get("XIAOSHU_SPEAKER_MARGIN", "0.06"))
     whisper_dir: Path = Path(
         os.environ.get(
             "XIAOSHU_WHISPER_DIR",
