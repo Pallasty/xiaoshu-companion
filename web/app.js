@@ -28,12 +28,23 @@
   const metaLine = document.getElementById("metaLine");
   const meterLine = document.getElementById("meterLine");
   const onkyoLine = document.getElementById("onkyoLine");
+  const memberSelect = document.getElementById("memberSelect");
+  const historyStatsLine = document.getElementById("historyStatsLine");
+  const viewHistoryBtn = document.getElementById("viewHistoryBtn");
+  const clearMemberHistoryBtn = document.getElementById("clearMemberHistoryBtn");
+  const clearAllHistoryBtn = document.getElementById("clearAllHistoryBtn");
+  const historyList = document.getElementById("historyList");
+  const memberAddForm = document.getElementById("memberAddForm");
+  const newMemberName = document.getElementById("newMemberName");
+  const newMemberRole = document.getElementById("newMemberRole");
 
   let ws = null;
   let reconnectTimer = null;
   let activeTurnId = 0;
   let playbackVolume = 0.9;
   let currentTtsSpeed = 1.02;
+  let activeMemberId = localStorage.getItem("xiaoshu_member_id") || "child";
+  let membersCache = [];
 
   // Audio playback queue (interruptible)
   let audioQueue = [];
@@ -146,6 +157,25 @@
     if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
   }
 
+  function applyMembers(members, activeMember) {
+    if (Array.isArray(members)) {
+      membersCache = members;
+    }
+    if (activeMember && activeMember.member_id) {
+      activeMemberId = activeMember.member_id;
+      try { localStorage.setItem("xiaoshu_member_id", activeMemberId); } catch (_) {}
+    }
+    if (!memberSelect) return;
+    memberSelect.innerHTML = "";
+    membersCache.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.member_id;
+      opt.textContent = `${m.avatar_emoji || "🌱"} ${m.display_name}`;
+      if (m.member_id === activeMemberId) opt.selected = true;
+      memberSelect.appendChild(opt);
+    });
+  }
+
   function connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws/companion`;
@@ -157,6 +187,7 @@
       ws.send(JSON.stringify({
         type: "hello",
         device_name: navigator.userAgent.slice(0, 38),
+        member_id: activeMemberId,
       }));
     };
 
@@ -186,8 +217,22 @@
           });
           if (msg.tts_speed) currentTtsSpeed = msg.tts_speed;
           applyControls(msg.controls);
+          applyMembers(msg.members, msg.active_member);
           renderMeter(msg.meter);
           setVisualState("idle", "happy");
+          break;
+        }
+        case "member_updated": {
+          applyMembers(msg.members, msg.active_member);
+          const name = msg.active_member ? msg.active_member.display_name : activeMemberId;
+          const turns = msg.context_turns || 0;
+          metaLine.textContent = `已切换成员：${name}（已载入近期 ${turns} 轮上下文）`;
+          userBubble.classList.add("hidden");
+          botBubble.textContent = `你好呀 ${name}！现在由小树陪你聊，你想聊什么都可以哦。`;
+          renderCard(null);
+          if (!parentDrawer.classList.contains("hidden")) {
+            refreshHouseholdStatus();
+          }
           break;
         }
         case "controls_updated": {
@@ -479,12 +524,111 @@
     } catch (_) {}
   }
 
+  async function refreshHouseholdStatus() {
+    if (!historyStatsLine) return;
+    try {
+      const resp = await fetch("/api/household/members");
+      if (!resp.ok) return;
+      const d = await resp.json();
+      applyMembers(d.members || [], null);
+      const hs = d.history_stats || {};
+      const counts = hs.per_member_counts || {};
+      const curCount = counts[activeMemberId] || 0;
+      historyStatsLine.textContent =
+        `本地 ${hs.retention_days || 30} 天会话历史：共 ${hs.total_turns || 0} 条（当前成员 ${curCount} 条）`;
+    } catch (_) {}
+  }
+
+  async function loadMemberHistory() {
+    if (!historyList) return;
+    try {
+      const resp = await fetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}&limit=15`);
+      if (!resp.ok) return;
+      const d = await resp.json();
+      historyList.innerHTML = "";
+      const turns = d.turns || [];
+      if (turns.length === 0) {
+        const empty = document.createElement("div");
+        empty.textContent = "该成员最近 30 天暂无本地记录。";
+        historyList.appendChild(empty);
+      } else {
+        turns.forEach((t) => {
+          const item = document.createElement("div");
+          item.className = "history-item";
+          const dt = new Date((t.created_at || 0) * 1000).toLocaleString();
+          item.textContent = `[${dt}] ${t.member_name}：${t.user_text} → 小树：${t.assistant_text}`;
+          historyList.appendChild(item);
+        });
+      }
+      historyList.classList.remove("hidden");
+    } catch (_) {}
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
     if (!parentDrawer.classList.contains("hidden")) {
       refreshOnkyoStatus();
+      refreshHouseholdStatus();
     }
   });
+
+  if (memberSelect) {
+    memberSelect.addEventListener("change", () => {
+      const nextId = memberSelect.value;
+      if (!nextId) return;
+      activeMemberId = nextId;
+      try { localStorage.setItem("xiaoshu_member_id", nextId); } catch (_) {}
+      stopPlayback();
+      sendJson({ type: "set_member", member_id: nextId });
+    });
+  }
+
+  if (viewHistoryBtn) {
+    viewHistoryBtn.addEventListener("click", loadMemberHistory);
+  }
+
+  if (clearMemberHistoryBtn) {
+    clearMemberHistoryBtn.addEventListener("click", async () => {
+      if (!confirm("确定清空当前成员的本地 30 天会话历史吗？")) return;
+      await fetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}`, { method: "DELETE" });
+      historyList && historyList.classList.add("hidden");
+      refreshHouseholdStatus();
+      metaLine.textContent = "已清空当前成员的本地会话历史";
+    });
+  }
+
+  if (clearAllHistoryBtn) {
+    clearAllHistoryBtn.addEventListener("click", async () => {
+      if (!confirm("确定清空全部家庭成员的本地 30 天会话历史吗？")) return;
+      await fetch("/api/household/history", { method: "DELETE" });
+      historyList && historyList.classList.add("hidden");
+      refreshHouseholdStatus();
+      metaLine.textContent = "已清空全部本地会话历史";
+    });
+  }
+
+  if (memberAddForm) {
+    memberAddForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const name = (newMemberName.value || "").trim();
+      if (!name) return;
+      const role = newMemberRole.value || "child";
+      const resp = await fetch("/api/household/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: name, role }),
+      });
+      if (resp.ok) {
+        const d = await resp.json();
+        newMemberName.value = "";
+        applyMembers(d.members || [], d.member || null);
+        if (d.member && d.member.member_id) {
+          sendJson({ type: "set_member", member_id: d.member.member_id });
+        }
+        refreshHouseholdStatus();
+      }
+    });
+  }
 
   voiceSelect.addEventListener("change", () => {
     sendJson({ type: "set_voice", voice: voiceSelect.value });

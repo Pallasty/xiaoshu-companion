@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 os.environ["XIAOSHU_SKIP_WARMUP"] = "1"
+_TEST_DB_DIR = tempfile.TemporaryDirectory(prefix="xiaoshu_test_db_")
+os.environ["XIAOSHU_HOUSEHOLD_DB"] = str(Path(_TEST_DB_DIR.name) / "household.db")
 
 from fastapi.testclient import TestClient
 
@@ -335,3 +339,137 @@ def test_asr_audio_normalization_and_tag_cleanup():
     silence = np.array([0.001, -0.001, 0.002, -0.002], dtype=np.float32)
     untouched = normalize_audio_samples(silence)
     assert float(np.max(np.abs(untouched))) < 0.005
+
+
+def test_household_store_isolation_and_30d_retention(tmp_path):
+    from server.household_store import HouseholdStore
+
+    store = HouseholdStore(tmp_path / "household.db", retention_days=30)
+    members = store.list_members()
+    assert [m.member_id for m in members] == ["child", "dad", "mom", "guest"]
+    assert members[0].memory_scope == "family:member:child"
+
+    now = int(time.time())
+    # Record a 31-day-old turn (should expire) and a fresh turn for child, plus a turn for dad
+    store.record_turn(
+        member_id="child",
+        session_id="s1",
+        device_name="pad",
+        user_text="很久以前的恐龙问题",
+        assistant_text="这是旧回答",
+        route="local",
+        created_at=now - 31 * 86400,
+    )
+    store.record_turn(
+        member_id="child",
+        session_id="s1",
+        device_name="pad",
+        user_text="今天想听宇宙故事",
+        assistant_text="好呀，我们讲月球！",
+        route="local",
+        created_at=now - 60,
+    )
+    store.record_turn(
+        member_id="dad",
+        session_id="s2",
+        device_name="pad",
+        user_text="客厅功放现在是什么状态",
+        assistant_text="客厅功放目前处于待机状态。",
+        route="local",
+        created_at=now - 30,
+    )
+
+    purged = store.purge_expired_turns(now_ts=now)
+    assert purged == 1
+
+    # Child and dad histories are strictly isolated
+    child_msgs = store.get_recent_history_messages("child")
+    dad_msgs = store.get_recent_history_messages("dad")
+    assert len(child_msgs) == 2 and "宇宙故事" in child_msgs[0]["content"]
+    assert len(dad_msgs) == 2 and "客厅功放" in dad_msgs[0]["content"]
+    assert all("客厅功放" not in m["content"] for m in child_msgs)
+
+    # Custom member upsert & delete
+    m = store.upsert_member("xiaoming", "小明", "child", "🚀")
+    assert m.member_id == "xiaoming" and m.memory_scope == "family:member:xiaoming"
+    ok, _ = store.delete_member("xiaoming")
+    assert ok is True
+
+    # Clear single member keeps other member intact
+    cleared = store.clear_turns("child")
+    assert cleared == 1
+    assert len(store.list_turns(member_id="child")) == 0
+    assert len(store.list_turns(member_id="dad")) == 1
+
+
+def test_websocket_member_switch_and_household_rest_api():
+    fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+    RUNTIME.store.clear_turns()
+
+    captured_turns = []
+
+    async def fake_fast_decide(turn_in):
+        captured_turns.append(turn_in)
+        return RouteDecision(
+            route="local",
+            emotion="happy",
+            reply=f"收到啦，{turn_in.member_name}！",
+            card=None,
+            cloud_reason="",
+            elapsed_ms=42,
+            source="mi50_fast",
+        )
+
+    with (
+        patch.object(RUNTIME.router, "check_fast_llm_health", AsyncMock(return_value=True)),
+        patch.object(RUNTIME.router, "fast_decide", side_effect=fake_fast_decide),
+        patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 30))),
+    ):
+        client = TestClient(app)
+
+        # Create a custom member via REST
+        create_resp = client.post(
+            "/api/household/members",
+            json={"member_id": "grandpa", "display_name": "爷爷", "role": "parent", "avatar_emoji": "👴"},
+        )
+        assert create_resp.status_code == 200
+        assert create_resp.json()["member"]["memory_scope"] == "family:member:grandpa"
+
+        with client.websocket_connect("/ws/companion") as ws:
+            ready = ws.receive_json()
+            assert ready["active_member"]["member_id"] == "child"
+            assert any(m["member_id"] == "grandpa" for m in ready["members"])
+
+            # Turn 1 as default child
+            ws.send_json({"type": "text_turn", "text": "我喜欢霸王龙"})
+            while ws.receive_json()["type"] != "turn_done":
+                pass
+
+            # Switch to dad
+            ws.send_json({"type": "set_member", "member_id": "dad"})
+            upd = ws.receive_json()
+            assert upd["type"] == "member_updated"
+            assert upd["active_member"]["member_id"] == "dad"
+            assert upd["context_turns"] == 0
+
+            # Turn 2 as dad — must NOT see child's dinosaur history
+            ws.send_json({"type": "text_turn", "text": "今天天气怎么样"})
+            while ws.receive_json()["type"] != "turn_done":
+                pass
+
+        assert captured_turns[0].member_id == "child" and captured_turns[0].member_role == "child"
+        assert captured_turns[1].member_id == "dad" and captured_turns[1].member_role == "parent"
+        assert captured_turns[1].history == []
+
+        # Verify REST history endpoint returns isolated records and supports clear
+        child_hist = client.get("/api/household/history?member_id=child").json()
+        assert len(child_hist["turns"]) == 1
+        assert child_hist["turns"][0]["user_text"] == "我喜欢霸王龙"
+
+        clr = client.delete("/api/household/history?member_id=child").json()
+        assert clr["ok"] is True and clr["deleted"] == 1
+        assert len(client.get("/api/household/history?member_id=child").json()["turns"]) == 0
+        assert len(client.get("/api/household/history?member_id=dad").json()["turns"]) == 1
+
+        # Cleanup test member
+        assert client.delete("/api/household/members/grandpa").status_code == 200

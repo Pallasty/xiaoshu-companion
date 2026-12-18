@@ -58,6 +58,10 @@ class TurnInput:
     history: list[dict[str, str]] = field(default_factory=list)
     # Reserved for Stage 2 on-demand camera frames (local VLM + codex exec -i).
     image_paths: list[str] = field(default_factory=list)
+    # Active household member context (Step 1 identity isolation).
+    member_id: str = "child"
+    member_name: str = "小朋友"
+    member_role: str = "child"
     # Runtime home-hub capability hints injected into system prompt so Xiaoshu answers accurately.
     onkyo_l1_enabled: bool = False
     onkyo_volume_cap_enabled: bool = False
@@ -238,8 +242,11 @@ class CognitiveRouter:
             else "当前未开启家长授权开关（仅只读感知状态；如果被问到能否控制客厅功放，请告诉对方已连上客厅安桥 PR-RZ5100 功放，但需爸爸妈妈在家长面板开启功放控制开关后再控制）"
         )
         cap_note = "已开启音量上限保护" if turn.onkyo_volume_cap_enabled else "暂未启用音量上限限制（待后续实际响度校准）"
+        role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
+            f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
+            f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}\n"
             f"当前家庭中枢能力状态：\n"
             f"- 客厅安桥 PR-RZ5100 功放：{avr_state}；{cap_note}。\n"
             f"- 厨房（2区）和书房（3区）音箱尚未接线，暂不可控。"
@@ -306,14 +313,16 @@ class CognitiveRouter:
         t0 = time.perf_counter()
         history_lines = []
         for item in turn.history[-6:]:
-            who = "小朋友" if item.get("role") == "user" else "小树"
+            who = turn.member_name if item.get("role") == "user" else "小树"
             history_lines.append(f"{who}：{item.get('content', '')}")
         history_block = "\n".join(history_lines) if history_lines else "（这是新对话的第一轮）"
+        role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
 
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
+            f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
             f"近期对话：\n{history_block}\n\n"
-            f"本轮小朋友说：{turn.text}\n"
+            f"本轮{turn.member_name}说：{turn.text}\n"
             f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
             "请只输出 JSON 对象："
         )
@@ -395,7 +404,13 @@ class CognitiveRouter:
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        messages = [{"role": "system", "content": CLOUD_SYSTEM_PROMPT}]
+        role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        messages = [
+            {
+                "role": "system",
+                "content": f"{CLOUD_SYSTEM_PROMPT}\n\n当前对话成员：{turn.member_name}（角色：{role_label}）。",
+            }
+        ]
         for item in turn.history[-6:]:
             messages.append({"role": item["role"], "content": item["content"]})
         messages.append({"role": "user", "content": f"{turn.text}\n（路由原因：{reason}）"})

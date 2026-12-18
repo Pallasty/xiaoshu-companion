@@ -104,10 +104,21 @@ class Settings:
     # Disabled until real room loudness calibration is completed.
     onkyo_volume_cap_enabled: bool = os.environ.get("XIAOSHU_ONKYO_VOLUME_CAP_ENABLED", "0") == "1"
 
-    # Runtime storage
+    # Runtime storage & household 30-day raw history SQLite
     runtime_dir: Path = Path(
         os.environ.get("XIAOSHU_RUNTIME_DIR", "/4TNVMe3/xiaoshu-companion-runtime")
     )
+    household_db_path: Path = Path(
+        os.environ.get(
+            "XIAOSHU_HOUSEHOLD_DB",
+            str(
+                Path(os.environ.get("XIAOSHU_RUNTIME_DIR", "/4TNVMe3/xiaoshu-companion-runtime"))
+                / "household.db"
+            ),
+        )
+    )
+    raw_history_retention_days: int = int(os.environ.get("XIAOSHU_HISTORY_RETENTION_DAYS", "30"))
+    default_member_id: str = os.environ.get("XIAOSHU_DEFAULT_MEMBER_ID", "child")
     web_dir: Path = Path(__file__).resolve().parent.parent / "web"
 
 

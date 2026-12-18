@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from .ab_bridge import AgentBridgeAdapter
 from .asr import LocalAsrEngine
 from .config import SETTINGS
+from .household_store import HouseholdStore, MemberProfile
 from .onkyo_eiscp import OnkyoEiscpClient
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
@@ -83,6 +84,9 @@ class RuntimeMeter:
 class SessionRecord:
     session_id: str
     device_name: str = "mobile-node"
+    member_id: str = SETTINGS.default_member_id
+    member_name: str = "小朋友"
+    member_role: str = "child"
     voice: str = SETTINGS.tts_voice
     tts_speed: float = SETTINGS.tts_speed
     created_at: float = field(default_factory=time.time)
@@ -96,7 +100,7 @@ class SessionRecord:
 
 
 class CompanionRuntime:
-    """Holds shared Stage 1.5 engines, parent controls, and runtime telemetry."""
+    """Holds shared Stage 1.5 engines, household store, parent controls, and runtime telemetry."""
 
     def __init__(self) -> None:
         self.asr = LocalAsrEngine()
@@ -104,6 +108,10 @@ class CompanionRuntime:
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
         self.onkyo = OnkyoEiscpClient()
+        self.store = HouseholdStore(
+            SETTINGS.household_db_path,
+            retention_days=SETTINGS.raw_history_retention_days,
+        )
         self.controls = ParentControls()
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
@@ -207,9 +215,115 @@ async def home_onkyo_control(payload: dict[str, Any] = Body(...)):
     return JSONResponse(res.to_dict(), status_code=status_code)
 
 
+@app.get("/api/household/members")
+async def list_household_members():
+    """List household member profiles and 30-day raw history retention stats."""
+    return JSONResponse(
+        {
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+            "history_stats": RUNTIME.store.stats(),
+        }
+    )
+
+
+@app.post("/api/household/members")
+async def upsert_household_member(payload: dict[str, Any] = Body(...)):
+    """Create or update a household member profile."""
+    display_name = str(payload.get("display_name") or "").strip()
+    if not display_name:
+        return JSONResponse({"ok": False, "error": "display_name is required"}, status_code=400)
+    member_id = str(payload.get("member_id") or "").strip()
+    role = str(payload.get("role") or "child").strip().lower()
+    avatar_emoji = str(payload.get("avatar_emoji") or "").strip()
+    voice_pref = str(payload.get("voice_pref") or "").strip()
+    try:
+        member = RUNTIME.store.upsert_member(
+            member_id=member_id,
+            display_name=display_name,
+            role=role,
+            avatar_emoji=avatar_emoji,
+            voice_pref=voice_pref,
+        )
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse(
+        {
+            "ok": True,
+            "member": member.to_dict(),
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.delete("/api/household/members/{member_id}")
+async def delete_household_member(member_id: str):
+    """Delete a household member and their local 30-day history."""
+    ok, detail = RUNTIME.store.delete_member(member_id)
+    if not ok:
+        return JSONResponse({"ok": False, "error": detail}, status_code=400)
+    # Re-bind any live session currently pointing at the deleted member
+    fallback = RUNTIME.store.resolve_member(None)
+    for s in RUNTIME.sessions.values():
+        if s.member_id == member_id:
+            _bind_session_member(s, fallback)
+    return JSONResponse(
+        {
+            "ok": True,
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.get("/api/household/history")
+async def get_household_history(member_id: str | None = None, limit: int = 30):
+    """Read local raw conversation history (within 30-day retention window)."""
+    RUNTIME.store.purge_expired_turns()
+    turns = RUNTIME.store.list_turns(member_id=member_id or None, limit=limit)
+    return JSONResponse(
+        {
+            "member_id": member_id or None,
+            "retention_days": RUNTIME.store.retention_days,
+            "turns": turns,
+            "history_stats": RUNTIME.store.stats(),
+        }
+    )
+
+
+@app.delete("/api/household/history")
+async def clear_household_history(member_id: str | None = None):
+    """Clear local raw conversation history for a single member or all members."""
+    deleted = RUNTIME.store.clear_turns(member_id=member_id or None)
+    for s in RUNTIME.sessions.values():
+        if not member_id or s.member_id == member_id:
+            s.history = []
+            s.last_reply = ""
+    if not member_id:
+        RUNTIME.recent_turns.clear()
+    else:
+        RUNTIME.recent_turns = deque(
+            (t for t in RUNTIME.recent_turns if t.get("member_id") != member_id),
+            maxlen=30,
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "deleted": deleted,
+            "member_id": member_id or None,
+            "history_stats": RUNTIME.store.stats(),
+        }
+    )
+
+
+@app.post("/api/household/purge")
+async def purge_household_history():
+    """Manually trigger 30-day expiration purge."""
+    purged = RUNTIME.store.purge_expired_turns()
+    return JSONResponse({"ok": True, "purged": purged, "history_stats": RUNTIME.store.stats()})
+
+
 @app.get("/api/parent/status")
 async def parent_status():
-    """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, and turn summaries."""
+    """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, household members, and turn summaries."""
     fast_ok = await RUNTIME.router.check_fast_llm_health()
     ab = await RUNTIME.ab.get_status()
     onkyo = await RUNTIME.onkyo.get_status(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
@@ -226,11 +340,16 @@ async def parent_status():
                 "resident_name": ab.resident_name,
                 "node_id": ab.node_id,
             },
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+            "history_stats": RUNTIME.store.stats(),
             "stats": RUNTIME.stats,
             "active_sessions": [
                 {
                     "session_id": s.session_id,
                     "device_name": s.device_name,
+                    "member_id": s.member_id,
+                    "member_name": s.member_name,
+                    "member_role": s.member_role,
                     "state": s.state,
                     "voice": s.voice,
                     "tts_speed": round(s.tts_speed, 2),
@@ -483,6 +602,9 @@ async def _handle_turn(
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
+            member_id=session.member_id,
+            member_name=session.member_name,
+            member_role=session.member_role,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
         )
@@ -619,6 +741,17 @@ async def _handle_turn(
             await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
 
 
+def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
+    """Switch a live WS session to a household member and hydrate their isolated recent history."""
+    session.member_id = member.member_id
+    session.member_name = member.display_name
+    session.member_role = member.role
+    session.history = RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
+    session.last_reply = ""
+    if member.voice_pref and member.voice_pref in AVAILABLE_VOICES:
+        session.voice = member.voice_pref
+
+
 def _append_history(session: SessionRecord, user_text: str, assistant_text: str) -> None:
     session.history.append({"role": "user", "content": user_text})
     session.history.append({"role": "assistant", "content": assistant_text})
@@ -635,15 +768,32 @@ def _record_turn_summary(
     llm_ms: int,
     t_start: float,
 ) -> None:
+    total_ms = int((time.perf_counter() - t_start) * 1000)
+    try:
+        RUNTIME.store.record_turn(
+            member_id=session.member_id,
+            session_id=session.session_id,
+            device_name=session.device_name,
+            user_text=user_text,
+            assistant_text=reply_text,
+            route=route,
+            asr_ms=asr_ms,
+            llm_ms=llm_ms,
+            total_ms=total_ms,
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist turn to household SQLite: %s", exc)
     RUNTIME.recent_turns.append(
         {
             "ts": int(time.time()),
             "session_id": session.session_id,
+            "member_id": session.member_id,
+            "member_name": session.member_name,
             "device": session.device_name,
             "route": route,
             "asr_ms": asr_ms,
             "llm_ms": llm_ms,
-            "total_ms": int((time.perf_counter() - t_start) * 1000),
+            "total_ms": total_ms,
             "child_preview": user_text[:60],
             "reply_preview": reply_text[:80],
         }
@@ -669,6 +819,8 @@ async def companion_ws(ws: WebSocket):
     await ws.accept()
     session_id = uuid.uuid4().hex[:10]
     session = SessionRecord(session_id=session_id)
+    active_member = RUNTIME.store.resolve_member(SETTINGS.default_member_id)
+    _bind_session_member(session, active_member)
     RUNTIME.sessions[session_id] = session
 
     ab = await RUNTIME.ab.get_status()
@@ -683,7 +835,9 @@ async def companion_ws(ws: WebSocket):
             "fast_llm_ok": fast_ok,
             "cloud_backend": SETTINGS.cloud_backend,
             "controls": RUNTIME.controls.to_dict(),
-            "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, 0),
+            "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
+            "active_member": active_member.to_dict(),
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
             "voice": session.voice,
             "tts_speed": round(session.tts_speed, 2),
             "voices": list(AVAILABLE_VOICES),
@@ -700,6 +854,38 @@ async def companion_ws(ws: WebSocket):
                 name = str(msg.get("device_name") or "").strip()[:40]
                 if name:
                     session.device_name = name
+                req_member_id = str(msg.get("member_id") or "").strip()
+                if req_member_id and req_member_id != session.member_id:
+                    found = RUNTIME.store.get_member(req_member_id)
+                    if found is not None:
+                        _bind_session_member(session, found)
+                        await _send_json(
+                            ws,
+                            {
+                                "type": "member_updated",
+                                "active_member": found.to_dict(),
+                                "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                                "context_turns": len(session.history) // 2,
+                            },
+                        )
+
+            elif mtype == "set_member":
+                req_member_id = str(msg.get("member_id") or "").strip()
+                found = RUNTIME.store.get_member(req_member_id)
+                if found is not None:
+                    await _cancel_active_turn(session)
+                    _bind_session_member(session, found)
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "member_updated",
+                            "active_member": found.to_dict(),
+                            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                            "context_turns": len(session.history) // 2,
+                        },
+                    )
+                else:
+                    await _send_json(ws, {"type": "error", "message": "未找到对应的家庭成员。"})
 
             elif mtype == "set_voice":
                 voice = str(msg.get("voice") or "")

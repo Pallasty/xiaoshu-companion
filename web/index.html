@@ -16,6 +16,9 @@
         <span id="connText">正在连接小树…</span>
       </div>
       <div class="top-actions">
+        <label class="member-pill" title="切换当前对话的家庭成员">
+          <select id="memberSelect" aria-label="选择家庭成员"></select>
+        </label>
         <span class="route-badge hidden" id="routeBadge">本地快答</span>
         <button class="icon-btn" id="parentToggle" type="button" title="家长/测试面板">⚙️</button>
       </div>
@@ -73,6 +76,24 @@
       <div class="meta-line" id="metaLine">延迟与路由信息将显示在这里</div>
       <div class="meta-line" id="meterLine">计量表：等待对话数据…</div>
       <div class="meta-line" id="onkyoLine">家庭功放（Onkyo PR-RZ5100）：检测中…</div>
+      <div class="household-panel">
+        <div class="drawer-row">
+          <span class="meta-line" id="historyStatsLine">本地 30 天会话历史：加载中…</span>
+          <button class="mini-btn" id="viewHistoryBtn" type="button">查看当前成员</button>
+          <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前</button>
+          <button class="mini-btn warn" id="clearAllHistoryBtn" type="button">清空全部</button>
+        </div>
+        <div class="history-list hidden" id="historyList"></div>
+        <form class="member-add-form" id="memberAddForm">
+          <input id="newMemberName" type="text" placeholder="新增成员称呼（如：小明/爷爷）" maxlength="16" autocomplete="off" />
+          <select id="newMemberRole">
+            <option value="child">儿童</option>
+            <option value="parent">家长</option>
+            <option value="guest">访客</option>
+          </select>
+          <button type="submit">添加</button>
+        </form>
+      </div>
     </section>
 
     <footer class="controls">

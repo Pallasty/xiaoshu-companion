@@ -70,6 +70,24 @@ html, body {
   gap: 8px;
 }
 
+.member-pill {
+  display: inline-flex;
+  align-items: center;
+  background: var(--card);
+  padding: 4px 10px;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+}
+.member-pill select {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
 .route-badge {
   background: #fef3c7;
   color: #92400e;
@@ -290,6 +308,76 @@ body[data-state="stopped"] .linglian-avatar {
 .meta-line {
   color: var(--muted);
   font-size: 12px;
+}
+
+.household-panel {
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mini-btn {
+  padding: 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mini-btn.warn {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+.history-list {
+  max-height: 140px;
+  overflow-y: auto;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+.history-item {
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 4px;
+}
+.history-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.member-add-form {
+  display: flex;
+  gap: 6px;
+}
+.member-add-form input {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.member-add-form select {
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #fff;
+}
+.member-add-form button {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--green);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .controls {
