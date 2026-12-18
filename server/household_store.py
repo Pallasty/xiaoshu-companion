@@ -43,6 +43,8 @@ class MemberProfile:
     voice_pref: str = ""
     created_at: int = 0
     updated_at: int = 0
+    tts_voice: str = ""
+    avatar_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,6 +56,8 @@ class MemberProfile:
             "voice_pref": self.voice_pref,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "tts_voice": self.tts_voice or self.voice_pref,
+            "avatar_id": self.avatar_id,
         }
 
 
@@ -165,6 +169,16 @@ class HouseholdStore:
                     ON voiceprints (member_id);
                 """
             )
+            # Idempotent migration: add per-member TTS voice + embodied avatar columns if missing.
+            member_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(members)").fetchall()}
+            if "tts_voice" not in member_cols:
+                conn.execute("ALTER TABLE members ADD COLUMN tts_voice TEXT NOT NULL DEFAULT ''")
+                # Carry over any legacy voice_pref values saved before this feature.
+                conn.execute(
+                    "UPDATE members SET tts_voice = voice_pref WHERE tts_voice = '' AND voice_pref != ''"
+                )
+            if "avatar_id" not in member_cols:
+                conn.execute("ALTER TABLE members ADD COLUMN avatar_id TEXT NOT NULL DEFAULT ''")
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
             if count == 0:
                 now = int(time.time())
@@ -191,6 +205,8 @@ class HouseholdStore:
             voice_pref=str(row["voice_pref"] or ""),
             created_at=int(row["created_at"]),
             updated_at=int(row["updated_at"]),
+            tts_voice=str(row["tts_voice"] or "") if "tts_voice" in row.keys() else "",
+            avatar_id=str(row["avatar_id"] or "") if "avatar_id" in row.keys() else "",
         )
 
     def list_members(self) -> list[MemberProfile]:
@@ -276,6 +292,34 @@ class HouseholdStore:
                 )
             row = conn.execute("SELECT * FROM members WHERE member_id = ?", (slug,)).fetchone()
             return self._row_to_member(row)
+
+    def set_member_preferences(
+        self,
+        member_id: str,
+        *,
+        tts_voice: str | None = None,
+        avatar_id: str | None = None,
+    ) -> MemberProfile | None:
+        """Persist a member's TTS voice and/or embodied avatar preference (only provided fields)."""
+        sets: list[str] = []
+        params: list[Any] = []
+        if tts_voice is not None:
+            clean_voice = tts_voice.strip()[:32]
+            sets += ["tts_voice = ?", "voice_pref = ?"]
+            params += [clean_voice, clean_voice]
+        if avatar_id is not None:
+            sets.append("avatar_id = ?")
+            params.append(avatar_id.strip()[:32])
+        with self._lock, self._connect() as conn:
+            if sets:
+                sets.append("updated_at = ?")
+                params += [int(time.time()), member_id]
+                conn.execute(
+                    f"UPDATE members SET {', '.join(sets)} WHERE member_id = ?",
+                    tuple(params),
+                )
+            row = conn.execute("SELECT * FROM members WHERE member_id = ?", (member_id,)).fetchone()
+            return self._row_to_member(row) if row else None
 
     def delete_member(self, member_id: str) -> tuple[bool, str]:
         with self._lock, self._connect() as conn:

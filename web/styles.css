@@ -679,6 +679,59 @@ body[data-state="stopped"] .linglian-avatar {
   background: var(--red-dark);
 }
 
+/* Embodied avatar presets (per household member) */
+.preset-avatar {
+  display: block;
+  overflow: visible;
+}
+.linglian-stage.avatar-switching .linglian-avatar:not(.hidden) {
+  animation: avatarPop 0.38s ease-out;
+}
+.avatar-picker-row {
+  align-items: center;
+}
+.avatar-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.avatar-choice {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 6px 12px 6px 8px;
+  border: 2px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.1s ease;
+}
+.avatar-choice:active { transform: scale(0.97); }
+.avatar-choice.selected {
+  border-color: #8b5cf6;
+  background: #f5f3ff;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+.avatar-choice .avatar-thumb {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  pointer-events: none;
+}
+.member-pref-hint, #memberPrefHint {
+  font-size: 12px;
+}
+
+@keyframes avatarPop {
+  0% { transform: scale(0.86); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
 .hidden {
   display: none !important;
 }

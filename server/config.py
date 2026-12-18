@@ -112,12 +112,15 @@ class Settings:
     ab_cli_bin: str = os.environ.get("XIAOSHU_AB_CLI_BIN", "/home/pallasting/.local/bin/agent-cli")
     ab_db_path: str = os.environ.get("XIAOSHU_AB_DB", "")
 
-    # Home Hub L0 adapter: Onkyo PR-RZ5100 multi-zone AVR (eISCP)
+    # Home Hub adapters: Onkyo PR-RZ5100 (eISCP) + optional local Home Assistant / MQTT
     onkyo_host: str = os.environ.get("XIAOSHU_ONKYO_HOST", "192.168.1.20")
     onkyo_port: int = int(os.environ.get("XIAOSHU_ONKYO_PORT", "60128"))
     onkyo_max_volume: int = int(os.environ.get("XIAOSHU_ONKYO_MAX_VOLUME", "45"))
     # Disabled until real room loudness calibration is completed.
     onkyo_volume_cap_enabled: bool = os.environ.get("XIAOSHU_ONKYO_VOLUME_CAP_ENABLED", "0") == "1"
+    home_assistant_url: str = os.environ.get("XIAOSHU_HA_URL", "")
+    home_assistant_token_env: str = os.environ.get("XIAOSHU_HA_TOKEN_ENV", "XIAOSHU_HA_TOKEN")
+    mqtt_broker: str = os.environ.get("XIAOSHU_MQTT_BROKER", "")
 
     # Runtime storage & household 30-day raw history SQLite
     runtime_dir: Path = Path(

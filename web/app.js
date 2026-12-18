@@ -20,10 +20,14 @@
   const parentToggle = document.getElementById("parentToggle");
   const parentDrawer = document.getElementById("parentDrawer");
   const voiceSelect = document.getElementById("voiceSelect");
+  const avatarPicker = document.getElementById("avatarPicker");
+  const linglianStage = document.querySelector(".linglian-stage");
+  const memberPrefHint = document.getElementById("memberPrefHint");
   const cloudModeSelect = document.getElementById("cloudModeSelect");
   const autoStopVad = document.getElementById("autoStopVad");
   const visionConsentCheck = document.getElementById("visionConsentCheck");
   const onkyoL1Check = document.getElementById("onkyoL1Check");
+  const homeL1Check = document.getElementById("homeL1Check");
   const cloudLookupCheck = document.getElementById("cloudLookupCheck");
   const voiceprintCheck = document.getElementById("voiceprintCheck");
   const textForm = document.getElementById("textForm");
@@ -31,6 +35,9 @@
   const metaLine = document.getElementById("metaLine");
   const meterLine = document.getElementById("meterLine");
   const onkyoLine = document.getElementById("onkyoLine");
+  const gatewayLine = document.getElementById("gatewayLine");
+  const linglianAvatarImg = document.getElementById("linglianAvatar");
+  const avatarHalo = document.getElementById("avatarHalo");
   const memberSelect = document.getElementById("memberSelect");
   const memberPill = memberSelect ? memberSelect.closest(".member-pill") : null;
   const historyStatsLine = document.getElementById("historyStatsLine");
@@ -80,6 +87,18 @@
   let playbackVolume = 0.9;
   let currentTtsSpeed = 1.02;
   let activeMemberId = localStorage.getItem("xiaoshu_member_id") || "child";
+  const DEFAULT_AVATAR_PRESETS = [
+    { id: "xiaoshu", label: "经典小树苗", emoji: "🌱" },
+    { id: "sunflower", label: "暖阳向日葵", emoji: "🌻" },
+    { id: "starcat", label: "星云小猫", emoji: "🐱" },
+    { id: "owl", label: "书卷猫头鹰", emoji: "🦉" },
+  ];
+  let avatarPresets = DEFAULT_AVATAR_PRESETS;
+  let currentAvatarId = "xiaoshu";
+  try {
+    const cachedAvatar = localStorage.getItem("xiaoshu_avatar_" + activeMemberId);
+    if (cachedAvatar) currentAvatarId = cachedAvatar;
+  } catch (_) {}
   let membersCache = [];
 
   // Gapless Web Audio API playback engine (interruptible)
@@ -565,11 +584,120 @@
       updateVisionPrivacyBadge(visionConsentCheck.checked);
     }
     if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
+    if (homeL1Check) homeL1Check.checked = Boolean(c.home_l1_enabled);
     if (cloudLookupCheck && typeof c.cloud_lookup_enabled === "boolean") {
       cloudLookupCheck.checked = c.cloud_lookup_enabled;
     }
     if (voiceprintCheck && typeof c.voiceprint_enabled === "boolean") {
       voiceprintCheck.checked = c.voiceprint_enabled;
+    }
+  }
+
+  function applyAvatar(avatarId) {
+    const preset = avatarPresets.find((p) => p.id === avatarId) || avatarPresets[0] || { id: "xiaoshu", label: "经典小树苗" };
+    const known = preset.id;
+    const changed = known !== currentAvatarId;
+    currentAvatarId = known;
+
+    if (preset.image_url && linglianAvatarImg) {
+      // Xidengpu Lotus Friend PNG sprite + authentic theme palette & halo glow
+      linglianAvatarImg.src = preset.image_url;
+      linglianAvatarImg.alt = preset.label || known;
+      document.querySelectorAll(".linglian-avatar[data-avatar]").forEach((el) => {
+        el.classList.toggle("hidden", el !== linglianAvatarImg);
+      });
+      if (preset.bg_top) document.documentElement.style.setProperty("--bg-top", preset.bg_top);
+      if (preset.bg_bottom) document.documentElement.style.setProperty("--bg-bottom", preset.bg_bottom);
+      if (avatarHalo && preset.halo_rgb) {
+        avatarHalo.style.background = `radial-gradient(circle, rgba(${preset.halo_rgb}, 0.65) 0%, rgba(${preset.halo_rgb}, 0) 72%)`;
+      }
+    } else {
+      if (linglianAvatarImg) {
+        linglianAvatarImg.src = "/static/linglian.png";
+        linglianAvatarImg.alt = "小树 · 铃帘形象";
+      }
+      document.documentElement.style.removeProperty("--bg-top");
+      document.documentElement.style.removeProperty("--bg-bottom");
+      if (avatarHalo) avatarHalo.style.background = "";
+      document.querySelectorAll(".linglian-avatar[data-avatar]").forEach((el) => {
+        el.classList.toggle("hidden", el.dataset.avatar !== known);
+      });
+    }
+    if (avatarPicker) {
+      avatarPicker.querySelectorAll(".avatar-choice").forEach((btn) => {
+        const on = btn.dataset.avatar === known;
+        btn.classList.toggle("selected", on);
+        btn.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    }
+    if (changed && linglianStage) {
+      linglianStage.classList.remove("avatar-switching");
+      void linglianStage.offsetWidth;
+      linglianStage.classList.add("avatar-switching");
+    }
+    try { localStorage.setItem("xiaoshu_avatar_" + activeMemberId, known); } catch (_) {}
+  }
+
+  function renderAvatarPicker() {
+    if (!avatarPicker) return;
+    avatarPicker.innerHTML = "";
+    avatarPresets.forEach((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "avatar-choice";
+      btn.dataset.avatar = p.id;
+      btn.setAttribute("role", "radio");
+      btn.title = p.tagline ? `${p.label} — ${p.tagline}` : p.label;
+      if (p.image_url) {
+        const img = document.createElement("img");
+        img.src = p.image_url;
+        img.alt = "";
+        img.className = "avatar-thumb";
+        img.setAttribute("aria-hidden", "true");
+        btn.appendChild(img);
+      } else {
+        const stageEl = document.querySelector('.linglian-avatar[data-avatar="' + p.id + '"]');
+        if (stageEl) {
+          const thumb = stageEl.cloneNode(true);
+          thumb.removeAttribute("id");
+          thumb.classList.remove("linglian-avatar", "hidden");
+          thumb.classList.add("avatar-thumb");
+          thumb.setAttribute("aria-hidden", "true");
+          btn.appendChild(thumb);
+        } else {
+          const span = document.createElement("span");
+          span.textContent = p.emoji || "🌱";
+          btn.appendChild(span);
+        }
+      }
+      const label = document.createElement("span");
+      label.textContent = p.label;
+      btn.appendChild(label);
+      btn.addEventListener("click", () => {
+        applyAvatar(p.id);
+        sendJson({ type: "set_avatar", avatar_id: p.id });
+      });
+      avatarPicker.appendChild(btn);
+    });
+    applyAvatar(currentAvatarId);
+  }
+
+  function syncVoiceSelect(voice) {
+    if (!voiceSelect || !voice) return;
+    if ([...voiceSelect.options].some((o) => o.value === voice)) {
+      voiceSelect.value = voice;
+    }
+  }
+
+  // Apply the active member's saved TTS voice + embodied avatar (refresh, manual switch, voiceprint switch).
+  function applyMemberPrefs(msg) {
+    const member = msg && msg.active_member ? msg.active_member : null;
+    const voice = (msg && (msg.tts_voice || msg.voice)) || (member && (member.tts_voice || member.voice_pref)) || "";
+    const avatar = (msg && msg.avatar_id) || (member && member.avatar_id) || "xiaoshu";
+    if (voice) syncVoiceSelect(voice);
+    applyAvatar(avatar);
+    if (memberPrefHint && member && member.display_name) {
+      memberPrefHint.textContent = "音色与形象会自动保存到「" + member.display_name + "」";
     }
   }
 
@@ -637,15 +765,46 @@
           });
           if (msg.tts_speed) currentTtsSpeed = msg.tts_speed;
           applyControls(msg.controls);
-          applyMembers(msg.members, msg.active_member);
+          // The server binds its default member before our hello restores this Pad's stored member,
+          // so keep the stored member id here; hello's member_updated / member_prefs syncs prefs next.
+          applyMembers(msg.members, null);
+          if (Array.isArray(msg.avatars) && msg.avatars.length > 0) {
+            avatarPresets = msg.avatars;
+          }
+          renderAvatarPicker();
+          if (msg.active_member && msg.active_member.member_id === activeMemberId) {
+            applyMemberPrefs(msg);
+          }
           renderMeter(msg.meter);
           if (!isPlaybackActive() && !recording) {
             setVisualState("idle", "happy");
           }
           break;
         }
+        case "member_prefs": {
+          if (!msg.active_member || msg.active_member.member_id === activeMemberId) {
+            applyMembers(msg.members, msg.active_member || null);
+            applyMemberPrefs(msg);
+          }
+          break;
+        }
+        case "voice_updated": {
+          if (!msg.member_id || msg.member_id === activeMemberId) {
+            syncVoiceSelect(msg.tts_voice || msg.voice);
+          }
+          if (Array.isArray(msg.members)) membersCache = msg.members;
+          break;
+        }
+        case "avatar_updated": {
+          if (!msg.member_id || msg.member_id === activeMemberId) {
+            applyAvatar(msg.avatar_id);
+          }
+          if (Array.isArray(msg.members)) membersCache = msg.members;
+          break;
+        }
         case "member_updated": {
           applyMembers(msg.members, msg.active_member);
+          applyMemberPrefs(msg);
           if (memberPill) memberPill.classList.remove("needs-confirm");
           const name = msg.active_member ? msg.active_member.display_name : activeMemberId;
           const turns = msg.context_turns || 0;
@@ -1233,10 +1392,26 @@
     }
   }
 
+  async function refreshGatewayStatus() {
+    if (!gatewayLine) return;
+    try {
+      const resp = await fetch("/api/home/devices");
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const ha = (d.adapters && d.adapters.home_assistant) || {};
+      const mqtt = (d.adapters && d.adapters.mqtt) || {};
+      const haTag = ha.configured ? (ha.reachable ? `HA在线(${ha.entities_count})` : "HA离线") : "HA未配置";
+      const mqttTag = mqtt.configured ? "MQTT已配置" : "MQTT预留";
+      const l1Tag = d.policies && d.policies.home_l1_enabled ? "L1已开" : "L0只读";
+      gatewayLine.textContent = `家庭网关[${l1Tag}·L2硬拦截]：${haTag} · ${mqttTag}`;
+    } catch (_) {}
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
     if (!parentDrawer.classList.contains("hidden")) {
       refreshOnkyoStatus();
+      refreshGatewayStatus();
       refreshHouseholdStatus();
       refreshProposals();
       refreshVoiceprintStatus();
@@ -1317,6 +1492,13 @@
     onkyoL1Check.addEventListener("change", () => {
       sendJson({ type: "set_controls", onkyo_l1_enabled: onkyoL1Check.checked });
       setTimeout(refreshOnkyoStatus, 150);
+    });
+  }
+
+  if (homeL1Check) {
+    homeL1Check.addEventListener("change", () => {
+      sendJson({ type: "set_controls", home_l1_enabled: homeL1Check.checked });
+      setTimeout(refreshGatewayStatus, 150);
     });
   }
 

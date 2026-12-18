@@ -24,8 +24,10 @@ from .ab_bridge import (
     is_valid_family_scope,
 )
 from .asr import LocalAsrEngine
+from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
+from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, MemberProfile
 from .onkyo_eiscp import OnkyoEiscpClient
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
@@ -49,6 +51,7 @@ class ParentControls:
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
     onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
+    home_l1_enabled: bool = False  # Stage B: Parent gate for non-AVR L1 home devices (HA/MQTT lights/scenes)
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
@@ -59,6 +62,7 @@ class ParentControls:
             "vision_cloud_consent": self.vision_cloud_consent,
             "onkyo_l1_enabled": self.onkyo_l1_enabled,
             "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
+            "home_l1_enabled": self.home_l1_enabled,
             "cloud_lookup_enabled": self.cloud_lookup_enabled,
             "voiceprint_enabled": self.voiceprint_enabled,
             "cloud_turn_budget": self.cloud_turn_budget,
@@ -110,6 +114,7 @@ class SessionRecord:
     last_reply: str = ""
     last_emotion: str = "happy"
     game_context: GameContext | None = None
+    avatar_id: str = "xiaoshu"
     active_task: asyncio.Task[None] | None = None
 
 
@@ -123,6 +128,12 @@ class CompanionRuntime:
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
         self.onkyo = OnkyoEiscpClient()
+        self.home_gateway = HomeControlGateway(
+            onkyo=self.onkyo,
+            ha_url=SETTINGS.home_assistant_url,
+            ha_token_env=SETTINGS.home_assistant_token_env,
+            mqtt_broker=SETTINGS.mqtt_broker,
+        )
         self.store = HouseholdStore(
             SETTINGS.household_db_path,
             retention_days=SETTINGS.raw_history_retention_days,
@@ -229,6 +240,61 @@ async def home_onkyo_control(payload: dict[str, Any] = Body(...)):
     )
     status_code = 200 if res.ok else 403 if not RUNTIME.controls.onkyo_l1_enabled else 400
     return JSONResponse(res.to_dict(), status_code=status_code)
+
+
+@app.get("/api/avatars")
+async def get_avatars_catalog():
+    """List all embodied avatars (classic presets + all 9 Xidengpu Lotus Friends)."""
+    return JSONResponse({"ok": True, "avatars": [dict(p) for p in AVATAR_PRESETS]})
+
+
+@app.get("/api/home/devices")
+async def home_gateway_devices():
+    """Stage B unified L0 read-only inventory across local home adapters (Onkyo, HA, MQTT)."""
+    inv = await RUNTIME.home_gateway.list_devices_l0(
+        onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+        home_l1_enabled=RUNTIME.controls.home_l1_enabled,
+    )
+    return JSONResponse({"ok": True, **inv})
+
+
+@app.post("/api/home/action")
+async def home_gateway_action(payload: dict[str, Any] = Body(...)):
+    """Stage B unified L0/L1/L2 permission gateway dispatch.
+
+    - L0: read-only status (always allowed)
+    - L1: reversible controls (requires parent L1 toggle)
+    - L2: high-risk/irreversible actions (hard-blocked with 403 + queues parent confirmation proposal)
+    """
+    adapter = str(payload.get("adapter") or "").strip()
+    target = str(payload.get("target") or "").strip()
+    action = str(payload.get("action") or "").strip()
+    actor = str(payload.get("actor") or "parent_api").strip()[:32]
+    value = payload.get("value")
+    res = await RUNTIME.home_gateway.dispatch(
+        adapter=adapter,
+        target=target,
+        action=action,
+        value=value,
+        actor=actor,
+        onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+        home_l1_enabled=RUNTIME.controls.home_l1_enabled,
+    )
+    body = res.to_dict()
+    if res.requires_parent_proposal:
+        try:
+            prop = RUNTIME.store.create_proposal(
+                member_id=actor,
+                kind="family_memory",
+                title=f"L2 高危设备操作申请：{adapter}/{target} -> {action}",
+                payload={"adapter": adapter, "target": target, "action": action, "value": value, "tier": "L2"},
+                reason="由家庭设备安全网关自动拦截，需家长人工确认",
+            )
+            body["proposal_id"] = prop.id
+        except Exception:
+            pass
+    status_code = 200 if res.ok else 403 if res.tier == "L2" or "未开启" in res.detail or "家长" in res.detail else 400
+    return JSONResponse(body, status_code=status_code)
 
 
 @app.get("/api/household/members")
@@ -591,6 +657,8 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
         RUNTIME.controls.onkyo_l1_enabled = bool(payload["onkyo_l1_enabled"])
     if "onkyo_ducking_enabled" in payload:
         RUNTIME.controls.onkyo_ducking_enabled = bool(payload["onkyo_ducking_enabled"])
+    if "home_l1_enabled" in payload:
+        RUNTIME.controls.home_l1_enabled = bool(payload["home_l1_enabled"])
     if "cloud_lookup_enabled" in payload:
         RUNTIME.controls.cloud_lookup_enabled = bool(payload["cloud_lookup_enabled"])
     if "voiceprint_enabled" in payload:
@@ -736,8 +804,7 @@ async def _handle_turn(
                             ws,
                             {
                                 "type": "member_updated",
-                                "active_member": found_member.to_dict(),
-                                "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                                **_session_member_sync(session),
                                 "context_turns": len(session.history) // 2,
                                 "via": "voiceprint",
                                 "score": round(sp_res.score, 3),
@@ -906,6 +973,7 @@ async def _handle_turn(
             limit=5,
         )
         memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
+        active_av = AVATARS_BY_ID.get(session.avatar_id)
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
@@ -914,6 +982,9 @@ async def _handle_turn(
             member_id=session.member_id,
             member_name=session.member_name,
             member_role=session.member_role,
+            avatar_id=session.avatar_id,
+            avatar_name=active_av.name if active_av else "小树",
+            avatar_persona=active_av.persona_hint if active_av else "",
             memory_snippets=memory_snippets,
             allow_external_lookup=RUNTIME.controls.cloud_lookup_enabled,
             max_lookup_steps=SETTINGS.cloud_max_lookup_steps,
@@ -1074,15 +1145,76 @@ async def _handle_turn(
             await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
 
 
+# Virtual embodied avatar presets selectable per household member:
+# 4 classic presets + all 9 Xidengpu (《汐灯》) Lotus Friends characters with authentic art & color palettes.
+AVATAR_PRESETS: tuple[dict[str, str], ...] = (
+    {"id": "xiaoshu", "label": "经典小树苗", "emoji": "🌱", "group": "classic"},
+    {"id": "sunflower", "label": "暖阳向日葵", "emoji": "🌻", "group": "classic"},
+    {"id": "starcat", "label": "星云小猫", "emoji": "🐱", "group": "classic"},
+    {"id": "owl", "label": "书卷猫头鹰", "emoji": "🦉", "group": "classic"},
+    *(
+        {
+            "id": spec.avatar_id,
+            "label": f"汐灯·{spec.name}",
+            "emoji": "🪷",
+            "group": "xidengpu",
+            "image_url": spec.image_url,
+            "tint": spec.tint,
+            "bg_top": spec.bg_top,
+            "bg_bottom": spec.bg_bottom,
+            "halo_rgb": spec.halo_rgb,
+            "tagline": spec.tagline,
+        }
+        for spec in AVATAR_CATALOG
+    ),
+)
+AVATAR_IDS = frozenset(p["id"] for p in AVATAR_PRESETS)
+DEFAULT_AVATAR_ID = "xiaoshu"
+
+
+def _member_tts_voice(member: MemberProfile) -> str:
+    """Return the member's saved Kokoro voice, falling back to the configured default."""
+    for candidate in (member.tts_voice, member.voice_pref):
+        if candidate and candidate in AVAILABLE_VOICES:
+            return candidate
+    return SETTINGS.tts_voice if SETTINGS.tts_voice in AVAILABLE_VOICES else "zf_xiaoxiao"
+
+
+def _member_avatar_id(member: MemberProfile) -> str:
+    return member.avatar_id if member.avatar_id in AVATAR_IDS else DEFAULT_AVATAR_ID
+
+
+def _member_payload(member: MemberProfile) -> dict[str, Any]:
+    data = member.to_dict()
+    data["tts_voice"] = _member_tts_voice(member)
+    data["avatar_id"] = _member_avatar_id(member)
+    return data
+
+
+def _members_payload() -> list[dict[str, Any]]:
+    return [_member_payload(m) for m in RUNTIME.store.list_members()]
+
+
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
-    """Switch a live WS session to a household member and hydrate their isolated recent history."""
+    """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     session.member_id = member.member_id
     session.member_name = member.display_name
     session.member_role = member.role
     session.history = RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
     session.last_reply = ""
-    if member.voice_pref and member.voice_pref in AVAILABLE_VOICES:
-        session.voice = member.voice_pref
+    # Always apply this member's saved voice (or the default) so a previous member's voice never leaks.
+    session.voice = _member_tts_voice(member)
+    session.avatar_id = _member_avatar_id(member)
+
+
+def _session_member_sync(session: SessionRecord) -> dict[str, Any]:
+    member = RUNTIME.store.resolve_member(session.member_id)
+    return {
+        "active_member": _member_payload(member),
+        "members": _members_payload(),
+        "tts_voice": session.voice,
+        "avatar_id": session.avatar_id,
+    }
 
 
 def _append_history(session: SessionRecord, user_text: str, assistant_text: str) -> None:
@@ -1171,9 +1303,12 @@ async def companion_ws(ws: WebSocket):
             "cloud_backend": SETTINGS.cloud_backend,
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
-            "active_member": active_member.to_dict(),
-            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+            "active_member": _member_payload(active_member),
+            "members": _members_payload(),
             "voice": session.voice,
+            "tts_voice": session.voice,
+            "avatar_id": session.avatar_id,
+            "avatars": [dict(p) for p in AVATAR_PRESETS],
             "tts_speed": round(session.tts_speed, 2),
             "voices": list(AVAILABLE_VOICES),
         },
@@ -1207,11 +1342,20 @@ async def companion_ws(ws: WebSocket):
                             ws,
                             {
                                 "type": "member_updated",
-                                "active_member": found.to_dict(),
-                                "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                                **_session_member_sync(session),
                                 "context_turns": len(session.history) // 2,
+                                "via": "hello",
                             },
                         )
+                else:
+                    # Same member as the default binding: still confirm its saved voice + avatar to the Pad.
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "member_prefs",
+                            **_session_member_sync(session),
+                        },
+                    )
 
             elif mtype == "set_member":
                 req_member_id = str(msg.get("member_id") or "").strip()
@@ -1223,9 +1367,9 @@ async def companion_ws(ws: WebSocket):
                         ws,
                         {
                             "type": "member_updated",
-                            "active_member": found.to_dict(),
-                            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+                            **_session_member_sync(session),
                             "context_turns": len(session.history) // 2,
+                            "via": "manual",
                         },
                     )
                 else:
@@ -1245,7 +1389,38 @@ async def companion_ws(ws: WebSocket):
                 voice = str(msg.get("voice") or "")
                 if voice in AVAILABLE_VOICES:
                     session.voice = voice
-                    await _send_json(ws, {"type": "voice_updated", "voice": voice})
+                    try:
+                        RUNTIME.store.set_member_preferences(session.member_id, tts_voice=voice)
+                    except Exception as exc:
+                        logger.warning("Failed to persist voice for member %s: %s", session.member_id, exc)
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "voice_updated",
+                            "voice": voice,
+                            "tts_voice": voice,
+                            "member_id": session.member_id,
+                            "members": _members_payload(),
+                        },
+                    )
+
+            elif mtype == "set_avatar":
+                avatar_id = str(msg.get("avatar_id") or "")
+                if avatar_id in AVATAR_IDS:
+                    session.avatar_id = avatar_id
+                    try:
+                        RUNTIME.store.set_member_preferences(session.member_id, avatar_id=avatar_id)
+                    except Exception as exc:
+                        logger.warning("Failed to persist avatar for member %s: %s", session.member_id, exc)
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "avatar_updated",
+                            "avatar_id": avatar_id,
+                            "member_id": session.member_id,
+                            "members": _members_payload(),
+                        },
+                    )
 
             elif mtype == "set_controls":
                 updated = _apply_parent_controls(msg)

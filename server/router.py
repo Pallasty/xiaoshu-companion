@@ -72,6 +72,10 @@ class TurnInput:
     member_id: str = "child"
     member_name: str = "小朋友"
     member_role: str = "child"
+    # Active Xidengpu embodied avatar persona
+    avatar_id: str = "linglian"
+    avatar_name: str = "铃帘"
+    avatar_persona: str = ""
     # Step 2 scoped long-term memory snippets assembled locally by host (family:member:* + family:shared [+ family:parent])
     memory_snippets: list[str] = field(default_factory=list)
     # Step 2 cloud read-only multi-step knowledge lookup policy (e.g. GitHub/cloud docs)
@@ -291,10 +295,12 @@ class CognitiveRouter:
             lines = "\n".join(f"- {s}" for s in turn.memory_snippets[:5])
             memory_block = f"\n已按当前成员隔离筛选的长期记忆：\n{lines}\n"
         game_block = format_game_context_prompt(turn.game_context)
+        avatar_block = f"\n当前具身形象：{turn.avatar_name}。{turn.avatar_persona}\n" if turn.avatar_persona else ""
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
             f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}"
+            f"{avatar_block}"
             f"{memory_block}"
             f"{game_block}\n"
             f"当前家庭中枢能力状态：\n"
