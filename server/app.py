@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from .ab_bridge import AgentBridgeAdapter
 from .asr import LocalAsrEngine
 from .config import SETTINGS
+from .onkyo_eiscp import OnkyoEiscpClient
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
@@ -98,6 +99,7 @@ class CompanionRuntime:
         self.tts = LocalMandarinTtsEngine()
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
+        self.onkyo = OnkyoEiscpClient()
         self.controls = ParentControls()
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
@@ -178,11 +180,19 @@ async def healthz():
     )
 
 
+@app.get("/api/home/onkyo")
+async def home_onkyo_status(refresh: bool = False):
+    """L0 read-only status for Onkyo PR-RZ5100 multi-zone AVR (Living Room / Kitchen / Study)."""
+    snap = await RUNTIME.onkyo.get_status(force=refresh)
+    return JSONResponse(snap.to_dict())
+
+
 @app.get("/api/parent/status")
 async def parent_status():
-    """Read-only parent dashboard data: controls, runtime meter, session states, and turn summaries."""
+    """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, and turn summaries."""
     fast_ok = await RUNTIME.router.check_fast_llm_health()
     ab = await RUNTIME.ab.get_status()
+    onkyo = await RUNTIME.onkyo.get_status()
     return JSONResponse(
         {
             "uptime_s": int(time.time() - RUNTIME.started_at),
@@ -190,6 +200,7 @@ async def parent_status():
             "cloud_backend": SETTINGS.cloud_backend,
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
+            "onkyo": onkyo.to_dict(),
             "ab_status": {
                 "reachable": ab.reachable,
                 "resident_name": ab.resident_name,

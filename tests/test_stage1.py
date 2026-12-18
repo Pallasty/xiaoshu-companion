@@ -11,6 +11,16 @@ os.environ["XIAOSHU_SKIP_WARMUP"] = "1"
 from fastapi.testclient import TestClient
 
 from server.app import RUNTIME, app
+from server.onkyo_eiscp import (
+    DEFAULT_ZONES,
+    OnkyoSnapshot,
+    ZoneState,
+    apply_eiscp_frames_to_zones,
+    build_eiscp_packet,
+    clamp_safe_volume,
+    parse_discovery_payload,
+    parse_eiscp_frames,
+)
 from server.router import (
     CardPayload,
     RouteDecision,
@@ -212,3 +222,50 @@ def test_websocket_instant_commands_offline_mode_and_meter():
     # Restore default hybrid mode after test
     RUNTIME.controls.cloud_mode = "hybrid"
     RUNTIME.controls.vision_cloud_consent = False
+
+
+def test_onkyo_eiscp_parsing_zones_and_volume_cap():
+    pkt = build_eiscp_packet("PWR01") + build_eiscp_packet("MVL28") + build_eiscp_packet("SLI2B") + build_eiscp_packet("ZPW00") + build_eiscp_packet("PW301")
+    frames = parse_eiscp_frames(pkt)
+    assert frames == ["PWR01", "MVL28", "SLI2B", "ZPW00", "PW301"]
+
+    model, mac = parse_discovery_payload("ECNPR-RZ5100/60128/XX/0009B04E2AF8")
+    assert model == "PR-RZ5100"
+    assert mac == "0009B04E2AF8"
+
+    zones = [
+        ZoneState(d.zone_id, d.room_name, d.role, d.wired, d.max_volume_cap)
+        for d in DEFAULT_ZONES
+    ]
+    assert [(z.zone_id, z.room_name) for z in zones] == [
+        ("main", "客厅"),
+        ("zone2", "厨房"),
+        ("zone3", "书房"),
+    ]
+    apply_eiscp_frames_to_zones(frames, zones)
+    assert zones[0].power == "on" and zones[0].volume == 40 and zones[0].source == "NET / DLNA"
+    assert zones[1].power == "standby"
+    assert zones[2].power == "on"
+
+    # Hard volume ceilings protect Study (child zone) and speakers
+    assert clamp_safe_volume("zone3", 99) <= 35
+    assert clamp_safe_volume("main", -5) == 0
+
+
+def test_home_onkyo_endpoint():
+    fake_snap = OnkyoSnapshot(
+        host="192.168.1.20",
+        port=60128,
+        reachable=True,
+        model="PR-RZ5100",
+        mac="0009B04E2AF8",
+        zones=[ZoneState(d.zone_id, d.room_name, d.role, d.wired, d.max_volume_cap) for d in DEFAULT_ZONES],
+    )
+    with patch.object(RUNTIME.onkyo, "get_status", AsyncMock(return_value=fake_snap)):
+        client = TestClient(app)
+        resp = client.get("/api/home/onkyo")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["model"] == "PR-RZ5100"
+        assert body["control_enabled"] is False
+        assert [z["room_name"] for z in body["zones"]] == ["客厅", "厨房", "书房"]

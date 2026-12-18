@@ -83,6 +83,11 @@ class Settings:
     # Agent-Bridge integration (read/identity/status over local HTTP)
     ab_http_url: str = os.environ.get("XIAOSHU_AB_HTTP_URL", "http://127.0.0.1:7878")
 
+    # Home Hub L0 adapter: Onkyo PR-RZ5100 multi-zone AVR (eISCP)
+    onkyo_host: str = os.environ.get("XIAOSHU_ONKYO_HOST", "192.168.1.20")
+    onkyo_port: int = int(os.environ.get("XIAOSHU_ONKYO_PORT", "60128"))
+    onkyo_max_volume: int = int(os.environ.get("XIAOSHU_ONKYO_MAX_VOLUME", "45"))
+
     # Runtime storage
     runtime_dir: Path = Path(
         os.environ.get("XIAOSHU_RUNTIME_DIR", "/4TNVMe3/xiaoshu-companion-runtime")

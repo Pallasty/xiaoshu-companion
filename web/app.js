@@ -27,6 +27,7 @@
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
   const meterLine = document.getElementById("meterLine");
+  const onkyoLine = document.getElementById("onkyoLine");
 
   let ws = null;
   let reconnectTimer = null;
@@ -471,8 +472,27 @@
     }
   });
 
+  async function refreshOnkyoStatus() {
+    if (!onkyoLine) return;
+    try {
+      const resp = await fetch("/api/home/onkyo");
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const zoneSummary = (d.zones || [])
+        .map((z) => {
+          const state = !z.wired ? "待接线" : z.power === "on" ? `开机${z.volume != null ? ` Vol:${z.volume}` : ""}` : "待机";
+          return `${z.room_name}(${state})`;
+        })
+        .join(" · ");
+      onkyoLine.textContent = `功放 ${d.model} [${d.reachable ? "局域网在线" : "离线"}]：${zoneSummary}`;
+    } catch (_) {}
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
+    if (!parentDrawer.classList.contains("hidden")) {
+      refreshOnkyoStatus();
+    }
   });
 
   voiceSelect.addEventListener("change", () => {
