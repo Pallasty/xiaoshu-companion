@@ -24,6 +24,7 @@
   const linglianStage = document.querySelector(".linglian-stage");
   const memberPrefHint = document.getElementById("memberPrefHint");
   const cloudModeSelect = document.getElementById("cloudModeSelect");
+  const cloudBackendSelect = document.getElementById("cloudBackendSelect");
   const autoStopVad = document.getElementById("autoStopVad");
   const visionConsentCheck = document.getElementById("visionConsentCheck");
   const onkyoL1Check = document.getElementById("onkyoL1Check");
@@ -579,6 +580,7 @@
   function applyControls(c) {
     if (!c) return;
     if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
+    if (cloudBackendSelect && c.cloud_backend) cloudBackendSelect.value = c.cloud_backend;
     if (visionConsentCheck) {
       visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
       updateVisionPrivacyBadge(visionConsentCheck.checked);
@@ -1483,6 +1485,45 @@
   cloudModeSelect.addEventListener("change", () => {
     sendJson({ type: "set_controls", cloud_mode: cloudModeSelect.value });
   });
+
+  if (cloudBackendSelect) {
+    cloudBackendSelect.addEventListener("change", () => {
+      sendJson({ type: "set_controls", cloud_backend: cloudBackendSelect.value });
+    });
+  }
+
+  const viewAgentOpsBtn = document.getElementById("viewAgentOpsBtn");
+  const agentOpsList = document.getElementById("agentOpsList");
+  if (viewAgentOpsBtn && agentOpsList) {
+    viewAgentOpsBtn.addEventListener("click", async () => {
+      const showing = !agentOpsList.classList.contains("hidden");
+      if (showing) {
+        agentOpsList.classList.add("hidden");
+        return;
+      }
+      agentOpsList.classList.remove("hidden");
+      agentOpsList.textContent = "正在加载云端 Agent 操作记录…";
+      try {
+        const res = await fetch("/api/household/agent_ops?limit=20");
+        const data = await res.json();
+        const ops = data.ops || [];
+        if (!ops.length) {
+          agentOpsList.textContent = "暂无云端 Agent 操作记录";
+          return;
+        }
+        agentOpsList.innerHTML = "";
+        for (const op of ops) {
+          const row = document.createElement("div");
+          row.className = "history-item";
+          const syncTag = op.ab_synced ? "已回传AB" : "仅本地";
+          row.textContent = `[${op.backend}${op.model ? "/" + op.model : ""}] ${op.tool_name} (${op.status}, ${op.elapsed_ms}ms, ${syncTag}) · ${op.result_summary}`;
+          agentOpsList.appendChild(row);
+        }
+      } catch (err) {
+        agentOpsList.textContent = "加载操作记录失败";
+      }
+    });
+  }
 
   visionConsentCheck.addEventListener("change", () => {
     sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked });

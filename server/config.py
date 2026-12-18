@@ -37,17 +37,57 @@ class Settings:
     fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "edgeinstant")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
-    # Cloud deep reasoning (codex exec by default; optional OpenAI-compatible/Grok HTTP fallback)
+    # Cloud deep reasoning (3 selectable backends: codex_exec | kilo_autofree | grok_http)
     cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "codex_exec")
     codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
     codex_model: str = os.environ.get("XIAOSHU_CODEX_MODEL", "")
     codex_timeout_s: float = float(os.environ.get("XIAOSHU_CODEX_TIMEOUT", "60.0"))
+    codex_isolated_home: Path = Path(
+        os.environ.get(
+            "XIAOSHU_CODEX_HOME",
+            str(
+                Path(os.environ.get("XIAOSHU_RUNTIME_DIR", "/4TNVMe3/xiaoshu-companion-runtime"))
+                / "cache"
+                / "codex_home_isolated"
+            ),
+        )
+    )
+    # Kilo Gateway AutoFree (anonymous free, zero-cost catalog verified)
+    kilo_api_url: str = os.environ.get(
+        "XIAOSHU_KILO_URL",
+        "https://ai-gateway.kilo.ai/api/v1/chat/completions",
+    )
+    kilo_models_url: str = os.environ.get(
+        "XIAOSHU_KILO_MODELS_URL",
+        "https://ai-gateway.kilo.ai/api/v1/models",
+    )
+    kilo_model: str = os.environ.get("XIAOSHU_KILO_MODEL", "kilo-auto/free")
+    kilo_api_key_env: str = os.environ.get("XIAOSHU_KILO_API_KEY_ENV", "KILO_API_KEY")
+    kilo_timeout_s: float = float(os.environ.get("XIAOSHU_KILO_TIMEOUT", "60.0"))
+    # xAI Grok HTTP (standby OpenAI-compatible agent backend; key from env / machine.env)
+    grok_api_url: str = os.environ.get(
+        "XIAOSHU_GROK_URL",
+        os.environ.get("XIAOSHU_CLOUD_HTTP_URL", "https://api.x.ai/v1/chat/completions"),
+    )
+    grok_model: str = os.environ.get(
+        "XIAOSHU_GROK_MODEL",
+        os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "grok-3-mini"),
+    )
+    grok_api_key_env: str = os.environ.get("XIAOSHU_GROK_API_KEY_ENV", "XAI_API_KEY")
+    machine_env_path: Path = Path(
+        os.environ.get("XIAOSHU_MACHINE_ENV", "/home/pallasting/.agent-bridge-secure/machine.env")
+    )
+    # Legacy HTTP aliases kept for backwards compatibility
     cloud_http_url: str = os.environ.get("XIAOSHU_CLOUD_HTTP_URL", "")
     cloud_http_model: str = os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "")
-    cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")
+    cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "XAI_API_KEY")
     cloud_turn_budget: int = int(os.environ.get("XIAOSHU_CLOUD_TURN_BUDGET", "50"))
     cloud_allow_external_lookup: bool = os.environ.get("XIAOSHU_CLOUD_ALLOW_LOOKUP", "1") == "1"
     cloud_max_lookup_steps: int = int(os.environ.get("XIAOSHU_CLOUD_MAX_LOOKUP_STEPS", "3"))
+    github_allowed_repos: str = os.environ.get(
+        "XIAOSHU_GITHUB_REPOS",
+        "Pallasty/xiaoshu-companion,Pallasty/Agent-Bridge",
+    )
 
     # Local ASR (SenseVoiceSmall ONNX int8 by default for Mandarin accuracy; faster-whisper fallback)
     asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "sensevoice")

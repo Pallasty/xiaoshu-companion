@@ -152,6 +152,12 @@
               <option value="hybrid">本地+云端</option>
               <option value="offline">纯本地离线</option>
             </select>
+            <label for="cloudBackendSelect">云端引擎：</label>
+            <select id="cloudBackendSelect">
+              <option value="codex_exec">Codex Exec（主力·隔离）</option>
+              <option value="kilo_autofree">Kilo AutoFree（免费+Agent）</option>
+              <option value="grok_http">xAI Grok API（备用+Agent）</option>
+            </select>
           </div>
           <div class="drawer-row">
             <label class="mode-check">
@@ -213,8 +219,10 @@
             <div class="drawer-row">
               <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
               <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
+              <button class="mini-btn" id="viewAgentOpsBtn" type="button">Agent 操作记录</button>
             </div>
             <div class="history-list hidden" id="memoriesList"></div>
+            <div class="history-list hidden" id="agentOpsList"></div>
             <form class="member-add-form" id="memoryAddForm">
               <input id="newMemoryContent" type="text" placeholder="写入长期记忆（如：喜欢恐龙故事 / 客厅是主影院）" maxlength="180" autocomplete="off" />
               <select id="newMemoryScope">

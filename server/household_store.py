@@ -167,6 +167,25 @@ class HouseholdStore:
 
                 CREATE INDEX IF NOT EXISTS idx_voiceprints_member
                     ON voiceprints (member_id);
+
+                CREATE TABLE IF NOT EXISTS agent_ops (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    backend TEXT NOT NULL,
+                    model TEXT NOT NULL DEFAULT '',
+                    tool_name TEXT NOT NULL,
+                    args_summary TEXT NOT NULL DEFAULT '',
+                    result_summary TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+                    ab_synced INTEGER NOT NULL DEFAULT 0,
+                    ab_key TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_agent_ops_member_created
+                    ON agent_ops (member_id, created_at DESC);
                 """
             )
             # Idempotent migration: add per-member TTS voice + embodied avatar columns if missing.
@@ -629,3 +648,98 @@ class HouseholdStore:
             else:
                 cur = conn.execute("DELETE FROM voiceprints")
             return int(cur.rowcount)
+
+    def record_agent_op(
+        self,
+        *,
+        member_id: str,
+        session_id: str,
+        backend: str,
+        model: str,
+        tool_name: str,
+        args_summary: str,
+        result_summary: str,
+        status: str = "ok",
+        elapsed_ms: int = 0,
+        ab_synced: bool = False,
+        ab_key: str = "",
+    ) -> int:
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO agent_ops (
+                    member_id, session_id, backend, model, tool_name,
+                    args_summary, result_summary, status, elapsed_ms,
+                    ab_synced, ab_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    member_id,
+                    session_id,
+                    backend[:32],
+                    (model or "")[:64],
+                    tool_name[:48],
+                    (args_summary or "")[:300],
+                    (result_summary or "")[:400],
+                    status[:24],
+                    int(elapsed_ms),
+                    1 if ab_synced else 0,
+                    (ab_key or "")[:120],
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def mark_agent_op_synced(self, op_id: int, ab_key: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE agent_ops SET ab_synced = 1, ab_key = ? WHERE id = ?",
+                ((ab_key or "")[:120], int(op_id)),
+            )
+
+    def list_agent_ops(
+        self,
+        *,
+        member_id: str | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(200, int(limit)))
+        with self._lock, self._connect() as conn:
+            if member_id:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM agent_ops
+                    WHERE member_id = ?
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (member_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM agent_ops
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "member_id": str(r["member_id"]),
+                "session_id": str(r["session_id"]),
+                "backend": str(r["backend"]),
+                "model": str(r["model"]),
+                "tool_name": str(r["tool_name"]),
+                "args_summary": str(r["args_summary"]),
+                "result_summary": str(r["result_summary"]),
+                "status": str(r["status"]),
+                "elapsed_ms": int(r["elapsed_ms"]),
+                "ab_synced": bool(r["ab_synced"]),
+                "ab_key": str(r["ab_key"]),
+                "created_at": int(r["created_at"]),
+            }
+            for r in rows
+        ]

@@ -15,6 +15,14 @@ from typing import Any
 
 import httpx
 
+from .cloud_agent import (
+    AgentOpStep,
+    HostToolExecutor,
+    normalize_cloud_backend,
+    resolve_secret_env,
+    run_openai_compatible_agent,
+    verify_kilo_free_model,
+)
 from .config import SETTINGS
 from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
@@ -103,9 +111,11 @@ class RouteDecision:
     card: CardPayload | None
     cloud_reason: str
     elapsed_ms: int
-    source: str  # "mi50_fast" | "codex_exec" | "cloud_http" | "fallback"
+    source: str  # "mi50_fast" | "codex_exec" | "kilo_autofree" | "grok_http" | "fallback"
     memory_note: str = ""
     proposal: dict[str, Any] | None = None
+    reported_model: str = ""
+    op_steps: tuple[AgentOpStep, ...] = ()
 
 
 def extract_json_object(raw: str) -> dict[str, Any] | None:
@@ -208,7 +218,14 @@ def _parse_proposal(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecision:
+def parse_cloud_decision(
+    raw: str,
+    elapsed_ms: int,
+    source: str,
+    *,
+    reported_model: str = "",
+    op_steps: tuple[AgentOpStep, ...] = (),
+) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
         return RouteDecision(
@@ -219,6 +236,8 @@ def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecisio
             cloud_reason="",
             elapsed_ms=elapsed_ms,
             source=source,
+            reported_model=reported_model,
+            op_steps=op_steps,
         )
     emotion = str(data.get("emotion", "happy")).strip().lower()
     if emotion not in VALID_EMOTIONS:
@@ -237,7 +256,45 @@ def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecisio
         source=source,
         memory_note=memory_note,
         proposal=proposal,
+        reported_model=reported_model,
+        op_steps=op_steps,
     )
+
+
+def prepare_isolated_codex_home(
+    isolated_home: Path | None = None,
+    user_codex_home: Path | None = None,
+) -> Path:
+    """Create an isolated CODEX_HOME without user MCP servers or write permissions.
+
+    Symlinks only auth files (`auth.json`, `.credentials.json`) from `~/.codex` so login
+    continues to work while `~/.codex/config.toml` (and its MCP servers) is never inherited.
+    """
+    target = isolated_home or SETTINGS.codex_isolated_home
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target, 0o700)
+    except OSError:
+        pass
+
+    cfg_path = target / "config.toml"
+    minimal_cfg = (
+        "# Isolated Codex home for Xiaoshu Companion (no inherited MCP servers)\n"
+        'sandbox_mode = "read-only"\n'
+    )
+    if not cfg_path.exists() or cfg_path.read_text(encoding="utf-8", errors="ignore") != minimal_cfg:
+        cfg_path.write_text(minimal_cfg, encoding="utf-8")
+
+    src_home = user_codex_home or (Path.home() / ".codex")
+    for fname in ("auth.json", ".credentials.json"):
+        src = src_home / fname
+        dst = target / fname
+        if src.exists() and not dst.exists():
+            try:
+                dst.symlink_to(src)
+            except OSError:
+                pass
+    return target
 
 
 def build_codex_exec_command(
@@ -357,9 +414,20 @@ class CognitiveRouter:
                 except Exception:
                     pass
 
-    async def slow_reason(self, session_id: str, turn: TurnInput, reason: str = "") -> RouteDecision:
-        if SETTINGS.cloud_backend == "http" and SETTINGS.cloud_http_url:
-            return await self._slow_reason_http(turn, reason)
+    async def slow_reason(
+        self,
+        session_id: str,
+        turn: TurnInput,
+        reason: str = "",
+        *,
+        backend: str | None = None,
+        tool_executor: HostToolExecutor | None = None,
+    ) -> RouteDecision:
+        selected = normalize_cloud_backend(backend or SETTINGS.cloud_backend)
+        if selected == "kilo_autofree":
+            return await self._slow_reason_kilo_autofree(turn, reason, tool_executor=tool_executor)
+        if selected == "grok_http":
+            return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
         return await self._slow_reason_codex_exec(session_id, turn, reason)
 
     async def _slow_reason_codex_exec(
@@ -381,9 +449,7 @@ class CognitiveRouter:
             else "（暂无与本轮相关的长期记忆）"
         )
         lookup_note = (
-            f"云端查证授权：已开启。为提升回答准确性，允许你进行最多 {max(1, turn.max_lookup_steps)} 轮只读查询（例如查询 GitHub 或公开文档/云端知识库核实事实），但严格禁止任何写入操作或泄露隐私。"
-            if turn.allow_external_lookup
-            else "云端查证授权：已关闭。请仅基于当前上下文与已有知识直接回答，不要发起外部检索。"
+            "运行沙盒说明：当前后端为隔离的只读 Codex Exec，不提供外部工具或个人 MCP 访问；请基于已有知识与本轮上下文回答。"
         )
 
         game_block = format_game_context_prompt(turn.game_context)
@@ -408,6 +474,9 @@ class CognitiveRouter:
 
         work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
         work_dir.mkdir(parents=True, exist_ok=True)
+        isolated_home = prepare_isolated_codex_home()
+        child_env = dict(os.environ)
+        child_env["CODEX_HOME"] = str(isolated_home)
 
         ephemeral_paths: list[Path] = []
         cloud_image_paths: list[str] = []
@@ -441,6 +510,7 @@ class CognitiveRouter:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(work_dir),
+                env=child_env,
             )
             self._active_procs[session_id] = proc
             _, stderr = await asyncio.wait_for(
@@ -462,7 +532,12 @@ class CognitiveRouter:
                     elapsed_ms=elapsed_ms,
                     source="fallback",
                 )
-            return parse_cloud_decision(raw, elapsed_ms, source="codex_exec")
+            return parse_cloud_decision(
+                raw,
+                elapsed_ms,
+                source="codex_exec",
+                reported_model=SETTINGS.codex_model or "codex-default",
+            )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
             raise
@@ -486,12 +561,8 @@ class CognitiveRouter:
             except Exception:
                 pass
 
-    async def _slow_reason_http(self, turn: TurnInput, reason: str) -> RouteDecision:
-        t0 = time.perf_counter()
-        api_key = os.environ.get(SETTINGS.cloud_http_api_key_env, "")
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+    @staticmethod
+    def _build_cloud_messages(turn: TurnInput, reason: str) -> list[dict[str, Any]]:
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
         mem_lines = (
             "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
@@ -499,6 +570,17 @@ class CognitiveRouter:
             else "（暂无）"
         )
         game_block = format_game_context_prompt(turn.game_context)
+        tool_hint = (
+            f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status）与提案工具（propose_action），"
+            f"最多 {max(1, turn.max_lookup_steps)} 轮；最终回答必须严格输出 JSON 对象。"
+            if turn.allow_external_lookup
+            else "\n当前未开启外部查证工具，请直接输出 JSON 对象回答。"
+        )
+        vision_privacy_note = ""
+        if turn.vision_frames and not turn.allow_cloud_vision:
+            vision_privacy_note = (
+                "\n画面隐私保护说明：本轮有现场图片，但家长尚未开启画面上云开关，图片仅留在本地 MI50。"
+            )
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
@@ -506,24 +588,147 @@ class CognitiveRouter:
                     f"{CLOUD_SYSTEM_PROMPT}\n\n"
                     f"当前对话成员：{turn.member_name}（角色：{role_label}）。\n"
                     f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
-                    f"{game_block}"
+                    f"{game_block}{tool_hint}{vision_privacy_note}"
                 ),
             }
         ]
         for item in turn.history[-6:]:
-            messages.append({"role": item["role"], "content": item["content"]})
-        user_text = f"{turn.text}\n（路由原因：{reason}）"
+            role = item.get("role", "user")
+            content = item.get("content", "")
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+        user_text = f"{turn.text}\n（路由原因：{reason or '需要更完整清晰的讲解'}）"
         if turn.vision_frames and turn.allow_cloud_vision:
             messages.append({"role": "user", "content": build_openai_multimodal_content(user_text, turn.vision_frames)})
         else:
             messages.append({"role": "user", "content": user_text})
-        async with httpx.AsyncClient(timeout=SETTINGS.codex_timeout_s) as client:
-            resp = await client.post(
-                SETTINGS.cloud_http_url,
-                headers=headers,
-                json={"model": SETTINGS.cloud_http_model, "messages": messages, "temperature": 0.4},
+        return messages
+
+    async def _slow_reason_kilo_autofree(
+        self,
+        turn: TurnInput,
+        reason: str,
+        *,
+        tool_executor: HostToolExecutor | None = None,
+    ) -> RouteDecision:
+        t0 = time.perf_counter()
+        ok, detail = await verify_kilo_free_model(SETTINGS.kilo_model, models_url=SETTINGS.kilo_models_url)
+        if not ok:
+            logger.warning("Kilo AutoFree catalog check blocked call: %s", detail)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="免费云端通道暂时没通过零费用校验，小树先保护你的额度，稍后再试试吧！",
+                card=None,
+                cloud_reason=detail,
+                elapsed_ms=elapsed_ms,
+                source="fallback",
             )
-            resp.raise_for_status()
-            raw = resp.json()["choices"][0]["message"]["content"]
-        elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        return parse_cloud_decision(raw, elapsed_ms, source="cloud_http")
+
+        # Kilo AutoFree supports zero-cost anonymous access; only attach KILO_API_KEY if explicitly opted in
+        # so an expired/unrelated shell KILO_API_KEY never causes spurious 401 errors.
+        api_key = resolve_secret_env(SETTINGS.kilo_api_key_env) if os.environ.get("XIAOSHU_KILO_USE_KEY") == "1" else ""
+        messages = self._build_cloud_messages(turn, reason)
+        try:
+            agent_res = await run_openai_compatible_agent(
+                api_url=SETTINGS.kilo_api_url,
+                model=SETTINGS.kilo_model,
+                messages=messages,
+                api_key=api_key,
+                timeout_s=SETTINGS.kilo_timeout_s,
+                enable_tools=turn.allow_external_lookup,
+                max_steps=turn.max_lookup_steps,
+                tool_executor=tool_executor,
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return parse_cloud_decision(
+                agent_res.raw_content,
+                elapsed_ms,
+                source="kilo_autofree",
+                reported_model=agent_res.reported_model or SETTINGS.kilo_model,
+                op_steps=tuple(agent_res.op_steps),
+            )
+        except Exception as exc:
+            logger.warning("Kilo AutoFree cloud call failed: %s", exc)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="Kilo 免费云端小助手刚才有点忙，我们换个简单方式一起聊吧！",
+                card=None,
+                cloud_reason=str(exc)[:120],
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+
+    async def _slow_reason_grok_http(
+        self,
+        turn: TurnInput,
+        reason: str,
+        *,
+        tool_executor: HostToolExecutor | None = None,
+    ) -> RouteDecision:
+        t0 = time.perf_counter()
+        api_key = resolve_secret_env(SETTINGS.grok_api_key_env)
+        if not api_key:
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="备用 Grok 云端钥匙还没有准备好，可以在家长面板切回 Codex 或 Kilo 免费通道哦！",
+                card=None,
+                cloud_reason="missing_xai_api_key",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+
+        messages = self._build_cloud_messages(turn, reason)
+        try:
+            agent_res = await run_openai_compatible_agent(
+                api_url=SETTINGS.grok_api_url,
+                model=SETTINGS.grok_model,
+                messages=messages,
+                api_key=api_key,
+                timeout_s=SETTINGS.codex_timeout_s,
+                enable_tools=turn.allow_external_lookup,
+                max_steps=turn.max_lookup_steps,
+                tool_executor=tool_executor,
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return parse_cloud_decision(
+                agent_res.raw_content,
+                elapsed_ms,
+                source="grok_http",
+                reported_model=agent_res.reported_model or SETTINGS.grok_model,
+                op_steps=tuple(agent_res.op_steps),
+            )
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code if exc.response is not None else 0
+            logger.warning("Grok HTTP cloud call failed with HTTP %s", code)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            if code in (402, 403, 429):
+                msg = "备用 Grok 云端账户当前暂无可用额度，请在家长面板切回 Codex 或 Kilo 免费通道哦！"
+            else:
+                msg = "备用 Grok 云端小助手刚才没连上，我们稍后再试或切回其他通道吧！"
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply=msg,
+                card=None,
+                cloud_reason=f"grok_http_{code}",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+        except Exception as exc:
+            logger.warning("Grok HTTP cloud call failed: %s", exc)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="备用 Grok 云端小助手刚才有点卡顿，我们换个简单方式一起聊吧！",
+                card=None,
+                cloud_reason=str(exc)[:120],
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )

@@ -25,6 +25,13 @@ from .ab_bridge import (
 )
 from .asr import LocalAsrEngine
 from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
+from .cloud_agent import (
+    VALID_CLOUD_BACKENDS,
+    HostToolExecutor,
+    describe_cloud_backends,
+    normalize_cloud_backend,
+    record_and_sync_op_logs,
+)
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
@@ -48,6 +55,7 @@ class ParentControls:
     """Parent-configurable runtime policy (inspired by opensky + freefall consent)."""
 
     cloud_mode: str = "hybrid"  # "hybrid" (MI50 + cloud) | "offline" (local MI50 only)
+    cloud_backend: str = normalize_cloud_backend(SETTINGS.cloud_backend)  # "codex_exec" | "kilo_autofree" | "grok_http"
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
     onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
@@ -59,6 +67,7 @@ class ParentControls:
     def to_dict(self) -> dict[str, Any]:
         return {
             "cloud_mode": self.cloud_mode,
+            "cloud_backend": self.cloud_backend,
             "vision_cloud_consent": self.vision_cloud_consent,
             "onkyo_l1_enabled": self.onkyo_l1_enabled,
             "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
@@ -211,7 +220,8 @@ async def healthz():
         {
             "ok": True,
             "fast_llm_ok": fast_ok,
-            "cloud_backend": SETTINGS.cloud_backend,
+            "cloud_backend": RUNTIME.controls.cloud_backend,
+            "cloud_backends": describe_cloud_backends(),
             "ab_connected": ab.reachable,
             "resident_name": ab.resident_name,
             "active_sessions": len(RUNTIME.sessions),
@@ -612,7 +622,8 @@ async def parent_status():
         {
             "uptime_s": int(time.time() - RUNTIME.started_at),
             "fast_llm_ok": fast_ok,
-            "cloud_backend": SETTINGS.cloud_backend,
+            "cloud_backend": RUNTIME.controls.cloud_backend,
+            "cloud_backends": describe_cloud_backends(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
             "onkyo": onkyo.to_dict(),
@@ -651,6 +662,11 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
     mode = payload.get("cloud_mode")
     if mode in ("hybrid", "offline"):
         RUNTIME.controls.cloud_mode = mode
+    backend = payload.get("cloud_backend")
+    if isinstance(backend, str) and backend.strip():
+        norm = normalize_cloud_backend(backend)
+        if norm in VALID_CLOUD_BACKENDS:
+            RUNTIME.controls.cloud_backend = norm
     if "vision_cloud_consent" in payload:
         RUNTIME.controls.vision_cloud_consent = bool(payload["vision_cloud_consent"])
     if "onkyo_l1_enabled" in payload:
@@ -674,9 +690,16 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/parent/controls")
 async def update_parent_controls(payload: dict[str, Any] = Body(...)):
-    """Parent toggle for hybrid/offline mode, cloud turn budget, and Stage 2 vision consent."""
+    """Parent toggle for hybrid/offline mode, cloud backend, cloud turn budget, and Stage 2 vision consent."""
     updated = _apply_parent_controls(payload)
-    return JSONResponse({"ok": True, "controls": updated})
+    return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends()})
+
+
+@app.get("/api/household/agent_ops")
+async def list_agent_ops(member_id: str | None = None, limit: int = 40):
+    """Return recent cloud-agent tool operations and AB memory sync status."""
+    ops = RUNTIME.store.list_agent_ops(member_id=(member_id or "").strip() or None, limit=limit)
+    return JSONResponse({"ops": ops})
 
 
 async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:
@@ -1041,11 +1064,26 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        # 3. Cloud slow path: immediately speak bridge phrase while codex exec / HTTP runs in parallel!
+        # 3. Cloud slow path: immediately speak bridge phrase while codex exec / Kilo / Grok runs in parallel!
         RUNTIME.stats["cloud_routes"] += 1
         RUNTIME.meter.cloud_calls_used += 1
+        active_backend = RUNTIME.controls.cloud_backend
+        tool_executor = HostToolExecutor(
+            ab=RUNTIME.ab,
+            store=RUNTIME.store,
+            home_gateway=RUNTIME.home_gateway,
+            member_id=session.member_id,
+            member_role=session.member_role,
+            onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+        )
         slow_task = asyncio.create_task(
-            RUNTIME.router.slow_reason(session.session_id, turn_in, reason=fast_decision.cloud_reason)
+            RUNTIME.router.slow_reason(
+                session.session_id,
+                turn_in,
+                reason=fast_decision.cloud_reason,
+                backend=active_backend,
+                tool_executor=tool_executor,
+            )
         )
         try:
             await _send_json(
@@ -1082,6 +1120,9 @@ async def _handle_turn(
                     "text": deep_decision.reply,
                     "route": "cloud",
                     "phase": "deep",
+                    "cloud_backend": deep_decision.source,
+                    "reported_model": deep_decision.reported_model,
+                    "agent_tool_steps": len(deep_decision.op_steps),
                     "emotion": deep_decision.emotion,
                     "card": _card_to_dict(deep_decision.card),
                     "elapsed_ms": deep_decision.elapsed_ms,
@@ -1101,6 +1142,23 @@ async def _handle_turn(
                 deep_decision.elapsed_ms,
                 t_turn_start,
             )
+            # Record every cloud-agent tool step + turn summary locally and sync back to AB (`companion_op_log`)
+            try:
+                await record_and_sync_op_logs(
+                    store=RUNTIME.store,
+                    ab=RUNTIME.ab,
+                    member_id=session.member_id,
+                    member_role=session.member_role,
+                    session_id=session.session_id,
+                    backend=deep_decision.source,
+                    model=deep_decision.reported_model,
+                    steps=list(deep_decision.op_steps),
+                    turn_summary=f"Q: {child_text[:80]} -> A: {deep_decision.reply[:120]}",
+                    turn_elapsed_ms=deep_decision.elapsed_ms,
+                    turn_status="fallback" if deep_decision.source == "fallback" else "ok",
+                )
+            except Exception as exc:
+                logger.warning("Failed to record/sync agent op logs: %s", exc)
             # Persist distilled durable member fact into isolated AB `family:member:<id>` scope
             if deep_decision.memory_note and session.member_role != "guest":
                 await RUNTIME.ab.save_family_memory(
@@ -1300,7 +1358,8 @@ async def companion_ws(ws: WebSocket):
             "resident_name": ab.resident_name,
             "ab_connected": ab.reachable,
             "fast_llm_ok": fast_ok,
-            "cloud_backend": SETTINGS.cloud_backend,
+            "cloud_backend": RUNTIME.controls.cloud_backend,
+            "cloud_backends": describe_cloud_backends(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
             "active_member": _member_payload(active_member),

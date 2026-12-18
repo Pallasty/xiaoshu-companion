@@ -1,0 +1,635 @@
+"""Host-controlled Cloud Agent loop (Kilo AutoFree + xAI Grok HTTP) with AB op-log writeback.
+
+Security & isolation invariants:
+- The cloud model NEVER receives direct MCP access, filesystem access, or L1/L2 execution rights.
+- All tools are executed locally by the host with strict whitelists:
+  1. `ab_memory_search`: strictly scoped to `allowed_scopes_for(member_id, member_role)`
+  2. `github_read`: read-only GitHub API restricted to configured whitelist repos
+  3. `home_status`: L0 read-only home device status
+  4. `propose_action`: creates a pending parent-confirmation proposal (never executes writes)
+- Every tool step and cloud turn is logged to local SQLite (`agent_ops`) and written back to
+  Agent-Bridge memory (`companion_op_log`) inside the member's `family:*` scope.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .ab_bridge import FAMILY_SHARED_SCOPE, AgentBridgeAdapter, allowed_scopes_for
+from .config import SETTINGS
+from .home_gateway import HomeControlGateway
+from .household_store import HouseholdStore, memory_scope_for_member
+
+logger = logging.getLogger("xiaoshu.cloud_agent")
+
+VALID_CLOUD_BACKENDS = ("codex_exec", "kilo_autofree", "grok_http")
+KILO_CATALOG_TTL_S = 300.0
+
+_kilo_catalog_cache: dict[str, Any] = {"fetched_at": 0.0, "models": {}}
+
+
+def normalize_cloud_backend(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if val == "http":
+        return "grok_http"
+    if val in VALID_CLOUD_BACKENDS:
+        return val
+    return "codex_exec"
+
+
+def resolve_secret_env(var_name: str, machine_env_path: Path | None = None) -> str:
+    """Read an API key from process env or lazily from machine.env. Never log its value."""
+    name = (var_name or "").strip()
+    if not name:
+        return ""
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    env_file = machine_env_path or SETTINGS.machine_env_path
+    try:
+        if not env_file.is_file():
+            return ""
+        for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export ") :].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == name:
+                cleaned = v.strip()
+                if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+                    cleaned = cleaned[1:-1]
+                return cleaned.strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def has_secret_env(var_name: str, machine_env_path: Path | None = None) -> bool:
+    return bool(resolve_secret_env(var_name, machine_env_path=machine_env_path))
+
+
+def allowed_github_repos(raw: str | None = None) -> set[str]:
+    src = SETTINGS.github_allowed_repos if raw is None else raw
+    repos: set[str] = set()
+    for part in (src or "").split(","):
+        cleaned = part.strip().strip("/")
+        if cleaned and "/" in cleaned and len(cleaned.split("/")) == 2:
+            repos.add(cleaned)
+    return repos
+
+
+def describe_cloud_backends() -> dict[str, dict[str, Any]]:
+    """Return non-secret status metadata for all 3 selectable cloud backends."""
+    codex_ok = Path(SETTINGS.codex_bin).exists()
+    grok_key_ok = has_secret_env(SETTINGS.grok_api_key_env)
+    kilo_key_ok = has_secret_env(SETTINGS.kilo_api_key_env)
+    return {
+        "codex_exec": {
+            "id": "codex_exec",
+            "label": "Codex Exec（当前主力 · 隔离沙盒）",
+            "ready": codex_ok,
+            "model": SETTINGS.codex_model or "codex-default",
+            "isolated_home": str(SETTINGS.codex_isolated_home),
+            "note": "默认启用，使用独立 CODEX_HOME，不继承个人 MCP",
+        },
+        "kilo_autofree": {
+            "id": "kilo_autofree",
+            "label": "Kilo AutoFree（免费云模型 + Agent）",
+            "ready": True,
+            "model": SETTINGS.kilo_model,
+            "endpoint": SETTINGS.kilo_api_url,
+            "key_configured": kilo_key_ok,
+            "note": "官方 Kilo Gateway 免费路由（零费用校验，支持主机侧工具循环）",
+        },
+        "grok_http": {
+            "id": "grok_http",
+            "label": "xAI Grok API（备用 · 云端 Agent）",
+            "ready": grok_key_ok,
+            "model": SETTINGS.grok_model,
+            "endpoint": SETTINGS.grok_api_url,
+            "key_env": SETTINGS.grok_api_key_env,
+            "key_configured": grok_key_ok,
+            "note": "已检测到 XAI_API_KEY（未充值前作备用）" if grok_key_ok else "未检测到 XAI_API_KEY",
+        },
+    }
+
+
+def _is_zero_price(value: Any) -> bool:
+    if value is None or value == "":
+        return True
+    try:
+        return float(value) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _model_entry_is_free(entry: dict[str, Any]) -> bool:
+    pricing = entry.get("pricing")
+    if not isinstance(pricing, dict) or not pricing:
+        return False
+    checked = 0
+    for field_name in ("prompt", "completion", "request", "image", "input_cache_read", "input_cache_write"):
+        if field_name in pricing:
+            checked += 1
+            if not _is_zero_price(pricing[field_name]):
+                return False
+    return checked > 0
+
+
+async def verify_kilo_free_model(
+    model_id: str,
+    *,
+    models_url: str = SETTINGS.kilo_models_url,
+    client: httpx.AsyncClient | None = None,
+    force_refresh: bool = False,
+) -> tuple[bool, str]:
+    """Verify via public Kilo catalog (no key) that `model_id` exists and has zero cost."""
+    now = time.time()
+    models_map: dict[str, dict[str, Any]] = _kilo_catalog_cache.get("models", {})
+    if force_refresh or not models_map or (now - float(_kilo_catalog_cache.get("fetched_at", 0.0))) > KILO_CATALOG_TTL_S:
+        try:
+            if client is not None:
+                resp = await client.get(models_url, follow_redirects=False)
+            else:
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as tmp:
+                    resp = await tmp.get(models_url)
+            resp.raise_for_status()
+            payload = resp.json()
+            raw_list = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(raw_list, list):
+                return False, "Kilo 模型目录格式无效"
+            fresh: dict[str, dict[str, Any]] = {}
+            for item in raw_list:
+                if isinstance(item, dict) and item.get("id"):
+                    fresh[str(item["id"])] = item
+            _kilo_catalog_cache["fetched_at"] = now
+            _kilo_catalog_cache["models"] = fresh
+            models_map = fresh
+        except Exception as exc:
+            return False, f"无法校验 Kilo 免费模型目录：{exc}"
+
+    entry = models_map.get(model_id)
+    if not entry:
+        return False, f"Kilo 目录中未找到模型 {model_id}"
+    if not _model_entry_is_free(entry):
+        return False, f"拒绝调用非零费用模型：{model_id}"
+    return True, "ok"
+
+
+@dataclass
+class AgentOpStep:
+    tool_name: str
+    args_summary: str
+    result_summary: str
+    status: str = "ok"
+    elapsed_ms: int = 0
+
+
+@dataclass
+class CloudAgentResult:
+    raw_content: str
+    reported_model: str = ""
+    op_steps: list[AgentOpStep] = field(default_factory=list)
+    tool_fallback: bool = False
+
+
+CLOUD_AGENT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "ab_memory_search",
+            "description": "检索当前家庭成员允许访问的 Agent-Bridge 长期记忆（仅限当前成员私有与家庭共享区，绝不包含开发记忆）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "中文或英文检索关键词"},
+                    "limit": {"type": "integer", "description": "返回条数上限（1到5）", "default": 4},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "github_read",
+            "description": "只读查询白名单内的 GitHub 仓库（文件、最近提交、公开 Issue 或仓库信息），严禁写入。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "仓库名，格式 owner/name，必须在白名单内"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["repo_info", "commits", "issues", "file"],
+                        "description": "只读查询动作",
+                    },
+                    "path": {"type": "string", "description": "当 action=file 时的相对文件路径"},
+                    "limit": {"type": "integer", "description": "commits/issues 返回条数（1到5）", "default": 3},
+                },
+                "required": ["repo", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "home_status",
+            "description": "L0 只读查询家庭设备当前状态（如客厅安桥功放与已接入的家居网关状态），不可控制设备。",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_action",
+            "description": "当需要新增家庭成员、修改偏好、写入重要家庭长期记忆或建议家庭设备操作时，提交待家长确认的提案（不会直接执行）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["new_member", "member_pref", "family_memory", "home_action"],
+                    },
+                    "title": {"type": "string", "description": "简短提案标题"},
+                    "reason": {"type": "string", "description": "提出原因"},
+                    "payload": {"type": "object", "description": "结构化提案内容"},
+                },
+                "required": ["kind", "title", "reason"],
+            },
+        },
+    },
+]
+
+
+class HostToolExecutor:
+    """Executes whitelisted cloud-agent tools locally under member & safety constraints."""
+
+    def __init__(
+        self,
+        *,
+        ab: AgentBridgeAdapter | None,
+        store: HouseholdStore | None,
+        home_gateway: HomeControlGateway | None,
+        member_id: str,
+        member_role: str,
+        onkyo_l1_enabled: bool = False,
+        github_repos: set[str] | None = None,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.ab = ab
+        self.store = store
+        self.home_gateway = home_gateway
+        self.member_id = member_id
+        self.member_role = member_role
+        self.onkyo_l1_enabled = onkyo_l1_enabled
+        self.github_repos = github_repos if github_repos is not None else allowed_github_repos()
+        self.http_client = http_client
+
+    async def execute(self, name: str, raw_args: str | dict[str, Any]) -> tuple[dict[str, Any], AgentOpStep]:
+        t0 = time.perf_counter()
+        if isinstance(raw_args, dict):
+            args = raw_args
+        else:
+            try:
+                parsed = json.loads(raw_args or "{}")
+                args = parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                args = {}
+
+        args_summary = json.dumps(args, ensure_ascii=False)[:240]
+
+        if name == "ab_memory_search":
+            result, status = await self._tool_ab_memory_search(args)
+        elif name == "github_read":
+            result, status = await self._tool_github_read(args)
+        elif name == "home_status":
+            result, status = await self._tool_home_status()
+        elif name == "propose_action":
+            result, status = await self._tool_propose_action(args)
+        else:
+            result = {"ok": False, "error": f"工具未在白名单内：{name}"}
+            status = "rejected"
+
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        res_summary = json.dumps(result, ensure_ascii=False)[:320]
+        step = AgentOpStep(
+            tool_name=name,
+            args_summary=args_summary,
+            result_summary=res_summary,
+            status=status,
+            elapsed_ms=elapsed_ms,
+        )
+        return result, step
+
+    async def _tool_ab_memory_search(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.ab is None:
+            return {"ok": False, "error": "AB 记忆适配器未初始化"}, "error"
+        query = str(args.get("query") or "").strip()[:120]
+        limit = max(1, min(5, int(args.get("limit") or 4)))
+        scopes = allowed_scopes_for(self.member_id, self.member_role)
+        items = await self.ab.search_family_memories(query=query, allowed_scopes=scopes, limit=limit)
+        return {
+            "ok": True,
+            "scopes": scopes,
+            "count": len(items),
+            "items": [{"scope": it.scope, "content": it.content[:240]} for it in items],
+        }, "ok"
+
+    async def _tool_github_read(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        repo = str(args.get("repo") or "").strip().strip("/")
+        if repo not in self.github_repos:
+            return {
+                "ok": False,
+                "error": f"仓库 {repo} 不在只读白名单内",
+                "allowed_repos": sorted(self.github_repos),
+            }, "rejected"
+        action = str(args.get("action") or "repo_info").strip().lower()
+        limit = max(1, min(5, int(args.get("limit") or 3)))
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "xiaoshu-companion-readonly",
+        }
+        gh_token = resolve_secret_env("GITHUB_TOKEN")
+        if gh_token:
+            headers["Authorization"] = f"Bearer {gh_token}"
+
+        try:
+            if action == "repo_info":
+                url = f"https://api.github.com/repos/{repo}"
+                data = await self._http_get_json(url, headers)
+                return {
+                    "ok": True,
+                    "repo": repo,
+                    "description": str(data.get("description") or "")[:200],
+                    "default_branch": data.get("default_branch", ""),
+                    "updated_at": data.get("updated_at", ""),
+                }, "ok"
+            if action == "commits":
+                url = f"https://api.github.com/repos/{repo}/commits?per_page={limit}"
+                data = await self._http_get_json(url, headers)
+                commits = []
+                if isinstance(data, list):
+                    for c in data[:limit]:
+                        msg = str(((c.get("commit") or {}).get("message") or "")).splitlines()[0][:120]
+                        commits.append({"sha": str(c.get("sha") or "")[:7], "message": msg})
+                return {"ok": True, "repo": repo, "commits": commits}, "ok"
+            if action == "issues":
+                url = f"https://api.github.com/repos/{repo}/issues?state=open&per_page={limit}"
+                data = await self._http_get_json(url, headers)
+                issues = []
+                if isinstance(data, list):
+                    for it in data[:limit]:
+                        issues.append(
+                            {
+                                "number": it.get("number"),
+                                "title": str(it.get("title") or "")[:120],
+                                "state": it.get("state", ""),
+                            }
+                        )
+                return {"ok": True, "repo": repo, "issues": issues}, "ok"
+            if action == "file":
+                rel_path = str(args.get("path") or "").strip().lstrip("/")
+                if not rel_path or ".." in rel_path:
+                    return {"ok": False, "error": "无效文件路径"}, "rejected"
+                url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
+                data = await self._http_get_json(url, headers)
+                content = ""
+                if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
+                    raw_bytes = base64.b64decode(str(data["content"]))
+                    content = raw_bytes.decode("utf-8", errors="replace")[:1600]
+                return {"ok": True, "repo": repo, "path": rel_path, "content": content}, "ok"
+            return {"ok": False, "error": f"不支持的 github_read 动作：{action}"}, "rejected"
+        except Exception as exc:
+            return {"ok": False, "error": f"GitHub 只读查询失败：{exc}"}, "error"
+
+    async def _http_get_json(self, url: str, headers: dict[str, str]) -> Any:
+        if self.http_client is not None:
+            resp = await self.http_client.get(url, headers=headers)
+            resp.raise_for_status()
+            return resp.json()
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(url, headers=headers)
+            resp.raise_for_status()
+            return resp.json()
+
+    async def _tool_home_status(self) -> tuple[dict[str, Any], str]:
+        if self.home_gateway is None:
+            return {"ok": False, "error": "家庭网关未初始化"}, "error"
+        status = await self.home_gateway.list_devices_l0(onkyo_l1_enabled=self.onkyo_l1_enabled)
+        return {"ok": True, "tier": "L0", "devices": status}, "ok"
+
+    async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.store is None:
+            return {"ok": False, "error": "家庭数据库未初始化"}, "error"
+        kind = str(args.get("kind") or "").strip()
+        title = str(args.get("title") or "").strip()[:80]
+        reason = str(args.get("reason") or "").strip()[:160]
+        payload = args.get("payload")
+        if kind not in ("new_member", "member_pref", "family_memory", "home_action") or not title:
+            return {"ok": False, "error": "提案类型或标题无效"}, "rejected"
+        if not isinstance(payload, dict):
+            payload = {}
+        prop = self.store.create_proposal(
+            member_id=self.member_id,
+            kind=kind,
+            title=title,
+            payload=payload,
+            reason=reason,
+        )
+        return {
+            "ok": True,
+            "proposal_id": prop.id,
+            "status": "pending_parent_approval",
+            "message": "已生成待家长确认的提案，未直接执行。",
+        }, "ok"
+
+
+async def run_openai_compatible_agent(
+    *,
+    api_url: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    api_key: str = "",
+    timeout_s: float = 60.0,
+    enable_tools: bool = True,
+    max_steps: int = 3,
+    tool_executor: HostToolExecutor | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> CloudAgentResult:
+    """Run an OpenAI-compatible chat completion with optional host-side tool loop."""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    convo = list(messages)
+    steps: list[AgentOpStep] = []
+    reported_model = ""
+    tool_fallback = False
+    use_tools = bool(enable_tools and tool_executor is not None and max_steps > 0)
+    capped_steps = max(1, min(5, int(max_steps))) if use_tools else 0
+
+    async def _post(body: dict[str, Any]) -> httpx.Response:
+        if http_client is not None:
+            return await http_client.post(api_url, headers=headers, json=body, follow_redirects=False)
+        async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as client:
+            return await client.post(api_url, headers=headers, json=body)
+
+    rounds_left = capped_steps + 1
+    while rounds_left > 0:
+        rounds_left -= 1
+        req_body: dict[str, Any] = {
+            "model": model,
+            "messages": convo,
+            "temperature": 0.4,
+        }
+        # Only expose tools when we still have budget for another tool step
+        if use_tools and rounds_left > 0:
+            req_body["tools"] = CLOUD_AGENT_TOOLS
+            req_body["tool_choice"] = "auto"
+
+        resp = await _post(req_body)
+        if resp.status_code in (400, 422) and "tools" in req_body:
+            # Some free routed models (e.g. Kilo AutoFree dynamic backends) may not support OpenAI tools.
+            logger.info("Model %s rejected tools param (%s); retrying without tools", model, resp.status_code)
+            req_body.pop("tools", None)
+            req_body.pop("tool_choice", None)
+            use_tools = False
+            tool_fallback = True
+            steps.append(
+                AgentOpStep(
+                    tool_name="tool_schema_fallback",
+                    args_summary=f"model={model}",
+                    result_summary=f"HTTP {resp.status_code}, fallback to direct completion",
+                    status="fallback",
+                    elapsed_ms=0,
+                )
+            )
+            resp = await _post(req_body)
+
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, dict) and data.get("model"):
+            reported_model = str(data["model"])
+
+        choices = data.get("choices") or []
+        if not choices:
+            return CloudAgentResult(
+                raw_content="",
+                reported_model=reported_model,
+                op_steps=steps,
+                tool_fallback=tool_fallback,
+            )
+        msg = choices[0].get("message") or {}
+        tool_calls = msg.get("tool_calls") or []
+
+        if tool_calls and tool_executor is not None and rounds_left > 0:
+            convo.append(
+                {
+                    "role": "assistant",
+                    "content": msg.get("content") or "",
+                    "tool_calls": tool_calls,
+                }
+            )
+            for tc in tool_calls[:4]:
+                tc_id = str(tc.get("id") or f"call_{len(steps)}")
+                fn = tc.get("function") or {}
+                fn_name = str(fn.get("name") or "")
+                fn_args = fn.get("arguments") or "{}"
+                tool_res, step = await tool_executor.execute(fn_name, fn_args)
+                steps.append(step)
+                convo.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc_id,
+                        "name": fn_name,
+                        "content": json.dumps(tool_res, ensure_ascii=False),
+                    }
+                )
+            continue
+
+        content = str(msg.get("content") or "").strip()
+        return CloudAgentResult(
+            raw_content=content,
+            reported_model=reported_model,
+            op_steps=steps,
+            tool_fallback=tool_fallback,
+        )
+
+    return CloudAgentResult(
+        raw_content="",
+        reported_model=reported_model,
+        op_steps=steps,
+        tool_fallback=tool_fallback,
+    )
+
+
+async def record_and_sync_op_logs(
+    *,
+    store: HouseholdStore | None,
+    ab: AgentBridgeAdapter | None,
+    member_id: str,
+    member_role: str,
+    session_id: str,
+    backend: str,
+    model: str,
+    steps: list[AgentOpStep],
+    turn_summary: str,
+    turn_elapsed_ms: int,
+    turn_status: str = "ok",
+) -> list[int]:
+    """Persist every tool step + turn summary to local SQLite and sync to AB (`companion_op_log`)."""
+    scope = FAMILY_SHARED_SCOPE if member_role == "guest" else memory_scope_for_member(member_id)
+    all_ops = list(steps) + [
+        AgentOpStep(
+            tool_name="cloud_turn",
+            args_summary=f"backend={backend}, tools={len(steps)}",
+            result_summary=turn_summary[:320],
+            status=turn_status,
+            elapsed_ms=turn_elapsed_ms,
+        )
+    ]
+    recorded_ids: list[int] = []
+    for step in all_ops:
+        op_id = 0
+        if store is not None:
+            op_id = store.record_agent_op(
+                member_id=member_id,
+                session_id=session_id,
+                backend=backend,
+                model=model,
+                tool_name=step.tool_name,
+                args_summary=step.args_summary,
+                result_summary=step.result_summary,
+                status=step.status,
+                elapsed_ms=step.elapsed_ms,
+            )
+            recorded_ids.append(op_id)
+        if ab is not None:
+            ok, key_or_err = await ab.save_op_log(
+                scope=scope,
+                backend=backend,
+                model=model,
+                tool_name=step.tool_name,
+                summary=f"args={step.args_summary} | res={step.result_summary}",
+                status=step.status,
+                elapsed_ms=step.elapsed_ms,
+            )
+            if ok and op_id and store is not None:
+                store.mark_agent_op_synced(op_id, key_or_err)
+    return recorded_ids

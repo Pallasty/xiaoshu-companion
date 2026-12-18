@@ -17,6 +17,7 @@ from .config import SETTINGS
 logger = logging.getLogger("xiaoshu.ab_bridge")
 
 FAMILY_MEMORY_KIND = "family_memory"
+COMPANION_OP_LOG_KIND = "companion_op_log"
 FAMILY_SHARED_SCOPE = "family:shared"
 FAMILY_PARENT_SCOPE = "family:parent"
 
@@ -275,3 +276,64 @@ class AgentBridgeAdapter:
         if rc != 0:
             return False, err or "delete failed"
         return True, "ok"
+
+    async def save_op_log(
+        self,
+        *,
+        scope: str,
+        backend: str,
+        model: str,
+        tool_name: str,
+        summary: str,
+        status: str = "ok",
+        elapsed_ms: int = 0,
+        tags: list[str] | None = None,
+    ) -> tuple[bool, str]:
+        """Write a cloud-agent operation record back into Agent-Bridge memory (`companion_op_log`)."""
+        clean_scope = (scope or "").strip()
+        if not is_valid_family_scope(clean_scope):
+            return False, f"拒绝写入非家庭分区操作记录：{clean_scope}"
+        clean_summary = (summary or "").strip()
+        if not clean_summary:
+            return False, "操作记录摘要不能为空"
+
+        safe_backend = re.sub(r"[^a-zA-Z0-9_-]+", "_", (backend or "cloud").strip())[:24]
+        safe_tool = re.sub(r"[^a-zA-Z0-9_-]+", "_", (tool_name or "turn").strip())[:32]
+        scope_slug = clean_scope.replace(":", "_")
+        mem_key = f"op_{scope_slug}_{safe_backend}_{safe_tool}_{int(time.time() * 1000)}"
+
+        merged_tags = [
+            COMPANION_OP_LOG_KIND,
+            f"scope:{clean_scope}",
+            f"backend:{safe_backend}",
+            f"tool:{safe_tool}",
+            f"status:{status}",
+        ]
+        for t in tags or []:
+            st = str(t).strip()
+            if st and st not in merged_tags:
+                merged_tags.append(st)
+
+        content = (
+            f"[{safe_backend}"
+            + (f"/{model}" if model else "")
+            + f"] {safe_tool} ({status}, {int(elapsed_ms)}ms): {clean_summary}"
+        )[:1000]
+
+        rc, _out, err = await self._run_cli(
+            [
+                "save",
+                mem_key,
+                "--kind",
+                COMPANION_OP_LOG_KIND,
+                "--scope",
+                clean_scope,
+                "--tags",
+                ",".join(merged_tags),
+                "--content",
+                content,
+            ]
+        )
+        if rc != 0:
+            return False, err or "agent-cli save_op_log failed"
+        return True, mem_key
