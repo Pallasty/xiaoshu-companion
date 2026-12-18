@@ -1,0 +1,9 @@
+[project]
+name = "xiaoshu-companion"
+version = "0.1.0"
+description = "Xiaoshu embodied mobile interaction node (Stage 1: LAN voice + avatar + MI50 fast / codex exec slow)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

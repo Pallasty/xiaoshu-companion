@@ -1,0 +1,446 @@
+/* Xiaoshu Companion Stage 1 — LAN Mobile WebSocket + WebAudio VAD + Interruptible TTS */
+
+(() => {
+  const connDot = document.getElementById("connDot");
+  const connText = document.getElementById("connText");
+  const routeBadge = document.getElementById("routeBadge");
+  const stateLabel = document.getElementById("stateLabel");
+  const mouthPath = document.getElementById("mouthPath");
+  const vuFill = document.getElementById("vuFill");
+  const userBubble = document.getElementById("userBubble");
+  const botBubble = document.getElementById("botBubble");
+  const visualCard = document.getElementById("visualCard");
+  const cardTitle = document.getElementById("cardTitle");
+  const cardPoints = document.getElementById("cardPoints");
+  const talkBtn = document.getElementById("talkBtn");
+  const talkIcon = document.getElementById("talkIcon");
+  const talkText = document.getElementById("talkText");
+  const stopBtn = document.getElementById("stopBtn");
+  const avatarZone = document.getElementById("avatarZone");
+  const parentToggle = document.getElementById("parentToggle");
+  const parentDrawer = document.getElementById("parentDrawer");
+  const voiceSelect = document.getElementById("voiceSelect");
+  const autoStopVad = document.getElementById("autoStopVad");
+  const textForm = document.getElementById("textForm");
+  const textInput = document.getElementById("textInput");
+  const metaLine = document.getElementById("metaLine");
+
+  let ws = null;
+  let reconnectTimer = null;
+  let activeTurnId = 0;
+
+  // Audio playback queue (interruptible)
+  let audioQueue = [];
+  let currentAudio = null;
+  let playing = false;
+
+  // WebAudio 16kHz PCM capture + simple RMS VAD
+  let audioCtx = null;
+  let mediaStream = null;
+  let sourceNode = null;
+  let procNode = null;
+  let recording = false;
+  let pcmChunks = [];
+  let inputSampleRate = 48000;
+  let speechDetected = false;
+  let silenceMs = 0;
+  let recordMs = 0;
+
+  const SILENCE_THRESHOLD = 0.018;
+  const SILENCE_LIMIT_MS = 950;
+  const MAX_RECORD_MS = 18000;
+
+  const STATE_TEXT = {
+    idle: "点下面按钮和我说话吧！",
+    listening: "小树正在认真听你说…",
+    thinking: "小树正在动脑筋想一想…",
+    speaking: "小树正在回答（点我可打断）",
+    stopped: "已停下来啦，想聊时再点说话！",
+  };
+
+  function setVisualState(state, emotion = "happy") {
+    document.body.dataset.state = state;
+    stateLabel.textContent = STATE_TEXT[state] || STATE_TEXT.idle;
+
+    if (state === "speaking") {
+      mouthPath.setAttribute("d", "M116 138 Q130 158 144 138 Q130 144 116 138");
+    } else if (state === "thinking" || emotion === "thinking") {
+      mouthPath.setAttribute("d", "M120 144 Q130 141 140 144");
+    } else if (state === "listening" || emotion === "curious") {
+      mouthPath.setAttribute("d", "M122 142 Q130 149 138 142");
+    } else if (emotion === "excited") {
+      mouthPath.setAttribute("d", "M110 137 Q130 158 150 137");
+    } else {
+      mouthPath.setAttribute("d", "M114 140 Q130 152 146 140");
+    }
+  }
+
+  function renderCard(card) {
+    if (!card || (!card.title && (!card.points || card.points.length === 0))) {
+      visualCard.classList.add("hidden");
+      return;
+    }
+    cardTitle.textContent = card.title || "小树小笔记";
+    cardPoints.innerHTML = "";
+    (card.points || []).forEach((pt) => {
+      const li = document.createElement("li");
+      li.textContent = pt;
+      cardPoints.appendChild(li);
+    });
+    visualCard.classList.remove("hidden");
+  }
+
+  function stopPlayback() {
+    audioQueue = [];
+    if (currentAudio) {
+      try {
+        currentAudio.pause();
+        currentAudio.src = "";
+      } catch (_) {}
+      currentAudio = null;
+    }
+    playing = false;
+  }
+
+  function playNextChunk() {
+    if (playing || audioQueue.length === 0) return;
+    const item = audioQueue.shift();
+    if (item.turnId < activeTurnId) {
+      playNextChunk();
+      return;
+    }
+    playing = true;
+    setVisualState("speaking", "happy");
+
+    const audio = new Audio(`data:audio/wav;base64,${item.wavB64}`);
+    currentAudio = audio;
+    audio.onended = () => {
+      currentAudio = null;
+      playing = false;
+      if (audioQueue.length > 0) {
+        playNextChunk();
+      } else if (!recording && document.body.dataset.state === "speaking") {
+        setVisualState("idle", "happy");
+      }
+    };
+    audio.onerror = () => {
+      currentAudio = null;
+      playing = false;
+      playNextChunk();
+    };
+    audio.play().catch(() => {
+      currentAudio = null;
+      playing = false;
+    });
+  }
+
+  function connectWs() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${proto}//${location.host}/ws/companion`;
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      connDot.className = "dot ok";
+      connText.textContent = "已连接小树";
+      ws.send(JSON.stringify({
+        type: "hello",
+        device_name: navigator.userAgent.slice(0, 38),
+      }));
+    };
+
+    ws.onclose = () => {
+      connDot.className = "dot err";
+      connText.textContent = "连接断开，重连中…";
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connectWs, 2000);
+    };
+
+    ws.onerror = () => {
+      connDot.className = "dot err";
+    };
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      switch (msg.type) {
+        case "ready": {
+          connText.textContent = msg.fast_llm_ok ? "小树在线（MI50 就绪）" : "小树在线（云端模式）";
+          voiceSelect.innerHTML = "";
+          (msg.voices || []).forEach((v) => {
+            const opt = document.createElement("option");
+            opt.value = v;
+            opt.textContent = v;
+            if (v === msg.voice) opt.selected = true;
+            voiceSelect.appendChild(opt);
+          });
+          setVisualState("idle", "happy");
+          break;
+        }
+        case "state": {
+          if (msg.turn_id && msg.turn_id >= activeTurnId) {
+            activeTurnId = msg.turn_id;
+          }
+          if (!recording) {
+            setVisualState(msg.state, msg.emotion || "happy");
+          }
+          break;
+        }
+        case "transcript": {
+          if (msg.text) {
+            userBubble.textContent = `我：${msg.text}`;
+            userBubble.classList.remove("hidden");
+            metaLine.textContent = `ASR ${msg.elapsed_ms}ms (${msg.duration_s}s)`;
+          } else {
+            metaLine.textContent = "没有听清声音，可以靠近一点再说哦";
+          }
+          break;
+        }
+        case "assistant_text": {
+          activeTurnId = Math.max(activeTurnId, msg.turn_id || 0);
+          botBubble.textContent = msg.text;
+          renderCard(msg.card);
+          routeBadge.classList.remove("hidden", "cloud");
+          if (msg.route === "cloud") {
+            routeBadge.classList.add("cloud");
+            routeBadge.textContent = msg.phase === "bridge" ? "云端思考中…" : "云端深度回答";
+          } else {
+            routeBadge.textContent = msg.phase === "safety" ? "安全护栏" : "本地快答";
+          }
+          metaLine.textContent = `路由=${msg.route}/${msg.phase} · 模型=${msg.elapsed_ms}ms`;
+          break;
+        }
+        case "audio_chunk": {
+          if ((msg.turn_id || 0) >= activeTurnId) {
+            audioQueue.push({ turnId: msg.turn_id || 0, wavB64: msg.wav_b64 });
+            playNextChunk();
+          }
+          break;
+        }
+        case "stopped": {
+          stopPlayback();
+          stopRecording(false);
+          setVisualState("stopped", "gentle");
+          routeBadge.classList.add("hidden");
+          break;
+        }
+        case "turn_done": {
+          if (!playing && !recording && document.body.dataset.state !== "stopped") {
+            setVisualState("idle", "happy");
+          }
+          break;
+        }
+        case "error": {
+          botBubble.textContent = msg.message || "网络有一点卡顿，我们再试一次吧。";
+          setVisualState("idle", "gentle");
+          break;
+        }
+      }
+    };
+  }
+
+  function sendJson(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function downsampleTo16k(float32Array, fromRate) {
+    if (fromRate === 16000) return float32Array;
+    const ratio = fromRate / 16000;
+    const newLen = Math.round(float32Array.length / ratio);
+    const out = new Float32Array(newLen);
+    for (let i = 0; i < newLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(Math.floor((i + 1) * ratio), float32Array.length);
+      let sum = 0;
+      let count = 0;
+      for (let j = start; j < end; j++) {
+        sum += float32Array[j];
+        count++;
+      }
+      out[i] = count > 0 ? sum / count : 0;
+    }
+    return out;
+  }
+
+  function encodeWav16k(samples) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (offset, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return new Uint8Array(buffer);
+  }
+
+  function uint8ToBase64(bytes) {
+    let binary = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  async function startRecording() {
+    if (recording) return;
+    stopPlayback();
+    sendJson({ type: "interrupt" });
+
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+    } catch (err) {
+      botBubble.textContent = "请允许使用麦克风，或者点右上角齿轮用文字测试哦。";
+      return;
+    }
+
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    inputSampleRate = audioCtx.sampleRate;
+    sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+    procNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+    pcmChunks = [];
+    speechDetected = false;
+    silenceMs = 0;
+    recordMs = 0;
+    recording = true;
+
+    talkBtn.classList.add("recording");
+    talkIcon.textContent = "🟢";
+    talkText.textContent = "说完点我发送";
+    setVisualState("listening", "curious");
+
+    procNode.onaudioprocess = (ev) => {
+      if (!recording) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      pcmChunks.push(new Float32Array(input));
+
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+      const rms = Math.sqrt(sumSq / input.length);
+      vuFill.style.width = `${Math.min(100, Math.round(rms * 420))}%`;
+
+      const frameMs = (input.length / inputSampleRate) * 1000;
+      recordMs += frameMs;
+      if (rms >= SILENCE_THRESHOLD) {
+        speechDetected = true;
+        silenceMs = 0;
+      } else if (speechDetected) {
+        silenceMs += frameMs;
+      }
+
+      if ((autoStopVad.checked && speechDetected && silenceMs >= SILENCE_LIMIT_MS) || recordMs >= MAX_RECORD_MS) {
+        stopRecording(true);
+      }
+    };
+
+    sourceNode.connect(procNode);
+    procNode.connect(audioCtx.destination);
+  }
+
+  function stopRecording(sendAudio) {
+    if (!recording) return;
+    recording = false;
+    vuFill.style.width = "0%";
+    talkBtn.classList.remove("recording");
+    talkIcon.textContent = "🎤";
+    talkText.textContent = "点击说话";
+
+    try { procNode && procNode.disconnect(); } catch (_) {}
+    try { sourceNode && sourceNode.disconnect(); } catch (_) {}
+    try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    try { audioCtx && audioCtx.close(); } catch (_) {}
+    procNode = null;
+    sourceNode = null;
+    mediaStream = null;
+    audioCtx = null;
+
+    if (!sendAudio || pcmChunks.length === 0) return;
+
+    let totalLen = 0;
+    pcmChunks.forEach((c) => { totalLen += c.length; });
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    pcmChunks.forEach((c) => {
+      merged.set(c, offset);
+      offset += c.length;
+    });
+    const pcm16k = downsampleTo16k(merged, inputSampleRate);
+    const wavBytes = encodeWav16k(pcm16k);
+    setVisualState("thinking", "curious");
+    sendJson({
+      type: "audio_turn",
+      mime_type: "audio/wav",
+      audio_b64: uint8ToBase64(wavBytes),
+    });
+  }
+
+  talkBtn.addEventListener("click", () => {
+    if (recording) {
+      stopRecording(true);
+    } else {
+      startRecording();
+    }
+  });
+
+  stopBtn.addEventListener("click", () => {
+    stopRecording(false);
+    stopPlayback();
+    sendJson({ type: "stop" });
+    setVisualState("stopped", "gentle");
+  });
+
+  avatarZone.addEventListener("click", () => {
+    if (playing || document.body.dataset.state === "thinking") {
+      stopPlayback();
+      sendJson({ type: "interrupt" });
+      startRecording();
+    }
+  });
+
+  parentToggle.addEventListener("click", () => {
+    parentDrawer.classList.toggle("hidden");
+  });
+
+  voiceSelect.addEventListener("change", () => {
+    sendJson({ type: "set_voice", voice: voiceSelect.value });
+  });
+
+  textForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const val = textInput.value.trim();
+    if (!val) return;
+    textInput.value = "";
+    stopPlayback();
+    userBubble.textContent = `我：${val}`;
+    userBubble.classList.remove("hidden");
+    setVisualState("thinking", "curious");
+    sendJson({ type: "text_turn", text: val });
+  });
+
+  connectWs();
+})();

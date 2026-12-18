@@ -1,0 +1,92 @@
+"""Runtime configuration for Xiaoshu Companion (Stage 1)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Network & TLS
+    host: str = os.environ.get("XIAOSHU_HOST", "0.0.0.0")
+    port: int = int(os.environ.get("XIAOSHU_PORT", "8443"))
+    ssl_certfile: Path = Path(
+        os.environ.get(
+            "XIAOSHU_SSL_CERT",
+            "/4TNVMe3/xiaoshu-companion-runtime/certs/lan.crt",
+        )
+    )
+    ssl_keyfile: Path = Path(
+        os.environ.get(
+            "XIAOSHU_SSL_KEY",
+            "/4TNVMe3/xiaoshu-companion-runtime/certs/lan.key",
+        )
+    )
+
+    # Local fast LLM (MI50 Vulkan llama-server)
+    fast_llm_url: str = os.environ.get(
+        "XIAOSHU_FAST_LLM_URL",
+        "http://127.0.0.1:18081/v1/chat/completions",
+    )
+    fast_llm_health_url: str = os.environ.get(
+        "XIAOSHU_FAST_LLM_HEALTH_URL",
+        "http://127.0.0.1:18081/health",
+    )
+    fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "qwen2.5-3b")
+    fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
+
+    # Cloud deep reasoning (codex exec by default; optional OpenAI-compatible HTTP fallback)
+    cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "codex_exec")
+    codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
+    codex_model: str = os.environ.get("XIAOSHU_CODEX_MODEL", "")
+    codex_timeout_s: float = float(os.environ.get("XIAOSHU_CODEX_TIMEOUT", "45.0"))
+    cloud_http_url: str = os.environ.get("XIAOSHU_CLOUD_HTTP_URL", "")
+    cloud_http_model: str = os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "")
+    cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")
+
+    # Local ASR (faster-whisper CPU int8: base for <600ms latency, set small for noisier rooms)
+    whisper_model: str = os.environ.get("XIAOSHU_WHISPER_MODEL", "base")
+    whisper_dir: Path = Path(
+        os.environ.get(
+            "XIAOSHU_WHISPER_DIR",
+            "/4TNVMe3/xiaoshu-companion-runtime/models/whisper",
+        )
+    )
+    whisper_cpu_threads: int = int(os.environ.get("XIAOSHU_WHISPER_THREADS", "16"))
+
+    # Local Mandarin TTS (Kokoro v1.0 ONNX)
+    kokoro_model: Path = Path(
+        os.environ.get(
+            "XIAOSHU_KOKORO_MODEL",
+            "/home/pallasting/.local/share/ab-tts/kokoro-v1.0.onnx",
+        )
+    )
+    kokoro_voices: Path = Path(
+        os.environ.get(
+            "XIAOSHU_KOKORO_VOICES",
+            "/home/pallasting/.local/share/ab-tts/voices-v1.0.bin",
+        )
+    )
+    kokoro_vocab_source: Path = Path(
+        os.environ.get(
+            "XIAOSHU_KOKORO_VOCAB_SRC",
+            "/Data/CascadeProjects/agent-bridge/crates/ab-tts/src/kokoro.rs",
+        )
+    )
+    tts_voice: str = os.environ.get("XIAOSHU_TTS_VOICE", "zf_xiaoxiao")
+    tts_speed: float = float(os.environ.get("XIAOSHU_TTS_SPEED", "1.02"))
+    tts_threads: int = int(os.environ.get("XIAOSHU_TTS_THREADS", "16"))
+
+    # Agent-Bridge integration (read/identity/status over local HTTP)
+    ab_http_url: str = os.environ.get("XIAOSHU_AB_HTTP_URL", "http://127.0.0.1:7878")
+
+    # Runtime storage
+    runtime_dir: Path = Path(
+        os.environ.get("XIAOSHU_RUNTIME_DIR", "/4TNVMe3/xiaoshu-companion-runtime")
+    )
+    web_dir: Path = Path(__file__).resolve().parent.parent / "web"
+
+
+SETTINGS = Settings()

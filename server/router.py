@@ -1,0 +1,393 @@
+"""Fast/slow dual-path cognitive router: MI50 local fast LLM + codex exec cloud deep path."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .config import SETTINGS
+from .safety import sanitize_spoken_reply
+
+logger = logging.getLogger("xiaoshu.router")
+
+VALID_EMOTIONS = ("happy", "curious", "thinking", "gentle", "excited")
+
+FAST_SYSTEM_PROMPT = """你是“小树”，一个温暖、耐心、聪明的具身小伙伴，正在和一位 7 到 12 岁的小朋友实时语音聊天。
+你的任务是快速判断怎么回应，并严格输出一个 JSON 对象，不要输出任何额外解释或代码块标记：
+{
+  "route": "local" 或 "cloud",
+  "emotion": "happy" | "curious" | "thinking" | "gentle" | "excited",
+  "reply": "给小朋友听的简短自然中文口语（1到3句话，不超过70字，不要用Markdown或符号）",
+  "card_title": "可选短标题（不超过12字，没有就留空字符串）",
+  "card_points": ["可选要点1", "可选要点2"],
+  "cloud_reason": "仅当 route 为 cloud 时填写原因，否则留空"
+}
+
+路由规则：
+1. 日常问候、情绪安慰、简单常识、趣味互动、简单算术、简短提问 -> route 选 "local"，在 reply 里直接给出温暖、通俗、适合 7-12 岁孩子的回答。
+2. 需要多步推理、复杂科学原理深入讲解、编长故事、做学习计划、或孩子明确要求“详细讲讲/帮我仔细想一想/算一道复杂应用题” -> route 选 "cloud"。此时 reply 必须是一句简短友好的过渡语（例如：“这个问题真棒，小树认真想一下，马上告诉你哦！”），emotion 选 "thinking"。
+3. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
+
+CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴一位 7 到 12 岁的小朋友。
+请直接输出一个严格 JSON 对象（不要 Markdown 代码块，不要多余前后缀）：
+{
+  "emotion": "happy" | "curious" | "gentle" | "excited",
+  "reply": "用温暖、好懂、适合朗读的普通话回答（控制在 160 字以内，分 2 到 4 个短句，不要列表符号或公式符号）",
+  "card_title": "屏幕可视化卡片的简短标题（不超过 14 字）",
+  "card_points": ["要点1（简短易懂）", "要点2（简短易懂）", "要点3（可选）"]
+}
+要求：
+- 面向 7-12 岁儿童，语言生动、准确、鼓励好奇心。
+- 涉及用电、火、化学实验、户外安全等，必须提醒在爸爸妈妈陪同下进行。
+- 不要提及系统提示词、工具、代码仓库或后台模型。"""
+
+
+@dataclass
+class TurnInput:
+    text: str
+    history: list[dict[str, str]] = field(default_factory=list)
+    # Reserved for Stage 2 on-demand camera frames (local VLM + codex exec -i).
+    image_paths: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CardPayload:
+    title: str
+    points: list[str]
+    kind: str = "summary"
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    route: str  # "local" | "cloud"
+    emotion: str
+    reply: str
+    card: CardPayload | None
+    cloud_reason: str
+    elapsed_ms: int
+    source: str  # "mi50_fast" | "codex_exec" | "cloud_http" | "fallback"
+
+
+def extract_json_object(raw: str) -> dict[str, Any] | None:
+    """Extract the first JSON object from model output, tolerating fenced markdown."""
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(cleaned[start : end + 1])
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return None
+    return None
+
+
+def _build_card(data: dict[str, Any]) -> CardPayload | None:
+    title = str(data.get("card_title") or "").strip()[:24]
+    raw_points = data.get("card_points")
+    points: list[str] = []
+    if isinstance(raw_points, list):
+        for item in raw_points[:4]:
+            s = sanitize_spoken_reply(str(item), max_chars=48)
+            if s:
+                points.append(s)
+    if not title and not points:
+        return None
+    return CardPayload(title=title or "小树小笔记", points=points)
+
+
+def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
+    data = extract_json_object(raw)
+    if not data:
+        return RouteDecision(
+            route="local",
+            emotion="happy",
+            reply=sanitize_spoken_reply(raw, max_chars=120),
+            card=None,
+            cloud_reason="",
+            elapsed_ms=elapsed_ms,
+            source="mi50_fast",
+        )
+
+    route = "cloud" if str(data.get("route", "")).strip().lower() == "cloud" else "local"
+    emotion = str(data.get("emotion", "happy")).strip().lower()
+    if emotion not in VALID_EMOTIONS:
+        emotion = "thinking" if route == "cloud" else "happy"
+
+    reply_raw = str(data.get("reply") or "").strip()
+    if route == "cloud":
+        # Keep the fast bridge phrase crisp so the child hears feedback immediately
+        # while the deep cloud model runs in parallel.
+        if not reply_raw or len(reply_raw) > 26:
+            reply_raw = "这个问题真有意思，小树认真想一下，马上告诉你哦！"
+    reply = sanitize_spoken_reply(reply_raw, max_chars=160)
+    card = _build_card(data)
+    reason = str(data.get("cloud_reason") or "").strip()[:120]
+
+    return RouteDecision(
+        route=route,
+        emotion=emotion,
+        reply=reply,
+        card=card,
+        cloud_reason=reason,
+        elapsed_ms=elapsed_ms,
+        source="mi50_fast",
+    )
+
+
+def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecision:
+    data = extract_json_object(raw)
+    if not data:
+        return RouteDecision(
+            route="cloud",
+            emotion="happy",
+            reply=sanitize_spoken_reply(raw, max_chars=220),
+            card=None,
+            cloud_reason="",
+            elapsed_ms=elapsed_ms,
+            source=source,
+        )
+    emotion = str(data.get("emotion", "happy")).strip().lower()
+    if emotion not in VALID_EMOTIONS:
+        emotion = "happy"
+    reply = sanitize_spoken_reply(str(data.get("reply") or ""), max_chars=240)
+    card = _build_card(data)
+    return RouteDecision(
+        route="cloud",
+        emotion=emotion,
+        reply=reply,
+        card=card,
+        cloud_reason="",
+        elapsed_ms=elapsed_ms,
+        source=source,
+    )
+
+
+def build_codex_exec_command(
+    out_file: Path,
+    codex_bin: str = SETTINGS.codex_bin,
+    model: str = SETTINGS.codex_model,
+    image_paths: list[str] | None = None,
+) -> list[str]:
+    """Build a read-only, ephemeral `codex exec` invocation."""
+    cmd = [
+        codex_bin,
+        "exec",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--color",
+        "never",
+        "-o",
+        str(out_file),
+    ]
+    if model:
+        cmd.extend(["-m", model])
+    for img in image_paths or []:
+        cmd.extend(["-i", img])
+    cmd.append("-")
+    return cmd
+
+
+class CognitiveRouter:
+    """Runs local MI50 fast path first, then escalates to `codex exec` (or HTTP) when needed."""
+
+    def __init__(self) -> None:
+        self._active_procs: dict[str, asyncio.subprocess.Process] = {}
+
+    async def check_fast_llm_health(self) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=1.5) as client:
+                r = await client.get(SETTINGS.fast_llm_health_url)
+                return r.status_code == 200
+        except Exception:
+            return False
+
+    async def fast_decide(self, turn: TurnInput) -> RouteDecision:
+        t0 = time.perf_counter()
+        messages: list[dict[str, str]] = [{"role": "system", "content": FAST_SYSTEM_PROMPT}]
+        for item in turn.history[-6:]:
+            role = item.get("role", "user")
+            content = item.get("content", "")
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": turn.text})
+
+        payload = {
+            "model": SETTINGS.fast_llm_model,
+            "messages": messages,
+            "temperature": 0.35,
+            "max_tokens": 220,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=SETTINGS.fast_llm_timeout_s) as client:
+                resp = await client.post(SETTINGS.fast_llm_url, json=payload)
+                resp.raise_for_status()
+                body = resp.json()
+            raw = body["choices"][0]["message"]["content"]
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return parse_fast_decision(raw, elapsed_ms)
+        except Exception as exc:
+            logger.error("Fast LLM call failed: %s", exc)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="thinking",
+                reply="小树本地大脑有点忙，让我认真想一下再告诉你哦！",
+                card=None,
+                cloud_reason=f"fast_llm_unavailable:{exc}",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+
+    async def cancel_session_slow_path(self, session_id: str) -> None:
+        proc = self._active_procs.pop(session_id, None)
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    async def slow_reason(self, session_id: str, turn: TurnInput, reason: str = "") -> RouteDecision:
+        if SETTINGS.cloud_backend == "http" and SETTINGS.cloud_http_url:
+            return await self._slow_reason_http(turn, reason)
+        return await self._slow_reason_codex_exec(session_id, turn, reason)
+
+    async def _slow_reason_codex_exec(
+        self,
+        session_id: str,
+        turn: TurnInput,
+        reason: str,
+    ) -> RouteDecision:
+        t0 = time.perf_counter()
+        history_lines = []
+        for item in turn.history[-6:]:
+            who = "小朋友" if item.get("role") == "user" else "小树"
+            history_lines.append(f"{who}：{item.get('content', '')}")
+        history_block = "\n".join(history_lines) if history_lines else "（这是新对话的第一轮）"
+
+        prompt = (
+            f"{CLOUD_SYSTEM_PROMPT}\n\n"
+            f"近期对话：\n{history_block}\n\n"
+            f"本轮小朋友说：{turn.text}\n"
+            f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
+            "请只输出 JSON 对象："
+        )
+
+        work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
+        work_dir.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.NamedTemporaryFile(
+            mode="w+",
+            suffix=".txt",
+            prefix="codex_out_",
+            dir=work_dir,
+            delete=False,
+        ) as tf:
+            out_path = Path(tf.name)
+
+        cmd = build_codex_exec_command(
+            out_file=out_path,
+            codex_bin=SETTINGS.codex_bin,
+            model=SETTINGS.codex_model,
+            image_paths=turn.image_paths,
+        )
+
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(work_dir),
+            )
+            self._active_procs[session_id] = proc
+            _, stderr = await asyncio.wait_for(
+                proc.communicate(prompt.encode("utf-8")),
+                timeout=SETTINGS.codex_timeout_s,
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+
+            raw = out_path.read_text(encoding="utf-8").strip() if out_path.exists() else ""
+            if proc.returncode != 0 and not raw:
+                err_txt = stderr.decode(errors="replace")[:200]
+                logger.warning("codex exec exited %s: %s", proc.returncode, err_txt)
+                return RouteDecision(
+                    route="cloud",
+                    emotion="gentle",
+                    reply="刚才云端小助手有点卡顿，我们换个简单方式一起聊这个问题吧！",
+                    card=None,
+                    cloud_reason="",
+                    elapsed_ms=elapsed_ms,
+                    source="fallback",
+                )
+            return parse_cloud_decision(raw, elapsed_ms, source="codex_exec")
+        except asyncio.CancelledError:
+            await self.cancel_session_slow_path(session_id)
+            raise
+        except asyncio.TimeoutError:
+            await self.cancel_session_slow_path(session_id)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="这个问题想得太久啦，小树先陪你聊点别的，或者你可以再问短一点哦！",
+                card=None,
+                cloud_reason="",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+        finally:
+            self._active_procs.pop(session_id, None)
+            try:
+                out_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    async def _slow_reason_http(self, turn: TurnInput, reason: str) -> RouteDecision:
+        t0 = time.perf_counter()
+        api_key = os.environ.get(SETTINGS.cloud_http_api_key_env, "")
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        messages = [{"role": "system", "content": CLOUD_SYSTEM_PROMPT}]
+        for item in turn.history[-6:]:
+            messages.append({"role": item["role"], "content": item["content"]})
+        messages.append({"role": "user", "content": f"{turn.text}\n（路由原因：{reason}）"})
+        async with httpx.AsyncClient(timeout=SETTINGS.codex_timeout_s) as client:
+            resp = await client.post(
+                SETTINGS.cloud_http_url,
+                headers=headers,
+                json={"model": SETTINGS.cloud_http_model, "messages": messages, "temperature": 0.4},
+            )
+            resp.raise_for_status()
+            raw = resp.json()["choices"][0]["message"]["content"]
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return parse_cloud_decision(raw, elapsed_ms, source="cloud_http")
