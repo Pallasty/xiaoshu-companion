@@ -53,6 +53,26 @@
   const newMemoryScope = document.getElementById("newMemoryScope");
   const proposalsBox = document.getElementById("proposalsBox");
   const proposalsList = document.getElementById("proposalsList");
+  const visionToggleBtn = document.getElementById("visionToggleBtn");
+  const visionPanel = document.getElementById("visionPanel");
+  const visionPrivacyBadge = document.getElementById("visionPrivacyBadge");
+  const cameraPreview = document.getElementById("cameraPreview");
+  const snapFrameBtn = document.getElementById("snapFrameBtn");
+  const photoFileInput = document.getElementById("photoFileInput");
+  const closeCameraBtn = document.getElementById("closeCameraBtn");
+  const visionHintLine = document.getElementById("visionHintLine");
+  const pendingPhotoBar = document.getElementById("pendingPhotoBar");
+  const pendingPhotoThumb = document.getElementById("pendingPhotoThumb");
+  const pendingPhotoLabel = document.getElementById("pendingPhotoLabel");
+  const askPhotoNowBtn = document.getElementById("askPhotoNowBtn");
+  const clearPhotoBtn = document.getElementById("clearPhotoBtn");
+
+  // Stage 2 on-demand camera & frame capture state (strictly off by default)
+  let cameraStream = null;
+  let cameraActive = false;
+  let pendingVisionFrames = [];
+  let speechStartFrame = null;
+  let speechStartThumbPixels = null;
 
   let ws = null;
   let reconnectTimer = null;
@@ -116,12 +136,22 @@
     stateLabel.textContent = STATE_TEXT[state] || STATE_TEXT.idle;
   }
 
+  const CARD_KIND_ICON = {
+    summary: "✨ ",
+    vision: "🔍 ",
+    steps: "🪜 ",
+    quiz: "🎯 ",
+    safety: "🛡️ ",
+  };
+
   function renderCard(card) {
     if (!card || (!card.title && (!card.points || card.points.length === 0))) {
       visualCard.classList.add("hidden");
       return;
     }
-    cardTitle.textContent = card.title || "小树小笔记";
+    const kind = CARD_KIND_ICON[card.kind] ? card.kind : "summary";
+    visualCard.dataset.kind = kind;
+    cardTitle.textContent = `${CARD_KIND_ICON[kind]}${card.title || "小树小笔记"}`;
     cardPoints.innerHTML = "";
     (card.points || []).forEach((pt) => {
       const li = document.createElement("li");
@@ -129,6 +159,143 @@
       cardPoints.appendChild(li);
     });
     visualCard.classList.remove("hidden");
+  }
+
+  function updateVisionPrivacyBadge(cloudAllowed) {
+    if (!visionPrivacyBadge) return;
+    if (cloudAllowed) {
+      visionPrivacyBadge.textContent = "☁️ 家长已允许画面发云端";
+      visionPrivacyBadge.classList.add("cloud");
+    } else {
+      visionPrivacyBadge.textContent = "🔒 仅本地 MI50 看图";
+      visionPrivacyBadge.classList.remove("cloud");
+    }
+  }
+
+  function renderPendingPhotos() {
+    if (!pendingPhotoBar) return;
+    if (pendingVisionFrames.length === 0) {
+      pendingPhotoBar.classList.add("hidden");
+      return;
+    }
+    const last = pendingVisionFrames[pendingVisionFrames.length - 1];
+    if (pendingPhotoThumb) {
+      pendingPhotoThumb.src = `data:${last.mime_type};base64,${last.b64}`;
+    }
+    if (pendingPhotoLabel) {
+      pendingPhotoLabel.textContent = `已准备 ${pendingVisionFrames.length} 张画面，说话或点右侧发送给小树`;
+    }
+    pendingPhotoBar.classList.remove("hidden");
+  }
+
+  function clearPendingPhotos() {
+    pendingVisionFrames = [];
+    renderPendingPhotos();
+  }
+
+  function captureVideoFrame(tag = "snap") {
+    if (!cameraActive || !cameraPreview || !cameraPreview.videoWidth || !cameraPreview.videoHeight) {
+      return null;
+    }
+    const maxDim = 768;
+    const vw = cameraPreview.videoWidth;
+    const vh = cameraPreview.videoHeight;
+    const scale = Math.min(1, maxDim / Math.max(vw, vh));
+    const cw = Math.max(16, Math.round(vw * scale));
+    const ch = Math.max(16, Math.round(vh * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(cameraPreview, 0, 0, cw, ch);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+    const b64 = dataUrl.split(",", 2)[1] || "";
+
+    // Also compute a 32x32 grayscale thumbnail for change-gated sampling
+    const tCanvas = document.createElement("canvas");
+    tCanvas.width = 32;
+    tCanvas.height = 32;
+    const tCtx = tCanvas.getContext("2d");
+    tCtx.drawImage(cameraPreview, 0, 0, 32, 32);
+    const rgba = tCtx.getImageData(0, 0, 32, 32).data;
+    const gray = new Uint8Array(32 * 32);
+    for (let i = 0; i < 32 * 32; i++) {
+      gray[i] = (rgba[i * 4] * 3 + rgba[i * 4 + 1] * 6 + rgba[i * 4 + 2]) / 10;
+    }
+    return {
+      frame: { b64, mime_type: "image/jpeg", ts_ms: Date.now(), tag },
+      gray,
+    };
+  }
+
+  function frameMeanAbsDiff(a, b) {
+    if (!a || !b || a.length !== b.length) return 255;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+    return sum / a.length;
+  }
+
+  async function openCamera() {
+    if (cameraActive) return;
+    if (visionPanel) visionPanel.classList.remove("hidden");
+    if (visionToggleBtn) visionToggleBtn.classList.add("active");
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 960 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      if (cameraPreview) {
+        cameraPreview.srcObject = cameraStream;
+        await cameraPreview.play().catch(() => {});
+      }
+      cameraActive = true;
+      if (visionHintLine) {
+        visionHintLine.textContent = "镜头已就绪（按需抓帧）：说话时会自动看一眼，或点“拍给小树看”。";
+      }
+    } catch (_) {
+      cameraActive = false;
+      if (visionHintLine) {
+        visionHintLine.textContent = "未获取到实时镜头权限，可以点“选照片”拍照或选图给小树看哦。";
+      }
+    }
+  }
+
+  function closeCamera() {
+    cameraActive = false;
+    speechStartFrame = null;
+    speechStartThumbPixels = null;
+    if (cameraStream) {
+      try { cameraStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      cameraStream = null;
+    }
+    if (cameraPreview) cameraPreview.srcObject = null;
+    if (visionPanel) visionPanel.classList.add("hidden");
+    if (visionToggleBtn) visionToggleBtn.classList.remove("active");
+  }
+
+  function loadPhotoFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 768;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const cw = Math.max(16, Math.round(img.width * scale));
+        const ch = Math.max(16, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.getContext("2d").drawImage(img, 0, 0, cw, ch);
+        const b64 = (canvas.toDataURL("image/jpeg", 0.78).split(",", 2)[1]) || "";
+        if (b64) {
+          pendingVisionFrames = [{ b64, mime_type: "image/jpeg", ts_ms: Date.now(), tag: "photo" }];
+          renderPendingPhotos();
+        }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   }
 
   function base64ToArrayBuffer(b64) {
@@ -393,7 +560,10 @@
   function applyControls(c) {
     if (!c) return;
     if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
-    if (visionConsentCheck) visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
+    if (visionConsentCheck) {
+      visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
+      updateVisionPrivacyBadge(visionConsentCheck.checked);
+    }
     if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
     if (cloudLookupCheck && typeof c.cloud_lookup_enabled === "boolean") {
       cloudLookupCheck.checked = c.cloud_lookup_enabled;
@@ -716,6 +886,17 @@
     recordMs = 0;
     recording = true;
 
+    // Stage 2: on-demand speech-start frame capture when camera is actively open
+    speechStartFrame = null;
+    speechStartThumbPixels = null;
+    if (cameraActive && pendingVisionFrames.length === 0) {
+      const cap = captureVideoFrame("speech_start");
+      if (cap) {
+        speechStartFrame = cap.frame;
+        speechStartThumbPixels = cap.gray;
+      }
+    }
+
     talkBtn.classList.add("recording");
     talkIcon.textContent = "🟢";
     talkText.textContent = "说完点我发送";
@@ -778,12 +959,32 @@
     });
     const pcm16k = downsampleTo16k(merged, inputSampleRate);
     const wavBytes = encodeWav16k(pcm16k);
+
+    // Collect up to 2 on-demand frames: manual pending frames OR speech-start + change-gated speech-end
+    let turnImages = [];
+    if (pendingVisionFrames.length > 0) {
+      turnImages = pendingVisionFrames.slice(0, 2);
+      clearPendingPhotos();
+    } else if (cameraActive && speechStartFrame) {
+      turnImages.push(speechStartFrame);
+      const endCap = captureVideoFrame("speech_end");
+      if (endCap && frameMeanAbsDiff(speechStartThumbPixels, endCap.gray) >= 14) {
+        turnImages.push(endCap.frame);
+      }
+    }
+    speechStartFrame = null;
+    speechStartThumbPixels = null;
+
     setVisualState("thinking", "curious");
-    sendJson({
+    const payload = {
       type: "audio_turn",
       mime_type: "audio/wav",
       audio_b64: uint8ToBase64(wavBytes),
-    });
+    };
+    if (turnImages.length > 0) {
+      payload.images = turnImages;
+    }
+    sendJson(payload);
   }
 
   if (audioResumeBanner) {
@@ -1182,14 +1383,69 @@
     ev.preventDefault();
     unlockPlaybackAudio();
     const val = textInput.value.trim();
-    if (!val) return;
+    const turnImages = pendingVisionFrames.slice(0, 2);
+    if (!val && turnImages.length === 0) return;
     textInput.value = "";
     stopPlayback();
-    userBubble.textContent = `我：${val}`;
+    clearPendingPhotos();
+    userBubble.textContent = turnImages.length > 0 ? `我：[📷×${turnImages.length}] ${val || "看看这张图"}` : `我：${val}`;
     userBubble.classList.remove("hidden");
     setVisualState("thinking", "curious");
-    sendJson({ type: "text_turn", text: val });
+    const payload = { type: "text_turn", text: val };
+    if (turnImages.length > 0) payload.images = turnImages;
+    sendJson(payload);
   });
+
+  if (visionToggleBtn) {
+    visionToggleBtn.addEventListener("click", () => {
+      if (visionPanel && !visionPanel.classList.contains("hidden")) {
+        closeCamera();
+      } else {
+        openCamera();
+      }
+    });
+  }
+
+  if (closeCameraBtn) {
+    closeCameraBtn.addEventListener("click", closeCamera);
+  }
+
+  if (snapFrameBtn) {
+    snapFrameBtn.addEventListener("click", () => {
+      const cap = captureVideoFrame("snap");
+      if (cap) {
+        pendingVisionFrames = [cap.frame];
+        renderPendingPhotos();
+        metaLine.textContent = "已拍下 1 张画面，点“直接问小树”或按住说话吧";
+      }
+    });
+  }
+
+  if (photoFileInput) {
+    photoFileInput.addEventListener("change", () => {
+      const f = photoFileInput.files && photoFileInput.files[0];
+      if (f) loadPhotoFile(f);
+      photoFileInput.value = "";
+    });
+  }
+
+  if (clearPhotoBtn) {
+    clearPhotoBtn.addEventListener("click", clearPendingPhotos);
+  }
+
+  if (askPhotoNowBtn) {
+    askPhotoNowBtn.addEventListener("click", () => {
+      if (pendingVisionFrames.length === 0) return;
+      unlockPlaybackAudio();
+      stopPlayback();
+      const imgs = pendingVisionFrames.slice(0, 2);
+      clearPendingPhotos();
+      userBubble.textContent = `我：[📷×${imgs.length}] 请帮我看看这张图！`;
+      userBubble.classList.remove("hidden");
+      setVisualState("thinking", "curious");
+      sendJson({ type: "text_turn", text: "请看看这张画面，用小朋友听得懂的话告诉我你看到了什么！", images: imgs });
+    });
+  }
 
   connectWs();
 })();

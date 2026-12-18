@@ -42,10 +42,35 @@
           🔊 轻点屏幕继续播放语音
         </button>
 
+        <section class="vision-panel hidden" id="visionPanel" aria-label="按需看图镜头">
+          <div class="vision-header">
+            <span class="vision-badge" id="visionPrivacyBadge">🔒 仅本地 MI50 看图</span>
+            <div class="vision-actions">
+              <button class="mini-btn" id="snapFrameBtn" type="button">📸 拍给小树看</button>
+              <label class="mini-btn" for="photoFileInput">🖼️ 选照片</label>
+              <input id="photoFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
+              <button class="mini-btn warn" id="closeCameraBtn" type="button">关闭镜头</button>
+            </div>
+          </div>
+          <video id="cameraPreview" class="camera-preview" autoplay playsinline muted></video>
+          <div class="meta-line" id="visionHintLine">打开镜头后，点击说话会自动抓取开口/变化画面，也可以点“拍给小树看”。</div>
+        </section>
+
+        <div class="pending-photo-bar hidden" id="pendingPhotoBar">
+          <img id="pendingPhotoThumb" class="pending-photo-thumb" alt="待发送的画面预览" />
+          <div class="pending-photo-meta">
+            <strong id="pendingPhotoLabel">已拍好 1 张图，说话或点右侧发送给小树</strong>
+            <div class="pending-photo-btns">
+              <button class="mini-btn" id="askPhotoNowBtn" type="button">✨ 直接问小树</button>
+              <button class="mini-btn warn" id="clearPhotoBtn" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+
         <section class="feedback-zone">
           <div class="bubble user-bubble hidden" id="userBubble"></div>
           <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
-          <article class="visual-card hidden" id="visualCard">
+          <article class="visual-card hidden" id="visualCard" data-kind="summary">
             <h2 id="cardTitle"></h2>
             <ul id="cardPoints"></ul>
           </article>
@@ -140,6 +165,10 @@
       <button class="talk-btn" id="talkBtn" type="button">
         <span class="btn-icon" id="talkIcon">🎤</span>
         <span class="btn-text" id="talkText">点击说话</span>
+      </button>
+      <button class="vision-btn" id="visionToggleBtn" type="button" title="按需开启镜头给小树看图">
+        <span class="btn-icon">📷</span>
+        <span class="btn-text">看一看</span>
       </button>
       <button class="stop-btn" id="stopBtn" type="button">
         <span class="btn-icon">🛑</span>

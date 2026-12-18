@@ -32,6 +32,7 @@ from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
+from .vision import VisionFrame, parse_ws_images
 
 logging.basicConfig(
     level=logging.INFO,
@@ -135,6 +136,7 @@ class CompanionRuntime:
             "local_routes": 0,
             "cloud_routes": 0,
             "instant_commands": 0,
+            "vision_turns": 0,
             "safety_stops": 0,
             "safety_blocks": 0,
         }
@@ -698,10 +700,12 @@ async def _handle_turn(
     raw_text: str | None = None,
     audio_bytes: bytes | None = None,
     mime_type: str = "audio/wav",
+    vision_frames: list[VisionFrame] | None = None,
 ) -> None:
     t_turn_start = time.perf_counter()
     asr_ms = 0
     child_text = (raw_text or "").strip()
+    frames = list(vision_frames or [])
     ducked = False
 
     try:
@@ -764,6 +768,8 @@ async def _handle_turn(
                 },
             )
 
+        if not child_text and frames:
+            child_text = "请看看这张画面，告诉我你看到了什么！"
         if not child_text:
             session.state = "idle"
             await _send_json(ws, {"type": "state", "state": "idle", "emotion": "curious", "turn_id": turn_id})
@@ -771,6 +777,8 @@ async def _handle_turn(
             return
 
         RUNTIME.stats["total_turns"] += 1
+        if frames:
+            RUNTIME.stats["vision_turns"] += 1
 
         # 1. Deterministic child safety & emergency stop gate.
         safety = check_child_input(child_text)
@@ -901,6 +909,8 @@ async def _handle_turn(
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
+            vision_frames=frames,
+            allow_cloud_vision=RUNTIME.controls.vision_cloud_consent,
             member_id=session.member_id,
             member_name=session.member_name,
             member_role=session.member_role,
@@ -1256,14 +1266,15 @@ async def companion_ws(ws: WebSocket):
 
             elif mtype == "text_turn":
                 text = str(msg.get("text") or "").strip()
-                if not text:
+                frames = parse_ws_images(msg.get("images"))
+                if not text and not frames:
                     continue
                 if "game_context" in msg:
                     session.game_context = normalize_game_context(msg.get("game_context"))
                 await _cancel_active_turn(session)
                 tid = session.turn_seq
                 session.active_task = asyncio.create_task(
-                    _handle_turn(ws, session, tid, raw_text=text)
+                    _handle_turn(ws, session, tid, raw_text=text, vision_frames=frames)
                 )
 
             elif mtype == "audio_turn":
@@ -1278,10 +1289,11 @@ async def companion_ws(ws: WebSocket):
                 except Exception:
                     await _send_json(ws, {"type": "error", "message": "音频格式有误，请再说一次。"})
                     continue
+                frames = parse_ws_images(msg.get("images"))
                 await _cancel_active_turn(session)
                 tid = session.turn_seq
                 session.active_task = asyncio.create_task(
-                    _handle_turn(ws, session, tid, audio_bytes=audio_bytes, mime_type=mime)
+                    _handle_turn(ws, session, tid, audio_bytes=audio_bytes, mime_type=mime, vision_frames=frames)
                 )
 
             elif mtype == "ping":

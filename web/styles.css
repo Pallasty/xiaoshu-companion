@@ -529,27 +529,138 @@ body[data-state="stopped"] .linglian-avatar {
 
 .controls {
   display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 12px;
+  grid-template-columns: 2fr 1.1fr 0.9fr;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.talk-btn, .stop-btn {
+.talk-btn, .vision-btn, .stop-btn {
   border: none;
   border-radius: 22px;
   min-height: 60px;
-  padding: 16px 14px;
-  font-size: 20px;
+  padding: 14px 10px;
+  font-size: 18px;
   font-weight: 800;
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
   box-shadow: var(--shadow);
   transition: transform 0.1s ease, background 0.15s ease;
 }
+
+.vision-btn {
+  background: #6366f1;
+}
+.vision-btn:active { transform: scale(0.97); }
+.vision-btn.active {
+  background: #4f46e5;
+  box-shadow: 0 0 0 5px rgba(99, 102, 241, 0.28);
+}
+
+.vision-panel {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vision-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vision-badge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #065f46;
+}
+.vision-badge.cloud {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.vision-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.camera-preview {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 12px;
+  background: #0f172a;
+  object-fit: cover;
+}
+.pending-photo-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--card);
+  border: 2px solid #c7d2fe;
+  border-radius: 14px;
+  padding: 8px 10px;
+  box-shadow: var(--shadow);
+}
+.pending-photo-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.pending-photo-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.pending-photo-btns {
+  display: flex;
+  gap: 6px;
+}
+
+/* Rich child visual card variants */
+.visual-card[data-kind="vision"] {
+  background: #ecfeff;
+  border-color: #67e8f9;
+}
+.visual-card[data-kind="vision"] h2 { color: #155e75; }
+.visual-card[data-kind="vision"] ul { color: #164e63; }
+
+.visual-card[data-kind="steps"] {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+.visual-card[data-kind="steps"] h2 { color: #1e40af; }
+.visual-card[data-kind="steps"] ul {
+  list-style: decimal;
+  padding-left: 22px;
+  color: #1e3a8a;
+}
+
+.visual-card[data-kind="quiz"] {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+}
+.visual-card[data-kind="quiz"] h2 { color: #5b21b6; }
+.visual-card[data-kind="quiz"] ul { color: #4c1d95; }
+
+.visual-card[data-kind="safety"] {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+.visual-card[data-kind="safety"] h2 { color: #991b1b; }
+.visual-card[data-kind="safety"] ul { color: #7f1d1d; }
 
 .talk-btn {
   background: var(--green);

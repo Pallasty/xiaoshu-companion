@@ -16,11 +16,14 @@ from typing import Any
 import httpx
 
 from .config import SETTINGS
+from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
+from .vision import VisionFrame, build_openai_multimodal_content, cleanup_paths, materialize_ephemeral_frames
 
 logger = logging.getLogger("xiaoshu.router")
 
 VALID_EMOTIONS = ("happy", "curious", "thinking", "gentle", "excited")
+VALID_CARD_KINDS = ("summary", "vision", "steps", "quiz", "safety")
 
 FAST_SYSTEM_PROMPT = """你是“小树”，一个温暖、耐心、聪明的具身小伙伴，正在和一位 7 到 12 岁的小朋友实时语音聊天。
 你的任务是快速判断怎么回应，并严格输出一个 JSON 对象，不要输出任何额外解释或代码块标记：
@@ -28,14 +31,15 @@ FAST_SYSTEM_PROMPT = """你是“小树”，一个温暖、耐心、聪明的�
   "route": "local" 或 "cloud",
   "emotion": "happy" | "curious" | "thinking" | "gentle" | "excited",
   "reply": "给小朋友听的简短自然中文口语（1到3句话，不超过70字，不要用Markdown或符号）",
+  "card_kind": "summary" | "vision" | "steps" | "quiz",
   "card_title": "可选短标题（不超过12字，没有就留空字符串）",
   "card_points": ["可选要点1", "可选要点2"],
   "cloud_reason": "仅当 route 为 cloud 时填写原因，否则留空"
 }
 
 路由规则：
-1. 日常问候、情绪安慰、简单常识、趣味互动、简单算术、简短提问 -> route 选 "local"，在 reply 里直接给出温暖、通俗、适合 7-12 岁孩子的回答。
-2. 需要多步推理、复杂科学原理深入讲解、编长故事、做学习计划、或孩子明确要求“详细讲讲/帮我仔细想一想/算一道复杂应用题” -> route 选 "cloud"。此时 reply 必须是一句简短友好的过渡语（例如：“这个问题真棒，小树认真想一下，马上告诉你哦！”），emotion 选 "thinking"。
+1. 日常问候、情绪安慰、简单常识、趣味互动、简单算术、简短提问、直接能看清的物体/绘本/画作描述 -> route 选 "local"，在 reply 里直接给出温暖、通俗、适合 7-12 岁孩子的回答；若附带了画面，请先基于画面内容回答并给出 card_kind="vision" 的小卡片。
+2. 需要多步推理、复杂科学原理深入讲解、编长故事、做学习计划、复杂作业题目拆解、或孩子明确要求“详细讲讲/帮我仔细想一想/算一道复杂应用题” -> route 选 "cloud"。此时 reply 必须是一句简短友好的过渡语（例如：“这个问题真棒，小树认真想一下，马上告诉你哦！”），emotion 选 "thinking"。
 3. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
 
 CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴家庭成员（默认面向 7 到 12 岁小朋友，若标注为家长或访客则自然礼貌交流）。
@@ -43,6 +47,7 @@ CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音�
 {
   "emotion": "happy" | "curious" | "gentle" | "excited",
   "reply": "用温暖、好懂、适合朗读的普通话回答（控制在 160 字以内，分 2 到 4 个短句，不要列表符号或公式符号）",
+  "card_kind": "summary" | "vision" | "steps" | "quiz",
   "card_title": "屏幕可视化卡片的简短标题（不超过 14 字）",
   "card_points": ["要点1（简短易懂）", "要点2（简短易懂）", "要点3（可选）"],
   "memory_note": "可选：若本轮出现值得长期记住的成员偏好或学习进度，写1句不超过40字的简短事实，否则留空字符串",
@@ -59,8 +64,10 @@ CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音�
 class TurnInput:
     text: str
     history: list[dict[str, str]] = field(default_factory=list)
-    # Reserved for Stage 2 on-demand camera frames (local VLM + codex exec -i).
+    # Stage 2 on-demand camera frames (local MI50 VLM first; cloud only when allow_cloud_vision=True).
     image_paths: list[str] = field(default_factory=list)
+    vision_frames: list[VisionFrame] = field(default_factory=list)
+    allow_cloud_vision: bool = False
     # Active household member context (Step 1 identity isolation).
     member_id: str = "child"
     member_name: str = "小朋友"
@@ -73,6 +80,8 @@ class TurnInput:
     # Runtime home-hub capability hints injected into system prompt so Xiaoshu answers accurately.
     onkyo_l1_enabled: bool = False
     onkyo_volume_cap_enabled: bool = False
+    # Optional in-game context when a game client connects to `/ws/companion`.
+    game_context: GameContext | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +133,8 @@ def extract_json_object(raw: str) -> dict[str, Any] | None:
 
 def _build_card(data: dict[str, Any]) -> CardPayload | None:
     title = str(data.get("card_title") or "").strip()[:24]
+    raw_kind = str(data.get("card_kind") or "summary").strip().lower()
+    kind = raw_kind if raw_kind in VALID_CARD_KINDS else "summary"
     raw_points = data.get("card_points")
     points: list[str] = []
     if isinstance(raw_points, list):
@@ -133,7 +144,7 @@ def _build_card(data: dict[str, Any]) -> CardPayload | None:
                 points.append(s)
     if not title and not points:
         return None
-    return CardPayload(title=title or "小树小笔记", points=points)
+    return CardPayload(title=title or "小树小笔记", points=points, kind=kind)
 
 
 def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
@@ -279,32 +290,36 @@ class CognitiveRouter:
         if turn.memory_snippets:
             lines = "\n".join(f"- {s}" for s in turn.memory_snippets[:5])
             memory_block = f"\n已按当前成员隔离筛选的长期记忆：\n{lines}\n"
+        game_block = format_game_context_prompt(turn.game_context)
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
             f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}"
-            f"{memory_block}\n"
+            f"{memory_block}"
+            f"{game_block}\n"
             f"当前家庭中枢能力状态：\n"
             f"- 客厅安桥 PR-RZ5100 功放：{avr_state}；{cap_note}。\n"
             f"- 厨房（2区）和书房（3区）音箱尚未接线，暂不可控。"
         )
-        messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
         for item in turn.history[-6:]:
             role = item.get("role", "user")
             content = item.get("content", "")
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": turn.text})
+        user_content = build_openai_multimodal_content(turn.text, turn.vision_frames)
+        messages.append({"role": "user", "content": user_content})
 
         payload = {
             "model": SETTINGS.fast_llm_model,
             "messages": messages,
             "temperature": 0.35,
-            "max_tokens": 220,
+            "max_tokens": 260 if turn.vision_frames else 220,
             "chat_template_kwargs": {"enable_thinking": False},
         }
+        timeout_s = max(SETTINGS.fast_llm_timeout_s, 25.0) if turn.vision_frames else SETTINGS.fast_llm_timeout_s
         try:
-            async with httpx.AsyncClient(timeout=SETTINGS.fast_llm_timeout_s) as client:
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
                 resp = await client.post(SETTINGS.fast_llm_url, json=payload)
                 resp.raise_for_status()
                 body = resp.json()
@@ -365,11 +380,20 @@ class CognitiveRouter:
             else "云端查证授权：已关闭。请仅基于当前上下文与已有知识直接回答，不要发起外部检索。"
         )
 
+        game_block = format_game_context_prompt(turn.game_context)
+        vision_privacy_note = ""
+        if turn.vision_frames and not turn.allow_cloud_vision:
+            vision_privacy_note = (
+                "画面隐私保护说明：本轮有现场图片，但家长尚未开启“允许阶段2画面发云端”开关，因此图片仅留在本地 MI50，未传给云端。"
+                "请仅基于文字问题友善回答，如有需要可提醒让爸爸妈妈开启画面上云开关或用文字补充画面内容。\n"
+            )
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
-            f"{lookup_note}\n\n"
-            f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n\n"
+            f"{lookup_note}\n"
+            f"{vision_privacy_note}\n"
+            f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n"
+            f"{game_block}\n"
             f"近期对话：\n{history_block}\n\n"
             f"本轮{turn.member_name}说：{turn.text}\n"
             f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
@@ -378,6 +402,14 @@ class CognitiveRouter:
 
         work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
         work_dir.mkdir(parents=True, exist_ok=True)
+
+        ephemeral_paths: list[Path] = []
+        cloud_image_paths: list[str] = []
+        if turn.allow_cloud_vision:
+            cloud_image_paths.extend(turn.image_paths)
+            if turn.vision_frames:
+                ephemeral_paths = materialize_ephemeral_frames(turn.vision_frames, work_dir)
+                cloud_image_paths.extend(str(p) for p in ephemeral_paths)
 
         with tempfile.NamedTemporaryFile(
             mode="w+",
@@ -392,7 +424,7 @@ class CognitiveRouter:
             out_file=out_path,
             codex_bin=SETTINGS.codex_bin,
             model=SETTINGS.codex_model,
-            image_paths=turn.image_paths,
+            image_paths=cloud_image_paths,
         )
 
         proc: asyncio.subprocess.Process | None = None
@@ -442,6 +474,7 @@ class CognitiveRouter:
             )
         finally:
             self._active_procs.pop(session_id, None)
+            cleanup_paths(ephemeral_paths)
             try:
                 out_path.unlink(missing_ok=True)
             except Exception:
@@ -459,19 +492,25 @@ class CognitiveRouter:
             if turn.memory_snippets
             else "（暂无）"
         )
-        messages = [
+        game_block = format_game_context_prompt(turn.game_context)
+        messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
                     f"{CLOUD_SYSTEM_PROMPT}\n\n"
                     f"当前对话成员：{turn.member_name}（角色：{role_label}）。\n"
                     f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
+                    f"{game_block}"
                 ),
             }
         ]
         for item in turn.history[-6:]:
             messages.append({"role": item["role"], "content": item["content"]})
-        messages.append({"role": "user", "content": f"{turn.text}\n（路由原因：{reason}）"})
+        user_text = f"{turn.text}\n（路由原因：{reason}）"
+        if turn.vision_frames and turn.allow_cloud_vision:
+            messages.append({"role": "user", "content": build_openai_multimodal_content(user_text, turn.vision_frames)})
+        else:
+            messages.append({"role": "user", "content": user_text})
         async with httpx.AsyncClient(timeout=SETTINGS.codex_timeout_s) as client:
             resp = await client.post(
                 SETTINGS.cloud_http_url,
