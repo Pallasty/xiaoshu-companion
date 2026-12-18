@@ -224,6 +224,10 @@ def sanitize_spoken_reply(text: str, max_chars: int = 260) -> str:
         if pattern.search(cleaned):
             return SAFE_REDIRECT_REPLY
 
+    # Strip model reasoning blocks (<think>...</think>) and any stray think tags
+    # before markdown cleanup removes '>' (which would leave '<think </think').
+    cleaned = re.sub(r"<think\b[^>]*>[\s\S]*?</think\s*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</?think\b(?:\s*[^>]*>|)", "", cleaned, flags=re.IGNORECASE)
     # Remove fenced code blocks first.
     cleaned = re.sub(r"```[\s\S]*?```", "", cleaned)
     # Convert Markdown images and links: ![alt](url) -> alt, [label](url) -> label.
