@@ -37,7 +37,7 @@ class Settings:
     fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "qwen2.5-3b")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
-    # Cloud deep reasoning (codex exec by default; optional OpenAI-compatible HTTP fallback)
+    # Cloud deep reasoning (codex exec by default; optional OpenAI-compatible/Grok HTTP fallback)
     cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "codex_exec")
     codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
     codex_model: str = os.environ.get("XIAOSHU_CODEX_MODEL", "")
@@ -45,6 +45,7 @@ class Settings:
     cloud_http_url: str = os.environ.get("XIAOSHU_CLOUD_HTTP_URL", "")
     cloud_http_model: str = os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "")
     cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")
+    cloud_turn_budget: int = int(os.environ.get("XIAOSHU_CLOUD_TURN_BUDGET", "50"))
 
     # Local ASR (faster-whisper CPU int8: base for <600ms latency, set small for noisier rooms)
     whisper_model: str = os.environ.get("XIAOSHU_WHISPER_MODEL", "base")

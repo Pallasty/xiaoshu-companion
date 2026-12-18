@@ -18,7 +18,12 @@ from server.router import (
     parse_cloud_decision,
     parse_fast_decision,
 )
-from server.safety import check_child_input, sanitize_spoken_reply, split_sentences_for_tts
+from server.safety import (
+    check_child_input,
+    match_instant_command,
+    sanitize_spoken_reply,
+    split_sentences_for_tts,
+)
 
 
 def test_emergency_stop_is_deterministic():
@@ -127,3 +132,83 @@ def test_websocket_dual_path_and_stop():
             stopped = ws.receive_json()
             assert stopped["type"] == "stopped"
             assert stopped["reason"] == "user_button"
+
+
+def test_instant_commands_skip_llm():
+    assert match_instant_command("再说一遍！").action == "replay"
+    assert match_instant_command("说慢一点").action == "speed_slower"
+    assert match_instant_command("快点说").action == "speed_faster"
+    assert match_instant_command("大声点").action == "volume_up"
+    assert match_instant_command("声音小一点").action == "volume_down"
+    assert match_instant_command("为什么天空是蓝色的？") is None
+
+
+def test_websocket_instant_commands_offline_mode_and_meter():
+    fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+    fast_mock = AsyncMock(
+        return_value=RouteDecision(
+            route="cloud",
+            emotion="thinking",
+            reply="这个问题很有趣，小树想一下！",
+            card=None,
+            cloud_reason="深度科普",
+            elapsed_ms=210,
+            source="mi50_fast",
+        )
+    )
+    slow_mock = AsyncMock()
+
+    # Reset controls to clean defaults for this test
+    RUNTIME.controls.cloud_mode = "hybrid"
+    RUNTIME.controls.vision_cloud_consent = False
+
+    with (
+        patch.object(RUNTIME.router, "check_fast_llm_health", AsyncMock(return_value=True)),
+        patch.object(RUNTIME.router, "fast_decide", fast_mock),
+        patch.object(RUNTIME.router, "slow_reason", slow_mock),
+        patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 90))),
+    ):
+        client = TestClient(app)
+
+        # Parent REST API defaults & update
+        status_before = client.get("/api/parent/status").json()
+        assert status_before["controls"]["vision_cloud_consent"] is False
+        assert "meter" in status_before
+
+        upd = client.post("/api/parent/controls", json={"cloud_mode": "offline", "vision_cloud_consent": True}).json()
+        assert upd["ok"] is True
+        assert upd["controls"]["cloud_mode"] == "offline"
+        assert upd["controls"]["vision_cloud_consent"] is True
+
+        with client.websocket_connect("/ws/companion") as ws:
+            ready = ws.receive_json()
+            assert ready["controls"]["cloud_mode"] == "offline"
+
+            # 1. Zero-latency instant volume command must NOT call LLM
+            ws.send_json({"type": "text_turn", "text": "大声点"})
+            ev_inst = []
+            while True:
+                e = ws.receive_json()
+                ev_inst.append(e)
+                if e["type"] == "turn_done":
+                    break
+            assert fast_mock.call_count == 0
+            assert any(e.get("type") == "client_control" and e.get("action") == "volume" for e in ev_inst)
+            assert any(e.get("type") == "assistant_text" and e.get("phase") == "instant" for e in ev_inst)
+
+            # 2. In offline mode, cloud-routed question must NOT invoke slow_reason
+            ws.send_json({"type": "text_turn", "text": "详细讲讲黑洞是怎么形成的"})
+            ev_off = []
+            while True:
+                e = ws.receive_json()
+                ev_off.append(e)
+                if e["type"] == "turn_done":
+                    break
+            assert fast_mock.call_count == 1
+            assert slow_mock.call_count == 0
+            assert any(e.get("type") == "assistant_text" and e.get("phase") == "offline_cap" for e in ev_off)
+            assert any(e.get("type") == "meter" for e in ev_off)
+
+    # Restore default hybrid mode after test
+    RUNTIME.controls.cloud_mode = "hybrid"
+    RUNTIME.controls.vision_cloud_consent = False

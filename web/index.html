@@ -68,9 +68,20 @@
       <div class="drawer-row">
         <label for="voiceSelect">小树声音：</label>
         <select id="voiceSelect"></select>
-        <label class="mode-check">
+        <label for="cloudModeSelect">大脑模式：</label>
+        <select id="cloudModeSelect">
+          <option value="hybrid">本地+云端</option>
+          <option value="offline">纯本地离线</option>
+        </select>
+      </div>
+      <div class="drawer-row">
+        <label class="mode-check" style="margin-left: 0;">
           <input type="checkbox" id="autoStopVad" checked />
           说完自动发送
+        </label>
+        <label class="mode-check">
+          <input type="checkbox" id="visionConsentCheck" />
+          允许阶段2画面发云端（家长同意）
         </label>
       </div>
       <form class="text-test-form" id="textForm">
@@ -78,6 +89,7 @@
         <button type="submit">发送</button>
       </form>
       <div class="meta-line" id="metaLine">延迟与路由信息将显示在这里</div>
+      <div class="meta-line" id="meterLine">计量表：等待对话数据…</div>
     </section>
 
     <footer class="controls">

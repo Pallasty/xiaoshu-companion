@@ -44,8 +44,63 @@ class SafetyCheck:
     reply: str = ""
 
 
+@dataclass(frozen=True)
+class InstantCommand:
+    """Zero-latency local voice command handled before any LLM call (inspired by freefall)."""
+
+    action: str  # "replay" | "speed_slower" | "speed_faster" | "volume_up" | "volume_down"
+    reply: str
+    delta: float = 0.0
+
+
+INSTANT_COMMAND_RULES: tuple[tuple[str, tuple[str, ...], str, float], ...] = (
+    (
+        "replay",
+        ("再说一遍", "重复一遍", "再讲一遍", "没听清", "再说一次", "repeat"),
+        "好的，我再说一遍哦！",
+        0.0,
+    ),
+    (
+        "speed_slower",
+        ("说慢一点", "慢一点", "慢点说", "语速慢一点", "慢一点说"),
+        "好的，小树慢慢说给你听。",
+        -0.10,
+    ),
+    (
+        "speed_faster",
+        ("说快一点", "快一点", "快点说", "语速快一点", "快一点说"),
+        "好的，小树加快一点语速啦！",
+        0.10,
+    ),
+    (
+        "volume_up",
+        ("大声点", "声音大一点", "大声一点", "音量大一点", "听不见"),
+        "好的，我把声音调大一点啦！",
+        0.20,
+    ),
+    (
+        "volume_down",
+        ("小声点", "声音小一点", "小声一点", "音量小一点", "轻一点"),
+        "好的，我把声音调小一点哦。",
+        -0.20,
+    ),
+)
+
+
 def normalize_text(text: str) -> str:
     return re.sub(r"[\s，。！？、,.!?~～]+", "", text.strip().lower())
+
+
+def match_instant_command(text: str) -> InstantCommand | None:
+    """Match short, high-frequency voice controls with zero LLM latency."""
+    compact = normalize_text(text)
+    if not compact or len(compact) > 10:
+        return None
+    for action, phrases, reply, delta in INSTANT_COMMAND_RULES:
+        for phrase in phrases:
+            if compact == phrase or (len(compact) <= 8 and phrase in compact):
+                return InstantCommand(action=action, reply=reply, delta=delta)
+    return None
 
 
 def check_child_input(text: str) -> SafetyCheck:

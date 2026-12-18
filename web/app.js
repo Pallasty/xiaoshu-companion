@@ -20,14 +20,19 @@
   const parentToggle = document.getElementById("parentToggle");
   const parentDrawer = document.getElementById("parentDrawer");
   const voiceSelect = document.getElementById("voiceSelect");
+  const cloudModeSelect = document.getElementById("cloudModeSelect");
   const autoStopVad = document.getElementById("autoStopVad");
+  const visionConsentCheck = document.getElementById("visionConsentCheck");
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
+  const meterLine = document.getElementById("meterLine");
 
   let ws = null;
   let reconnectTimer = null;
   let activeTurnId = 0;
+  let playbackVolume = 0.9;
+  let currentTtsSpeed = 1.02;
 
   // Audio playback queue (interruptible)
   let audioQueue = [];
@@ -113,6 +118,7 @@
     setVisualState("speaking", "happy");
 
     const audio = new Audio(`data:audio/wav;base64,${item.wavB64}`);
+    audio.volume = playbackVolume;
     currentAudio = audio;
     audio.onended = () => {
       currentAudio = null;
@@ -132,6 +138,21 @@
       currentAudio = null;
       playing = false;
     });
+  }
+
+  function renderMeter(m) {
+    if (!m || !meterLine) return;
+    const volPct = Math.round(playbackVolume * 100);
+    meterLine.textContent =
+      `计量表：云端 ${m.cloud_calls_used}/${m.cloud_turn_budget} · 即时指令 ${m.instant_commands}` +
+      ` · 均值 ASR ${m.asr_avg_ms}ms / 快脑 ${m.fast_llm_avg_ms}ms / TTS ${m.tts_avg_ms}ms` +
+      ` · 音量 ${volPct}% / 语速 ${currentTtsSpeed}x`;
+  }
+
+  function applyControls(c) {
+    if (!c) return;
+    if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
+    if (visionConsentCheck) visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
   }
 
   function connectWs() {
@@ -172,7 +193,31 @@
             if (v === msg.voice) opt.selected = true;
             voiceSelect.appendChild(opt);
           });
+          if (msg.tts_speed) currentTtsSpeed = msg.tts_speed;
+          applyControls(msg.controls);
+          renderMeter(msg.meter);
           setVisualState("idle", "happy");
+          break;
+        }
+        case "controls_updated": {
+          applyControls(msg.controls);
+          metaLine.textContent =
+            msg.controls && msg.controls.cloud_mode === "offline"
+              ? "已切换为纯本地离线模式（MI50）"
+              : "已切换为本地快答 + 云端深度模式";
+          break;
+        }
+        case "client_control": {
+          if (msg.action === "volume") {
+            playbackVolume = Math.max(0.2, Math.min(1.0, playbackVolume + (msg.delta || 0)));
+            if (currentAudio) currentAudio.volume = playbackVolume;
+          } else if (msg.action === "speed" && msg.value) {
+            currentTtsSpeed = msg.value;
+          }
+          break;
+        }
+        case "meter": {
+          renderMeter(msg.meter);
           break;
         }
         case "state": {
@@ -202,6 +247,10 @@
           if (msg.route === "cloud") {
             routeBadge.classList.add("cloud");
             routeBadge.textContent = msg.phase === "bridge" ? "云端思考中…" : "云端深度回答";
+          } else if (msg.phase === "instant") {
+            routeBadge.textContent = "即时指令 0ms";
+          } else if (msg.phase === "offline_cap") {
+            routeBadge.textContent = "离线本地答";
           } else {
             routeBadge.textContent = msg.phase === "safety" ? "安全护栏" : "本地快答";
           }
@@ -428,6 +477,14 @@
 
   voiceSelect.addEventListener("change", () => {
     sendJson({ type: "set_voice", voice: voiceSelect.value });
+  });
+
+  cloudModeSelect.addEventListener("change", () => {
+    sendJson({ type: "set_controls", cloud_mode: cloudModeSelect.value });
+  });
+
+  visionConsentCheck.addEventListener("change", () => {
+    sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked });
   });
 
   textForm.addEventListener("submit", (ev) => {

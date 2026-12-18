@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -20,7 +20,7 @@ from .ab_bridge import AgentBridgeAdapter
 from .asr import LocalAsrEngine
 from .config import SETTINGS
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
-from .safety import check_child_input, split_sentences_for_tts
+from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
 
 logging.basicConfig(
@@ -31,32 +31,82 @@ logger = logging.getLogger("xiaoshu.app")
 
 
 @dataclass
+class ParentControls:
+    """Parent-configurable runtime policy (inspired by opensky + freefall consent)."""
+
+    cloud_mode: str = "hybrid"  # "hybrid" (MI50 + cloud) | "offline" (local MI50 only)
+    vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
+    cloud_turn_budget: int = SETTINGS.cloud_turn_budget
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cloud_mode": self.cloud_mode,
+            "vision_cloud_consent": self.vision_cloud_consent,
+            "cloud_turn_budget": self.cloud_turn_budget,
+        }
+
+
+@dataclass
+class RuntimeMeter:
+    """Lightweight time/context/budget meter (inspired by FreeHand)."""
+
+    asr_samples_ms: deque[int] = field(default_factory=lambda: deque(maxlen=30))
+    fast_llm_samples_ms: deque[int] = field(default_factory=lambda: deque(maxlen=30))
+    cloud_llm_samples_ms: deque[int] = field(default_factory=lambda: deque(maxlen=30))
+    tts_samples_ms: deque[int] = field(default_factory=lambda: deque(maxlen=30))
+    cloud_calls_used: int = 0
+    instant_commands: int = 0
+
+    @staticmethod
+    def _avg(samples: deque[int]) -> int:
+        return int(sum(samples) / len(samples)) if samples else 0
+
+    def snapshot(self, budget: int, context_turns: int = 0) -> dict[str, Any]:
+        return {
+            "asr_avg_ms": self._avg(self.asr_samples_ms),
+            "fast_llm_avg_ms": self._avg(self.fast_llm_samples_ms),
+            "cloud_llm_avg_ms": self._avg(self.cloud_llm_samples_ms),
+            "tts_avg_ms": self._avg(self.tts_samples_ms),
+            "cloud_calls_used": self.cloud_calls_used,
+            "cloud_turn_budget": budget,
+            "instant_commands": self.instant_commands,
+            "context_turns": context_turns,
+        }
+
+
+@dataclass
 class SessionRecord:
     session_id: str
     device_name: str = "mobile-node"
     voice: str = SETTINGS.tts_voice
+    tts_speed: float = SETTINGS.tts_speed
     created_at: float = field(default_factory=time.time)
     last_active_at: float = field(default_factory=time.time)
     turn_seq: int = 0
     state: str = "idle"
     history: list[dict[str, str]] = field(default_factory=list)
+    last_reply: str = ""
+    last_emotion: str = "happy"
     active_task: asyncio.Task[None] | None = None
 
 
 class CompanionRuntime:
-    """Holds shared Stage 1 engines and parent-visible telemetry."""
+    """Holds shared Stage 1.5 engines, parent controls, and runtime telemetry."""
 
     def __init__(self) -> None:
         self.asr = LocalAsrEngine()
         self.tts = LocalMandarinTtsEngine()
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
+        self.controls = ParentControls()
+        self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=30)
         self.stats = {
             "total_turns": 0,
             "local_routes": 0,
             "cloud_routes": 0,
+            "instant_commands": 0,
             "safety_stops": 0,
             "safety_blocks": 0,
         }
@@ -130,7 +180,7 @@ async def healthz():
 
 @app.get("/api/parent/status")
 async def parent_status():
-    """Read-only parent dashboard data: session states, route counts, and recent text summaries."""
+    """Read-only parent dashboard data: controls, runtime meter, session states, and turn summaries."""
     fast_ok = await RUNTIME.router.check_fast_llm_health()
     ab = await RUNTIME.ab.get_status()
     return JSONResponse(
@@ -138,6 +188,8 @@ async def parent_status():
             "uptime_s": int(time.time() - RUNTIME.started_at),
             "fast_llm_ok": fast_ok,
             "cloud_backend": SETTINGS.cloud_backend,
+            "controls": RUNTIME.controls.to_dict(),
+            "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
             "ab_status": {
                 "reachable": ab.reachable,
                 "resident_name": ab.resident_name,
@@ -150,7 +202,9 @@ async def parent_status():
                     "device_name": s.device_name,
                     "state": s.state,
                     "voice": s.voice,
+                    "tts_speed": round(s.tts_speed, 2),
                     "turns": s.turn_seq,
+                    "context_turns": len(s.history) // 2,
                     "last_active_s_ago": int(time.time() - s.last_active_at),
                 }
                 for s in RUNTIME.sessions.values()
@@ -158,6 +212,28 @@ async def parent_status():
             "recent_turns": list(RUNTIME.recent_turns),
         }
     )
+
+
+def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
+    mode = payload.get("cloud_mode")
+    if mode in ("hybrid", "offline"):
+        RUNTIME.controls.cloud_mode = mode
+    if "vision_cloud_consent" in payload:
+        RUNTIME.controls.vision_cloud_consent = bool(payload["vision_cloud_consent"])
+    if "cloud_turn_budget" in payload:
+        try:
+            budget = int(payload["cloud_turn_budget"])
+            RUNTIME.controls.cloud_turn_budget = max(0, min(500, budget))
+        except (TypeError, ValueError):
+            pass
+    return RUNTIME.controls.to_dict()
+
+
+@app.post("/api/parent/controls")
+async def update_parent_controls(payload: dict[str, Any] = Body(...)):
+    """Parent toggle for hybrid/offline mode, cloud turn budget, and Stage 2 vision consent."""
+    updated = _apply_parent_controls(payload)
+    return JSONResponse({"ok": True, "controls": updated})
 
 
 async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:
@@ -181,7 +257,12 @@ async def _stream_tts_reply(
         if session.turn_seq != turn_id:
             return
         try:
-            wav_bytes, tts_ms = await RUNTIME.tts.synthesize(chunk, voice=session.voice)
+            wav_bytes, tts_ms = await RUNTIME.tts.synthesize(
+                chunk,
+                voice=session.voice,
+                speed=session.tts_speed,
+            )
+            RUNTIME.meter.tts_samples_ms.append(tts_ms)
         except Exception as exc:
             logger.warning("TTS synthesis failed for chunk %r: %s", chunk, exc)
             continue
@@ -222,6 +303,7 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
             asr_ms = tr.elapsed_ms
+            RUNTIME.meter.asr_samples_ms.append(asr_ms)
             child_text = tr.text.strip()
             await _send_json(
                 ws,
@@ -284,40 +366,114 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
+        # 1.5. Zero-latency instant voice commands (no LLM call; inspired by freefall).
+        instant = match_instant_command(child_text)
+        if instant is not None:
+            RUNTIME.stats["instant_commands"] += 1
+            RUNTIME.meter.instant_commands += 1
+            reply_text = instant.reply
+            emotion = "happy"
+
+            if instant.action == "replay":
+                if session.last_reply:
+                    reply_text = session.last_reply
+                    emotion = session.last_emotion
+                else:
+                    reply_text = "我刚才还没开始讲呢，你想问小树什么呀？"
+                    emotion = "curious"
+            elif instant.action in ("speed_slower", "speed_faster"):
+                session.tts_speed = round(max(0.85, min(1.25, session.tts_speed + instant.delta)), 2)
+                await _send_json(
+                    ws,
+                    {"type": "client_control", "action": "speed", "value": session.tts_speed, "turn_id": turn_id},
+                )
+            elif instant.action in ("volume_up", "volume_down"):
+                await _send_json(
+                    ws,
+                    {"type": "client_control", "action": "volume", "delta": instant.delta, "turn_id": turn_id},
+                )
+
+            await _send_json(
+                ws,
+                {
+                    "type": "assistant_text",
+                    "text": reply_text,
+                    "route": "local",
+                    "phase": "instant",
+                    "emotion": emotion,
+                    "card": None,
+                    "elapsed_ms": 0,
+                    "turn_id": turn_id,
+                },
+            )
+            await _stream_tts_reply(ws, session, turn_id, reply_text, emotion)
+            if session.turn_seq != turn_id:
+                return
+            _record_turn_summary(session, child_text, reply_text, f"instant:{instant.action}", asr_ms, 0, t_turn_start)
+            await _send_json(
+                ws,
+                {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
+            )
+            session.state = "idle"
+            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            return
+
         # 2. Local MI50 fast path decision.
         session.state = "thinking"
         await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
         turn_in = TurnInput(text=child_text, history=list(session.history))
         fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
+        RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if session.turn_seq != turn_id:
             return
 
-        if fast_decision.route == "local":
+        cloud_blocked = (
+            RUNTIME.controls.cloud_mode == "offline"
+            or RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
+        )
+        if fast_decision.route == "local" or cloud_blocked:
             RUNTIME.stats["local_routes"] += 1
+            if fast_decision.route == "cloud" and cloud_blocked:
+                reason_hint = "当前是纯本地离线模式" if RUNTIME.controls.cloud_mode == "offline" else "今天的云端深度问答次数已用完"
+                reply_text = f"{reason_hint}，小树先用本地大脑简单回答你：你可以把问题拆短一点再问我哦！"
+                phase = "offline_cap"
+                route_tag = "local:offline_cap"
+            else:
+                reply_text = fast_decision.reply
+                phase = "direct"
+                route_tag = "local"
+
+            session.last_reply = reply_text
+            session.last_emotion = fast_decision.emotion
             await _send_json(
                 ws,
                 {
                     "type": "assistant_text",
-                    "text": fast_decision.reply,
+                    "text": reply_text,
                     "route": "local",
-                    "phase": "direct",
+                    "phase": phase,
                     "emotion": fast_decision.emotion,
-                    "card": _card_to_dict(fast_decision.card),
+                    "card": _card_to_dict(fast_decision.card) if phase == "direct" else None,
                     "elapsed_ms": fast_decision.elapsed_ms,
                     "turn_id": turn_id,
                 },
             )
-            await _stream_tts_reply(ws, session, turn_id, fast_decision.reply, fast_decision.emotion)
+            await _stream_tts_reply(ws, session, turn_id, reply_text, fast_decision.emotion)
             if session.turn_seq != turn_id:
                 return
-            _append_history(session, child_text, fast_decision.reply)
-            _record_turn_summary(session, child_text, fast_decision.reply, "local", asr_ms, fast_decision.elapsed_ms, t_turn_start)
+            _append_history(session, child_text, reply_text)
+            _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
+            await _send_json(
+                ws,
+                {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
+            )
             session.state = "idle"
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        # 3. Cloud slow path: immediately speak bridge phrase while codex exec runs in parallel!
+        # 3. Cloud slow path: immediately speak bridge phrase while codex exec / HTTP runs in parallel!
         RUNTIME.stats["cloud_routes"] += 1
+        RUNTIME.meter.cloud_calls_used += 1
         slow_task = asyncio.create_task(
             RUNTIME.router.slow_reason(session.session_id, turn_in, reason=fast_decision.cloud_reason)
         )
@@ -343,9 +499,12 @@ async def _handle_turn(
             session.state = "thinking"
             await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "thinking", "turn_id": turn_id})
             deep_decision = await slow_task
+            RUNTIME.meter.cloud_llm_samples_ms.append(deep_decision.elapsed_ms)
             if session.turn_seq != turn_id:
                 return
 
+            session.last_reply = deep_decision.reply
+            session.last_emotion = deep_decision.emotion
             await _send_json(
                 ws,
                 {
@@ -371,6 +530,10 @@ async def _handle_turn(
                 asr_ms,
                 deep_decision.elapsed_ms,
                 t_turn_start,
+            )
+            await _send_json(
+                ws,
+                {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
@@ -452,7 +615,10 @@ async def companion_ws(ws: WebSocket):
             "ab_connected": ab.reachable,
             "fast_llm_ok": fast_ok,
             "cloud_backend": SETTINGS.cloud_backend,
+            "controls": RUNTIME.controls.to_dict(),
+            "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, 0),
             "voice": session.voice,
+            "tts_speed": round(session.tts_speed, 2),
             "voices": list(AVAILABLE_VOICES),
         },
     )
@@ -473,6 +639,10 @@ async def companion_ws(ws: WebSocket):
                 if voice in AVAILABLE_VOICES:
                     session.voice = voice
                     await _send_json(ws, {"type": "voice_updated", "voice": voice})
+
+            elif mtype == "set_controls":
+                updated = _apply_parent_controls(msg)
+                await _send_json(ws, {"type": "controls_updated", "controls": updated})
 
             elif mtype == "interrupt":
                 await _cancel_active_turn(session)
