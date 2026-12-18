@@ -257,6 +257,20 @@ CLOUD_AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "weather_forecast",
+            "description": "只读查询家里所在城市今天或明天的天气（气温范围、天气现象、降水概率）。不能查询其他城市。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "when": {"type": "string", "enum": ["today", "tomorrow"], "description": "查询今天还是明天"},
+                },
+                "required": ["when"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "propose_action",
             "description": "当需要新增家庭成员、修改偏好、写入重要家庭长期记忆或建议家庭设备操作时，提交待家长确认的提案（不会直接执行）。",
             "parameters": {
@@ -322,6 +336,8 @@ class HostToolExecutor:
             result, status = await self._tool_home_status()
         elif name == "propose_action":
             result, status = await self._tool_propose_action(args)
+        elif name == "weather_forecast":
+            result, status = await self._tool_weather_forecast(args)
         else:
             result = {"ok": False, "error": f"工具未在白名单内：{name}"}
             status = "rejected"
@@ -433,6 +449,15 @@ class HostToolExecutor:
             return {"ok": False, "error": "家庭网关未初始化"}, "error"
         status = await self.home_gateway.list_devices_l0(onkyo_l1_enabled=self.onkyo_l1_enabled)
         return {"ok": True, "tier": "L0", "devices": status}, "ok"
+
+    async def _tool_weather_forecast(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        from .weather import fetch_weather_forecast
+
+        when = str(args.get("when") or "today").strip().lower()
+        if when not in ("today", "tomorrow"):
+            return {"ok": False, "error": "只支持 today 或 tomorrow"}, "rejected"
+        result = await fetch_weather_forecast(when, http_client=self.http_client)
+        return result, ("ok" if result.get("ok") else "error")
 
     async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if self.store is None:

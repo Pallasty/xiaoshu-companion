@@ -88,6 +88,16 @@ class Settings:
         "XIAOSHU_GITHUB_REPOS",
         "Pallasty/xiaoshu-companion,Pallasty/Agent-Bridge",
     )
+    # Home location for read-only weather (host-configured only; never set from child or model output)
+    home_lat: float | None = (
+        float(os.environ["XIAOSHU_HOME_LAT"]) if os.environ.get("XIAOSHU_HOME_LAT") else None
+    )
+    home_lon: float | None = (
+        float(os.environ["XIAOSHU_HOME_LON"]) if os.environ.get("XIAOSHU_HOME_LON") else None
+    )
+    home_city_label: str = os.environ.get("XIAOSHU_HOME_CITY", "")
+    # Intent-matched tool turns use a tool-capable cloud backend (Codex Exec has no tools)
+    tool_intent_backend: str = os.environ.get("XIAOSHU_TOOL_INTENT_BACKEND", "kilo_autofree")
 
     # Local ASR (SenseVoiceSmall ONNX int8 by default for Mandarin accuracy; faster-whisper fallback)
     asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "sensevoice")

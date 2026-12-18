@@ -454,7 +454,7 @@ def test_websocket_member_switch_and_household_rest_api():
             assert upd["context_turns"] == 0
 
             # Turn 2 as dad — must NOT see child's dinosaur history
-            ws.send_json({"type": "text_turn", "text": "今天天气怎么样"})
+            ws.send_json({"type": "text_turn", "text": "今天过得开心吗"})
             while ws.receive_json()["type"] != "turn_done":
                 pass
 
@@ -804,4 +804,13 @@ def test_websocket_game_context_end_to_end():
             upd2 = ws.receive_json()
             assert upd2["type"] == "game_context_updated"
             assert upd2["game_context"] is None
+
+
+def test_sanitize_spoken_reply_strips_think_tags():
+    from server.safety import sanitize_spoken_reply
+
+    assert sanitize_spoken_reply("<think>\n内部思考\n</think>\n我是小树，很高兴认识你！") == "我是小树，很高兴认识你！"
+    assert sanitize_spoken_reply("<think></think>我们可以聊聊今晚的星星。") == "我们可以聊聊今晚的星星。"
+    assert sanitize_spoken_reply("<think </think 潮湾今天很安静。") == "潮湾今天很安静。"
+
 

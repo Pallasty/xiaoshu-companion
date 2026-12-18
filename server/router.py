@@ -571,11 +571,16 @@ class CognitiveRouter:
         )
         game_block = format_game_context_prompt(turn.game_context)
         tool_hint = (
-            f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status）与提案工具（propose_action），"
+            f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status / weather_forecast）与提案工具（propose_action），"
             f"最多 {max(1, turn.max_lookup_steps)} 轮；最终回答必须严格输出 JSON 对象。"
             if turn.allow_external_lookup
             else "\n当前未开启外部查证工具，请直接输出 JSON 对象回答。"
         )
+        if reason.startswith("tool_intent:") and turn.allow_external_lookup:
+            tool_hint += (
+                "\n本轮问题需要实时信息或家庭记忆：请先调用对应工具（天气用 weather_forecast，回忆用 ab_memory_search，家居状态用 home_status），"
+                "拿到结果后再用孩子能听懂的话回答；工具失败或没有结果时，如实告诉孩子，不要编造。"
+            )
         vision_privacy_note = ""
         if turn.vision_frames and not turn.allow_cloud_vision:
             vision_privacy_note = (

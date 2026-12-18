@@ -36,6 +36,7 @@ from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, MemberProfile
+from .intent import classify_tool_intent, intent_bridge_reply
 from .onkyo_eiscp import OnkyoEiscpClient
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
@@ -1015,7 +1016,31 @@ async def _handle_turn(
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
             game_context=session.game_context,
         )
-        fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
+        intent = classify_tool_intent(child_text)
+        if intent is not None and not frames:
+            # Tool-needing turns skip the 2B fast model: it cannot know which tools exist.
+            if not turn_in.allow_external_lookup or RUNTIME.controls.cloud_mode == "offline":
+                fast_decision = RouteDecision(
+                    route="local",
+                    emotion="gentle",
+                    reply="现在没法帮你查这个哦，要请爸爸妈妈打开云端查询或切换到本地+云端模式才行。",
+                    card=None,
+                    cloud_reason="",
+                    elapsed_ms=0,
+                    source="intent_rule",
+                )
+            else:
+                fast_decision = RouteDecision(
+                    route="cloud",
+                    emotion="thinking",
+                    reply=intent_bridge_reply(intent),
+                    card=None,
+                    cloud_reason=f"tool_intent:{intent}",
+                    elapsed_ms=0,
+                    source="intent_rule",
+                )
+        else:
+            fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if session.turn_seq != turn_id:
             return
@@ -1068,6 +1093,9 @@ async def _handle_turn(
         RUNTIME.stats["cloud_routes"] += 1
         RUNTIME.meter.cloud_calls_used += 1
         active_backend = RUNTIME.controls.cloud_backend
+        if classify_tool_intent(child_text) is not None and active_backend == "codex_exec":
+            # Codex Exec runs without tools; tool-needing turns use the configured tool-capable backend.
+            active_backend = normalize_cloud_backend(SETTINGS.tool_intent_backend)
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
             store=RUNTIME.store,
