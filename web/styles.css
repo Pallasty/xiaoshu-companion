@@ -9,6 +9,9 @@
   --red-dark: #b93131;
   --card: rgba(255, 255, 255, 0.92);
   --shadow: 0 10px 28px rgba(72, 50, 118, 0.12);
+  --emotion-halo: rgba(227, 202, 255, 0.62);
+  --emotion-accent: transparent;
+  --sparkle-color: #f5b942;
 }
 
 * {
@@ -27,20 +30,38 @@ html, body {
 }
 
 .stage {
-  max-width: 720px;
+  max-width: 760px;
   height: 100dvh;
   margin: 0 auto;
-  padding: 14px 16px 20px;
+  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
 }
 
+.stage-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.content-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .status-pill {
@@ -48,7 +69,8 @@ html, body {
   align-items: center;
   gap: 8px;
   background: var(--card);
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 6px 14px;
   border-radius: 999px;
   font-size: 13px;
   color: var(--muted);
@@ -60,6 +82,7 @@ html, body {
   height: 10px;
   border-radius: 50%;
   background: #f59e0b;
+  flex-shrink: 0;
 }
 .dot.ok { background: #22c55e; }
 .dot.err { background: #ef4444; }
@@ -74,7 +97,8 @@ html, body {
   display: inline-flex;
   align-items: center;
   background: var(--card);
-  padding: 4px 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: 999px;
   box-shadow: var(--shadow);
   transition: box-shadow 0.2s ease, background 0.2s ease;
@@ -87,7 +111,8 @@ html, body {
   border: none;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  min-height: 44px;
+  font-size: 14px;
   font-weight: 600;
   outline: none;
   cursor: pointer;
@@ -98,7 +123,7 @@ html, body {
   color: #92400e;
   font-size: 12px;
   font-weight: 600;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-radius: 999px;
 }
 .route-badge.cloud {
@@ -110,11 +135,15 @@ html, body {
   border: none;
   background: var(--card);
   border-radius: 50%;
-  width: 38px;
-  height: 38px;
-  font-size: 18px;
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   box-shadow: var(--shadow);
+  flex-shrink: 0;
 }
 
 .avatar-zone {
@@ -124,18 +153,18 @@ html, body {
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
-  min-height: 220px;
+  min-height: 200px;
   cursor: pointer;
   user-select: none;
 }
 
 .halo {
   position: absolute;
-  width: 248px;
-  height: 248px;
+  width: min(62vw, 256px);
+  height: min(62vw, 256px);
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(227, 202, 255, 0.62) 0%, rgba(227, 202, 255, 0) 72%);
-  transition: transform 0.25s ease, background 0.25s ease;
+  background: radial-gradient(circle, var(--emotion-halo) 0%, rgba(227, 202, 255, 0) 72%);
+  transition: transform 0.28s ease, background 0.35s ease;
 }
 
 .linglian-stage {
@@ -147,34 +176,79 @@ html, body {
 }
 
 .linglian-avatar {
-  width: min(58vw, 240px);
-  height: min(58vw, 240px);
+  width: min(56vw, 240px);
+  height: min(56vw, 240px);
   object-fit: contain;
   filter: drop-shadow(0 12px 20px rgba(96, 65, 160, 0.22));
   transform-origin: center 80%;
-  transition: transform 0.25s ease, opacity 0.25s ease;
+  transition: transform 0.25s ease, opacity 0.25s ease, filter 0.3s ease;
   user-select: none;
   pointer-events: none;
 }
 
 .sparkle {
   position: absolute;
-  color: #f5b942;
+  color: var(--sparkle-color);
   font-size: 20px;
   opacity: 0;
   pointer-events: none;
   text-shadow: 0 0 8px rgba(255, 214, 102, 0.9);
+  transition: color 0.3s ease;
 }
 .sparkle.s1 { top: 14px; left: 8px; font-size: 18px; }
 .sparkle.s2 { top: 4px; right: 16px; font-size: 22px; }
 .sparkle.s3 { bottom: 36px; right: 4px; font-size: 16px; }
 
-/* Avatar states (inspired by Xidengpu Linglian long-hair sway & starlight shimmer) */
+/* Emotion visual themes (subtle, child-friendly accents) */
+body[data-emotion="gentle"] {
+  --emotion-halo: rgba(255, 206, 224, 0.66);
+  --emotion-accent: rgba(244, 143, 177, 0.45);
+  --sparkle-color: #f48fb1;
+}
+body[data-emotion="curious"] {
+  --emotion-halo: rgba(153, 224, 255, 0.68);
+  --emotion-accent: rgba(56, 189, 248, 0.45);
+  --sparkle-color: #38bdf8;
+}
+body[data-emotion="happy"],
+body[data-emotion="cheerful"],
+body[data-emotion="excited"] {
+  --emotion-halo: rgba(255, 232, 158, 0.68);
+  --emotion-accent: rgba(245, 185, 66, 0.48);
+  --sparkle-color: #f5b942;
+}
+body[data-emotion="thinking"] {
+  --emotion-halo: rgba(186, 168, 255, 0.66);
+  --emotion-accent: rgba(139, 92, 246, 0.42);
+  --sparkle-color: #a78bfa;
+}
+body[data-emotion="calm"] {
+  --emotion-halo: rgba(167, 243, 208, 0.64);
+  --emotion-accent: rgba(52, 211, 153, 0.42);
+  --sparkle-color: #34d399;
+}
+
+body[data-emotion="curious"] .linglian-avatar {
+  filter: drop-shadow(0 12px 22px rgba(56, 189, 248, 0.28));
+}
+body[data-emotion="gentle"] .linglian-avatar {
+  filter: drop-shadow(0 12px 22px rgba(244, 143, 177, 0.26));
+}
+body[data-emotion="happy"] .linglian-avatar,
+body[data-emotion="cheerful"] .linglian-avatar,
+body[data-emotion="excited"] .linglian-avatar {
+  filter: drop-shadow(0 12px 22px rgba(245, 185, 66, 0.30));
+}
+body[data-emotion="calm"] .linglian-avatar {
+  filter: drop-shadow(0 12px 22px rgba(52, 211, 153, 0.25));
+}
+
+/* Avatar states */
 body[data-state="idle"] .linglian-avatar {
   animation: breathe 3.4s ease-in-out infinite;
 }
 body[data-state="listening"] .halo {
-  background: radial-gradient(circle, rgba(167, 233, 255, 0.68) 0%, rgba(227, 202, 255, 0) 74%);
+  background: radial-gradient(circle, rgba(167, 233, 255, 0.72) 0%, rgba(227, 202, 255, 0) 74%);
   animation: pulse 1.2s ease-in-out infinite;
 }
 body[data-state="listening"] .linglian-avatar {
@@ -184,7 +258,8 @@ body[data-state="thinking"] .linglian-avatar {
   animation: sway 1.6s ease-in-out infinite;
 }
 body[data-state="thinking"] .halo {
-  background: radial-gradient(circle, rgba(180, 160, 255, 0.58) 0%, rgba(180, 160, 255, 0) 72%);
+  background: radial-gradient(circle, rgba(180, 160, 255, 0.62) 0%, rgba(180, 160, 255, 0) 72%);
+  animation: pulse 2.2s ease-in-out infinite;
 }
 body[data-state="speaking"] .linglian-avatar {
   animation: bounceSpeak 0.65s ease-in-out infinite;
@@ -199,16 +274,17 @@ body[data-state="stopped"] .linglian-avatar {
 }
 
 .state-label {
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 16px;
   font-weight: 700;
   color: var(--ink);
   z-index: 1;
+  text-align: center;
 }
 
 .vu-bar {
   margin-top: 8px;
-  width: 140px;
+  width: 148px;
   height: 8px;
   border-radius: 999px;
   background: rgba(30, 53, 41, 0.10);
@@ -220,6 +296,24 @@ body[data-state="stopped"] .linglian-avatar {
   width: 0%;
   background: linear-gradient(90deg, #34d399, #2563eb);
   transition: width 0.08s linear;
+}
+
+.audio-resume-banner {
+  border: 2px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: 16px;
+  min-height: 48px;
+  padding: 10px 16px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  animation: pulse 1.8s ease-in-out infinite;
 }
 
 .feedback-zone {
@@ -234,7 +328,7 @@ body[data-state="stopped"] .linglian-avatar {
   padding: 12px 16px;
   border-radius: 18px;
   font-size: 17px;
-  line-height: 1.5;
+  line-height: 1.55;
   box-shadow: var(--shadow);
 }
 .user-bubble {
@@ -246,13 +340,15 @@ body[data-state="stopped"] .linglian-avatar {
 .bot-bubble {
   background: var(--card);
   color: var(--ink);
+  border: 2px solid var(--emotion-accent);
+  transition: border-color 0.3s ease;
 }
 
 .visual-card {
   background: #fffbeb;
   border: 2px solid #fde68a;
   border-radius: 16px;
-  padding: 10px 14px;
+  padding: 12px 14px;
   box-shadow: var(--shadow);
 }
 .visual-card h2 {
@@ -271,12 +367,14 @@ body[data-state="stopped"] .linglian-avatar {
 .parent-drawer {
   background: var(--card);
   border-radius: 16px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-size: 13px;
+  gap: 10px;
+  font-size: 14px;
+  max-height: 44dvh;
+  overflow-y: auto;
 }
 .drawer-row {
   display: flex;
@@ -284,51 +382,74 @@ body[data-state="stopped"] .linglian-avatar {
   flex-wrap: wrap;
   gap: 8px;
 }
-.mode-check {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.text-test-form {
-  display: flex;
-  gap: 6px;
-}
-.text-test-form input {
-  flex: 1;
+.drawer-row select {
+  min-height: 44px;
   padding: 8px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
+  background: #fff;
   font-size: 14px;
+  color: var(--ink);
+}
+.mode-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.mode-check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--green);
+}
+.text-test-form {
+  display: flex;
+  gap: 8px;
+}
+.text-test-form input {
+  flex: 1;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 15px;
 }
 .text-test-form button {
-  padding: 8px 14px;
+  min-height: 44px;
+  min-width: 64px;
+  padding: 10px 16px;
   border: none;
   border-radius: 10px;
   background: var(--green);
   color: #fff;
+  font-size: 15px;
   font-weight: 600;
   cursor: pointer;
 }
 .meta-line {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .household-panel {
   border-top: 1px dashed #cbd5e1;
-  padding-top: 8px;
+  padding-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .mini-btn {
-  padding: 4px 9px;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fff;
   color: var(--ink);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 .mini-btn.warn {
@@ -337,20 +458,20 @@ body[data-state="stopped"] .linglian-avatar {
   background: #fef2f2;
 }
 .history-list {
-  max-height: 140px;
+  max-height: 160px;
   overflow-y: auto;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 13px;
 }
 .history-item {
   border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 4px;
+  padding-bottom: 6px;
 }
 .history-item:last-child {
   border-bottom: none;
@@ -358,46 +479,51 @@ body[data-state="stopped"] .linglian-avatar {
 }
 .member-add-form {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .member-add-form input {
-  flex: 1;
-  padding: 6px 8px;
+  flex: 1 1 160px;
+  min-height: 44px;
+  padding: 8px 10px;
   border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: 10px;
+  font-size: 14px;
 }
 .member-add-form select {
-  padding: 6px 8px;
+  min-height: 44px;
+  padding: 8px 10px;
   border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: 10px;
+  font-size: 14px;
   background: #fff;
 }
 .member-add-form button {
-  padding: 6px 12px;
+  min-height: 44px;
+  min-width: 64px;
+  padding: 8px 14px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--green);
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
 }
 .proposals-box {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .proposal-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 .proposal-actions {
   display: inline-flex;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -405,11 +531,13 @@ body[data-state="stopped"] .linglian-avatar {
   display: grid;
   grid-template-columns: 2fr 1fr;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .talk-btn, .stop-btn {
   border: none;
   border-radius: 22px;
+  min-height: 60px;
   padding: 16px 14px;
   font-size: 20px;
   font-weight: 800;
@@ -444,13 +572,102 @@ body[data-state="stopped"] .linglian-avatar {
   display: none !important;
 }
 
+/* Tablet portrait & larger screens */
+@media (min-width: 768px) {
+  .stage {
+    max-width: 960px;
+    gap: 16px;
+    padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  }
+  .halo {
+    width: min(46vw, 332px);
+    height: min(46vw, 332px);
+  }
+  .linglian-avatar {
+    width: min(44vw, 310px);
+    height: min(44vw, 310px);
+  }
+  .state-label {
+    font-size: 19px;
+  }
+  .bubble {
+    font-size: 19px;
+    padding: 16px 20px;
+  }
+  .user-bubble {
+    font-size: 16px;
+  }
+  .talk-btn, .stop-btn {
+    min-height: 68px;
+    font-size: 22px;
+  }
+}
+
+/* Tablet & desktop landscape two-column layout */
+@media (min-width: 768px) and (orientation: landscape) {
+  .stage {
+    max-width: 1140px;
+  }
+  .stage-body {
+    display: grid;
+    grid-template-columns: minmax(280px, 0.92fr) 1.08fr;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .avatar-zone {
+    min-height: 0;
+  }
+  .halo {
+    width: min(34vw, 332px);
+    height: min(34vw, 332px);
+  }
+  .linglian-avatar {
+    width: min(32vw, 310px);
+    height: min(32vw, 310px);
+  }
+  .content-col {
+    justify-content: center;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .feedback-zone {
+    max-height: none;
+    flex: 0 1 auto;
+  }
+  .parent-drawer {
+    max-height: 52dvh;
+  }
+}
+
+/* Compact landscape phones / short viewports */
+@media (max-height: 540px) and (orientation: landscape) {
+  .stage {
+    gap: 6px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .halo {
+    width: 168px;
+    height: 168px;
+  }
+  .linglian-avatar {
+    width: 156px;
+    height: 156px;
+  }
+  .talk-btn, .stop-btn {
+    min-height: 48px;
+    padding: 10px 12px;
+    font-size: 17px;
+  }
+}
+
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-5px) scale(1.02); }
 }
 @keyframes pulse {
   0%, 100% { transform: scale(0.96); }
-  50% { transform: scale(1.12); }
+  50% { transform: scale(1.08); }
 }
 @keyframes sway {
   0%, 100% { transform: rotate(-2.5deg); }

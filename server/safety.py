@@ -36,6 +36,27 @@ SAFE_REDIRECT_REPLY = (
     "这个话题可能不太安全，小树不能教你做危险的事哦。我们可以一起去问问爸爸妈妈，或者换一个好玩的问题！"
 )
 
+# Broad Unicode emoji/pictograph/variation-selector pattern for clean TTS input.
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F1E0-\U0001F1FF"  # flags
+    "\U0001F300-\U0001F5FF"  # symbols & pictographs
+    "\U0001F600-\U0001F64F"  # emoticons
+    "\U0001F680-\U0001F6FF"  # transport & map symbols
+    "\U0001F700-\U0001F77F"
+    "\U0001F780-\U0001F7FF"
+    "\U0001F800-\U0001F8FF"
+    "\U0001F900-\U0001F9FF"  # supplemental symbols & pictographs
+    "\U0001FA00-\U0001FAFF"  # chess, symbols & pictographs ext-A
+    "\u2600-\u26FF"          # misc symbols (sun, cloud, etc.)
+    "\u2700-\u27BF"          # dingbats
+    "\uFE0E\uFE0F"           # variation selectors
+    "\u200D"                 # zero-width joiner
+    "\u20E3"                 # combining enclosing keycap
+    "]+",
+    flags=re.UNICODE,
+)
+
 
 @dataclass(frozen=True)
 class SafetyCheck:
@@ -153,22 +174,73 @@ def check_child_input(text: str) -> SafetyCheck:
     return SafetyCheck(action="allow")
 
 
+def _normalize_chinese_spoken_forms(text: str) -> str:
+    """Convert dates, times, temperatures, percentages, and pause marks to natural Mandarin speech."""
+    def _fmt_date(m: re.Match[str]) -> str:
+        year, month, day = m.group(1), int(m.group(2)), int(m.group(3))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{year}年{month}月{day}日"
+        return m.group(0)
+
+    text = re.sub(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", _fmt_date, text)
+
+    def _fmt_time(m: re.Match[str]) -> str:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return f"{hour}点" if minute == 0 else f"{hour}点{minute}分"
+        return m.group(0)
+
+    text = re.sub(r"(?<!\d)(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)", _fmt_time, text)
+
+    def _fmt_temp(m: re.Match[str]) -> str:
+        sign, num = m.group(1), m.group(2)
+        prefix = "零下" if sign == "-" else ""
+        return f"{prefix}{num}摄氏度"
+
+    text = re.sub(r"(-?)(\d+(?:\.\d+)?)\s*(?:℃|°[Cc])", _fmt_temp, text)
+
+    def _fmt_pct(m: re.Match[str]) -> str:
+        sign, num = m.group(1), m.group(2)
+        prefix = "负" if sign == "-" else ""
+        return f"{prefix}百分之{num}"
+
+    text = re.sub(r"(-?)(\d+(?:\.\d+)?)%", _fmt_pct, text)
+
+    # Natural pause punctuation: ellipsis and dashes -> spoken pauses
+    text = re.sub(r"(?:……+|\.{3,})(?=\s*$)", "。", text)
+    text = re.sub(r"(?:……+|\.{3,})", "，", text)
+    text = re.sub(r"(?:——+|--+)", "，", text)
+
+    # Collapse redundant punctuation (e.g., "，，" or "。，")
+    text = re.sub(r"([，,、；;]){2,}", r"\1", text)
+    text = re.sub(r"([。！？!?])[，,、；;]+", r"\1", text)
+    return text
+
+
 def sanitize_spoken_reply(text: str, max_chars: int = 260) -> str:
-    """Strip markdown/symbols and enforce child-safe output before TTS synthesis."""
+    """Strip markdown/symbols/emojis, normalize spoken forms, and enforce child-safe output."""
     cleaned = text.strip()
     for pattern in UNSAFE_OUTPUT_PATTERNS:
         if pattern.search(cleaned):
             return SAFE_REDIRECT_REPLY
 
-    # Remove fenced code blocks, inline markdown, URLs, and bullet artifacts.
+    # Remove fenced code blocks first.
     cleaned = re.sub(r"```[\s\S]*?```", "", cleaned)
+    # Convert Markdown images and links: ![alt](url) -> alt, [label](url) -> label.
+    cleaned = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    # Remove remaining bare URLs.
     cleaned = re.sub(r"https?://\S+", "", cleaned)
-    cleaned = re.sub(r"[`*_#>\[\]]+", "", cleaned)
+    # Strip emojis & variation selectors cleanly.
+    cleaned = _EMOJI_RE.sub("", cleaned)
+    # Strip markdown formatting tokens (including strikethrough ~ / ~~).
+    cleaned = re.sub(r"[`*_#>\[\]~～]+", "", cleaned)
     cleaned = re.sub(r"^\s*[-•·]\s*", "", cleaned, flags=re.MULTILINE)
+    # Normalize numbers, units, dates/times, and pause punctuation for natural TTS.
+    cleaned = _normalize_chinese_spoken_forms(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
     if len(cleaned) > max_chars:
-        # Cut cleanly at the last Chinese/English sentence boundary within limit.
         cut = cleaned[:max_chars]
         m = re.search(r"^(.+[。！？!?])", cut)
         cleaned = m.group(1) if m else cut.rstrip("，,、；; ") + "。"
@@ -176,31 +248,73 @@ def sanitize_spoken_reply(text: str, max_chars: int = 260) -> str:
     return cleaned or "小树听到了，我们再试试说一次吧！"
 
 
-def split_sentences_for_tts(text: str, max_chunk_chars: int = 48) -> list[str]:
-    """Split Mandarin spoken text into short chunks for fast first-audio latency."""
+def _split_long_piece(piece: str, max_chunk_chars: int) -> list[str]:
+    """Split an over-long sentence on commas/colons, falling back to hard slices."""
+    if len(piece) <= max_chunk_chars:
+        return [piece]
+
+    sub_parts = re.split(r"(?<=[，,、：:])", piece)
+    out: list[str] = []
+    buf = ""
+    for sub in sub_parts:
+        if not sub:
+            continue
+        if len(sub) > max_chunk_chars:
+            if buf.strip():
+                out.append(buf.strip())
+                buf = ""
+            s = sub.strip()
+            for i in range(0, len(s), max_chunk_chars):
+                part = s[i : i + max_chunk_chars].strip()
+                if part:
+                    out.append(part)
+            continue
+        if len(buf) + len(sub) <= max_chunk_chars:
+            buf += sub
+        else:
+            if buf.strip():
+                out.append(buf.strip())
+            buf = sub
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def split_sentences_for_tts(text: str, max_chunk_chars: int = 40) -> list[str]:
+    """Split Mandarin spoken text into natural, well-sized chunks for smooth TTS phrasing."""
     cleaned = sanitize_spoken_reply(text, max_chars=400)
     if not cleaned:
         return []
 
     raw_parts = re.split(r"(?<=[。！？!?；;])", cleaned)
-    chunks: list[str] = []
+    pieces: list[str] = []
     for part in raw_parts:
         part = part.strip()
         if not part:
             continue
-        if len(part) <= max_chunk_chars:
-            chunks.append(part)
+        pieces.extend(_split_long_piece(part, max_chunk_chars))
+
+    if len(pieces) <= 1:
+        return pieces
+
+    # Merge consecutive short sentences (e.g. "好的！" + "我们开始吧。") up to ~30-40 chars
+    # so Kokoro synthesizes natural continuous phrasing instead of choppy micro-clips.
+    merge_target = min(max_chunk_chars, 36)
+    short_threshold = min(14, max_chunk_chars // 2)
+    merged: list[str] = []
+    for piece in pieces:
+        if not merged:
+            merged.append(piece)
             continue
-        # Further split long sentences on commas.
-        sub_parts = re.split(r"(?<=[，,、])", part)
-        buf = ""
-        for sub in sub_parts:
-            if len(buf) + len(sub) <= max_chunk_chars:
-                buf += sub
-            else:
-                if buf.strip():
-                    chunks.append(buf.strip())
-                buf = sub
-        if buf.strip():
-            chunks.append(buf.strip())
-    return chunks
+        prev = merged[-1]
+        combined_len = len(prev) + len(piece)
+        if combined_len <= max_chunk_chars and (
+            len(prev) <= short_threshold
+            or len(piece) <= short_threshold
+            or combined_len <= merge_target
+        ):
+            merged[-1] = prev + piece
+        else:
+            merged.append(piece)
+
+    return merged

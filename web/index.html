@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#9d7ae6" />
   <link rel="manifest" href="/manifest.json" />
   <title>小树 · 铃帘小伙伴</title>
@@ -20,113 +20,121 @@
           <select id="memberSelect" aria-label="选择家庭成员"></select>
         </label>
         <span class="route-badge hidden" id="routeBadge">本地快答</span>
-        <button class="icon-btn" id="parentToggle" type="button" title="家长/测试面板">⚙️</button>
+        <button class="icon-btn" id="parentToggle" type="button" title="家长/测试面板" aria-label="家长与设置面板">⚙️</button>
       </div>
     </header>
 
-    <section class="avatar-zone" id="avatarZone" aria-label="小树（铃帘形象），点击可打断">
-      <div class="halo" id="avatarHalo"></div>
-      <div class="linglian-stage">
-        <span class="sparkle s1" aria-hidden="true">✦</span>
-        <span class="sparkle s2" aria-hidden="true">✧</span>
-        <span class="sparkle s3" aria-hidden="true">✦</span>
-        <img class="linglian-avatar" id="linglianAvatar" src="/static/linglian.png" alt="小树 · 铃帘形象" />
-      </div>
-      <div class="state-label" id="stateLabel">点下面按钮和我说话吧！</div>
-      <div class="vu-bar"><div class="vu-fill" id="vuFill"></div></div>
-    </section>
+    <div class="stage-body">
+      <section class="avatar-zone" id="avatarZone" aria-label="小树（铃帘形象），点击可打断">
+        <div class="halo" id="avatarHalo"></div>
+        <div class="linglian-stage">
+          <span class="sparkle s1" aria-hidden="true">✦</span>
+          <span class="sparkle s2" aria-hidden="true">✧</span>
+          <span class="sparkle s3" aria-hidden="true">✦</span>
+          <img class="linglian-avatar" id="linglianAvatar" src="/static/linglian.png" alt="小树 · 铃帘形象" />
+        </div>
+        <div class="state-label" id="stateLabel">点下面按钮和我说话吧！</div>
+        <div class="vu-bar"><div class="vu-fill" id="vuFill"></div></div>
+      </section>
 
-    <section class="feedback-zone">
-      <div class="bubble user-bubble hidden" id="userBubble"></div>
-      <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
-      <article class="visual-card hidden" id="visualCard">
-        <h2 id="cardTitle"></h2>
-        <ul id="cardPoints"></ul>
-      </article>
-    </section>
+      <div class="content-col">
+        <button class="audio-resume-banner hidden" id="audioResumeBanner" type="button">
+          🔊 轻点屏幕继续播放语音
+        </button>
 
-    <section class="parent-drawer hidden" id="parentDrawer">
-      <div class="drawer-row">
-        <label for="voiceSelect">小树声音：</label>
-        <select id="voiceSelect"></select>
-        <label for="cloudModeSelect">大脑模式：</label>
-        <select id="cloudModeSelect">
-          <option value="hybrid">本地+云端</option>
-          <option value="offline">纯本地离线</option>
-        </select>
+        <section class="feedback-zone">
+          <div class="bubble user-bubble hidden" id="userBubble"></div>
+          <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
+          <article class="visual-card hidden" id="visualCard">
+            <h2 id="cardTitle"></h2>
+            <ul id="cardPoints"></ul>
+          </article>
+        </section>
+
+        <section class="parent-drawer hidden" id="parentDrawer">
+          <div class="drawer-row">
+            <label for="voiceSelect">小树声音：</label>
+            <select id="voiceSelect"></select>
+            <label for="cloudModeSelect">大脑模式：</label>
+            <select id="cloudModeSelect">
+              <option value="hybrid">本地+云端</option>
+              <option value="offline">纯本地离线</option>
+            </select>
+          </div>
+          <div class="drawer-row">
+            <label class="mode-check">
+              <input type="checkbox" id="autoStopVad" checked />
+              说完自动发送
+            </label>
+            <label class="mode-check">
+              <input type="checkbox" id="visionConsentCheck" />
+              允许阶段2画面发云端
+            </label>
+            <label class="mode-check">
+              <input type="checkbox" id="onkyoL1Check" />
+              允许控客厅功放（L1 护栏 + 对话压低音量）
+            </label>
+            <label class="mode-check">
+              <input type="checkbox" id="cloudLookupCheck" checked />
+              允许云端多轮查证（GitHub/知识库）
+            </label>
+            <label class="mode-check">
+              <input type="checkbox" id="voiceprintCheck" />
+              启用本地声纹识别（需家长授权，仅存本机）
+            </label>
+          </div>
+          <form class="text-test-form" id="textForm">
+            <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
+            <button type="submit">发送</button>
+          </form>
+          <div class="meta-line" id="metaLine">延迟与路由信息将显示在这里</div>
+          <div class="meta-line" id="meterLine">计量表：等待对话数据…</div>
+          <div class="meta-line" id="onkyoLine">家庭功放（Onkyo PR-RZ5100）：检测中…</div>
+          <div class="household-panel">
+            <div class="drawer-row">
+              <span class="meta-line" id="historyStatsLine">本地 30 天会话历史：加载中…</span>
+              <button class="mini-btn" id="viewHistoryBtn" type="button">查看当前成员</button>
+              <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前</button>
+              <button class="mini-btn warn" id="clearAllHistoryBtn" type="button">清空全部</button>
+            </div>
+            <div class="history-list hidden" id="historyList"></div>
+            <form class="member-add-form" id="memberAddForm">
+              <input id="newMemberName" type="text" placeholder="新增成员称呼（如：小明/爷爷）" maxlength="16" autocomplete="off" />
+              <select id="newMemberRole">
+                <option value="child">儿童</option>
+                <option value="parent">家长</option>
+                <option value="guest">访客</option>
+              </select>
+              <button type="submit">添加</button>
+            </form>
+            <div class="drawer-row">
+              <span class="meta-line" id="voiceprintStatusLine">本地声纹：未开启</span>
+              <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
+              <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清当前声纹</button>
+              <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+            </div>
+            <div class="drawer-row">
+              <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
+              <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
+            </div>
+            <div class="history-list hidden" id="memoriesList"></div>
+            <form class="member-add-form" id="memoryAddForm">
+              <input id="newMemoryContent" type="text" placeholder="写入长期记忆（如：喜欢恐龙故事 / 客厅是主影院）" maxlength="180" autocomplete="off" />
+              <select id="newMemoryScope">
+                <option value="member">当前成员私有</option>
+                <option value="family:shared">家庭共享</option>
+                <option value="family:parent">仅家长可见</option>
+              </select>
+              <button type="submit">记住</button>
+            </form>
+            <div class="proposals-box hidden" id="proposalsBox">
+              <div class="meta-line"><strong>待家长确认的云端提议：</strong></div>
+              <div class="history-list" id="proposalsList"></div>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="drawer-row">
-        <label class="mode-check" style="margin-left: 0;">
-          <input type="checkbox" id="autoStopVad" checked />
-          说完自动发送
-        </label>
-        <label class="mode-check">
-          <input type="checkbox" id="visionConsentCheck" />
-          允许阶段2画面发云端
-        </label>
-        <label class="mode-check" style="margin-left: 0;">
-          <input type="checkbox" id="onkyoL1Check" />
-          允许控客厅功放（L1 护栏 + 对话压低音量）
-        </label>
-        <label class="mode-check" style="margin-left: 0;">
-          <input type="checkbox" id="cloudLookupCheck" checked />
-          允许云端多轮查证（GitHub/知识库）
-        </label>
-        <label class="mode-check" style="margin-left: 0;">
-          <input type="checkbox" id="voiceprintCheck" />
-          启用本地声纹识别（需家长授权，仅存本机）
-        </label>
-      </div>
-      <form class="text-test-form" id="textForm">
-        <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
-        <button type="submit">发送</button>
-      </form>
-      <div class="meta-line" id="metaLine">延迟与路由信息将显示在这里</div>
-      <div class="meta-line" id="meterLine">计量表：等待对话数据…</div>
-      <div class="meta-line" id="onkyoLine">家庭功放（Onkyo PR-RZ5100）：检测中…</div>
-      <div class="household-panel">
-        <div class="drawer-row">
-          <span class="meta-line" id="historyStatsLine">本地 30 天会话历史：加载中…</span>
-          <button class="mini-btn" id="viewHistoryBtn" type="button">查看当前成员</button>
-          <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前</button>
-          <button class="mini-btn warn" id="clearAllHistoryBtn" type="button">清空全部</button>
-        </div>
-        <div class="history-list hidden" id="historyList"></div>
-        <form class="member-add-form" id="memberAddForm">
-          <input id="newMemberName" type="text" placeholder="新增成员称呼（如：小明/爷爷）" maxlength="16" autocomplete="off" />
-          <select id="newMemberRole">
-            <option value="child">儿童</option>
-            <option value="parent">家长</option>
-            <option value="guest">访客</option>
-          </select>
-          <button type="submit">添加</button>
-        </form>
-        <div class="drawer-row">
-          <span class="meta-line" id="voiceprintStatusLine">本地声纹：未开启</span>
-          <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
-          <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清当前声纹</button>
-          <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
-        </div>
-        <div class="drawer-row">
-          <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
-          <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
-        </div>
-        <div class="history-list hidden" id="memoriesList"></div>
-        <form class="member-add-form" id="memoryAddForm">
-          <input id="newMemoryContent" type="text" placeholder="写入长期记忆（如：喜欢恐龙故事 / 客厅是主影院）" maxlength="180" autocomplete="off" />
-          <select id="newMemoryScope">
-            <option value="member">当前成员私有</option>
-            <option value="family:shared">家庭共享</option>
-            <option value="family:parent">仅家长可见</option>
-          </select>
-          <button type="submit">记住</button>
-        </form>
-        <div class="proposals-box hidden" id="proposalsBox">
-          <div class="meta-line"><strong>待家长确认的云端提议：</strong></div>
-          <div class="history-list" id="proposalsList"></div>
-        </div>
-      </div>
-    </section>
+    </div>
 
     <footer class="controls">
       <button class="talk-btn" id="talkBtn" type="button">

@@ -3,7 +3,7 @@
   "short_name": "小树",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#f3fbf5",
   "theme_color": "#2f9e66"
 }

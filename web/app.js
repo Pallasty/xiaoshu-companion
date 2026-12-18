@@ -1,4 +1,4 @@
-/* Xiaoshu Companion Stage 1 — LAN Mobile WebSocket + WebAudio VAD + Interruptible TTS */
+/* Xiaoshu Companion Stage 1 — LAN Mobile WebSocket + WebAudio VAD + Gapless Interruptible TTS */
 
 (() => {
   const connDot = document.getElementById("connDot");
@@ -8,6 +8,7 @@
   const vuFill = document.getElementById("vuFill");
   const userBubble = document.getElementById("userBubble");
   const botBubble = document.getElementById("botBubble");
+  const audioResumeBanner = document.getElementById("audioResumeBanner");
   const visualCard = document.getElementById("visualCard");
   const cardTitle = document.getElementById("cardTitle");
   const cardPoints = document.getElementById("cardPoints");
@@ -61,10 +62,29 @@
   let activeMemberId = localStorage.getItem("xiaoshu_member_id") || "child";
   let membersCache = [];
 
-  // Audio playback queue (interruptible)
-  let audioQueue = [];
-  let currentAudio = null;
+  // Gapless Web Audio API playback engine (interruptible)
+  let playbackCtx = null;
+  let playbackGain = null;
+  let playbackGen = 0;
+  let nextPlayTime = 0;
   let playing = false;
+  let autoplayBlocked = false;
+  let decodingInProgress = false;
+  let pendingDecodeQueue = [];
+  let decodedWaitQueue = [];
+  const activeSources = new Set();
+  const subtitleTimers = new Set();
+
+  // Audio-driven avatar state & sentence-synced subtitle tracking
+  let deferredState = null;
+  let currentReply = {
+    turnId: 0,
+    fullText: "",
+    emotion: "happy",
+    chunksShown: [],
+    receivedAudio: false,
+    fallbackTimer: null,
+  };
 
   // WebAudio 16kHz PCM capture + simple RMS VAD
   let audioCtx = null;
@@ -92,7 +112,7 @@
 
   function setVisualState(state, emotion = "happy") {
     document.body.dataset.state = state;
-    document.body.dataset.emotion = emotion;
+    document.body.dataset.emotion = emotion || "happy";
     stateLabel.textContent = STATE_TEXT[state] || STATE_TEXT.idle;
   }
 
@@ -111,49 +131,254 @@
     visualCard.classList.remove("hidden");
   }
 
-  function stopPlayback() {
-    audioQueue = [];
-    if (currentAudio) {
-      try {
-        currentAudio.pause();
-        currentAudio.src = "";
-      } catch (_) {}
-      currentAudio = null;
+  function base64ToArrayBuffer(b64) {
+    const binary = atob(b64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
     }
-    playing = false;
+    return bytes.buffer;
   }
 
-  function playNextChunk() {
-    if (playing || audioQueue.length === 0) return;
-    const item = audioQueue.shift();
-    if (item.turnId < activeTurnId) {
-      playNextChunk();
+  function ensurePlaybackAudio() {
+    if (!playbackCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      playbackCtx = new Ctx();
+      playbackGain = playbackCtx.createGain();
+      playbackGain.gain.value = playbackVolume;
+      playbackGain.connect(playbackCtx.destination);
+    }
+    return playbackCtx;
+  }
+
+  function showAudioResumeBanner() {
+    autoplayBlocked = true;
+    if (audioResumeBanner) {
+      audioResumeBanner.classList.remove("hidden");
+    }
+  }
+
+  function hideAudioResumeBanner() {
+    autoplayBlocked = false;
+    if (audioResumeBanner) {
+      audioResumeBanner.classList.add("hidden");
+    }
+  }
+
+  function isPlaybackActive() {
+    return (
+      playing ||
+      activeSources.size > 0 ||
+      pendingDecodeQueue.length > 0 ||
+      decodedWaitQueue.length > 0 ||
+      decodingInProgress
+    );
+  }
+
+  function clearSubtitleTimers() {
+    subtitleTimers.forEach((id) => clearTimeout(id));
+    subtitleTimers.clear();
+  }
+
+  function clearReplyFallbackTimer() {
+    if (currentReply.fallbackTimer) {
+      clearTimeout(currentReply.fallbackTimer);
+      currentReply.fallbackTimer = null;
+    }
+  }
+
+  function onChunkPlaybackStart(item) {
+    clearReplyFallbackTimer();
+    currentReply.receivedAudio = true;
+    const emotion = item.emotion || currentReply.emotion || "happy";
+    if (!recording) {
+      setVisualState("speaking", emotion);
+    }
+    if (item.text) {
+      if (item.seq === 0) {
+        currentReply.chunksShown = [item.text];
+      } else {
+        currentReply.chunksShown.push(item.text);
+      }
+      botBubble.textContent = currentReply.chunksShown.join("");
+    }
+  }
+
+  function checkPlaybackFinished() {
+    if (
+      activeSources.size === 0 &&
+      pendingDecodeQueue.length === 0 &&
+      decodedWaitQueue.length === 0 &&
+      !decodingInProgress
+    ) {
+      playing = false;
+      nextPlayTime = 0;
+      if (currentReply.fullText && currentReply.chunksShown.length === 0) {
+        botBubble.textContent = currentReply.fullText;
+      }
+      if (!recording) {
+        if (deferredState) {
+          const next = deferredState;
+          deferredState = null;
+          setVisualState(next.state, next.emotion);
+        } else if (document.body.dataset.state === "speaking") {
+          setVisualState("idle", currentReply.emotion || "happy");
+        }
+      }
+    }
+  }
+
+  function scheduleDecodedItem(item) {
+    if (item.gen !== playbackGen || item.turnId < activeTurnId) {
+      checkPlaybackFinished();
       return;
     }
-    playing = true;
-    setVisualState("speaking", "happy");
+    const ctx = ensurePlaybackAudio();
+    if (ctx.state === "suspended") {
+      decodedWaitQueue.push(item);
+      showAudioResumeBanner();
+      return;
+    }
 
-    const audio = new Audio(`data:audio/wav;base64,${item.wavB64}`);
-    audio.volume = playbackVolume;
-    currentAudio = audio;
-    audio.onended = () => {
-      currentAudio = null;
-      playing = false;
-      if (audioQueue.length > 0) {
-        playNextChunk();
-      } else if (!recording && document.body.dataset.state === "speaking") {
-        setVisualState("idle", "happy");
+    const src = ctx.createBufferSource();
+    src.buffer = item.audioBuffer;
+    src.connect(playbackGain);
+
+    const now = ctx.currentTime;
+    const startTime = Math.max(now + 0.015, nextPlayTime);
+    nextPlayTime = startTime + item.audioBuffer.duration;
+    playing = true;
+    activeSources.add(src);
+
+    const delayMs = Math.max(0, Math.round((startTime - now) * 1000));
+    if (delayMs <= 12) {
+      onChunkPlaybackStart(item);
+    } else {
+      const tid = setTimeout(() => {
+        subtitleTimers.delete(tid);
+        if (item.gen === playbackGen && item.turnId >= activeTurnId) {
+          onChunkPlaybackStart(item);
+        }
+      }, delayMs);
+      subtitleTimers.add(tid);
+    }
+
+    src.onended = () => {
+      activeSources.delete(src);
+      try { src.disconnect(); } catch (_) {}
+      checkPlaybackFinished();
+    };
+
+    try {
+      src.start(startTime);
+    } catch (_) {
+      activeSources.delete(src);
+      decodedWaitQueue.push(item);
+      showAudioResumeBanner();
+    }
+  }
+
+  function flushDecodedWaitQueue() {
+    if (!playbackCtx || playbackCtx.state !== "running") return;
+    hideAudioResumeBanner();
+    const queued = decodedWaitQueue.splice(0, decodedWaitQueue.length);
+    queued.forEach((item) => scheduleDecodedItem(item));
+  }
+
+  async function unlockPlaybackAudio() {
+    try {
+      const ctx = ensurePlaybackAudio();
+      if (ctx.state === "suspended") {
+        await ctx.resume();
       }
-    };
-    audio.onerror = () => {
-      currentAudio = null;
-      playing = false;
-      playNextChunk();
-    };
-    audio.play().catch(() => {
-      currentAudio = null;
-      playing = false;
+      if (ctx.state === "running") {
+        flushDecodedWaitQueue();
+      }
+    } catch (_) {
+      if (decodedWaitQueue.length > 0) {
+        showAudioResumeBanner();
+      }
+    }
+  }
+
+  async function drainDecodeQueue() {
+    if (decodingInProgress) return;
+    decodingInProgress = true;
+    try {
+      while (pendingDecodeQueue.length > 0) {
+        const item = pendingDecodeQueue.shift();
+        if (!item || item.gen !== playbackGen || item.turnId < activeTurnId) {
+          continue;
+        }
+        const ctx = ensurePlaybackAudio();
+        if (ctx.state === "suspended") {
+          try {
+            await ctx.resume();
+          } catch (_) {}
+        }
+        try {
+          const audioBuffer = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+          if (item.gen !== playbackGen || item.turnId < activeTurnId) {
+            continue;
+          }
+          scheduleDecodedItem({
+            turnId: item.turnId,
+            seq: item.seq,
+            total: item.total,
+            text: item.text,
+            emotion: item.emotion,
+            gen: item.gen,
+            audioBuffer,
+          });
+        } catch (_) {
+          // Skip corrupt chunk without stalling the queue.
+        }
+      }
+    } finally {
+      decodingInProgress = false;
+      checkPlaybackFinished();
+    }
+  }
+
+  function enqueueAudioChunk(msg) {
+    const turnId = msg.turn_id || 0;
+    if (turnId < activeTurnId || !msg.wav_b64) return;
+    let arrayBuffer;
+    try {
+      arrayBuffer = base64ToArrayBuffer(msg.wav_b64);
+    } catch (_) {
+      return;
+    }
+    pendingDecodeQueue.push({
+      turnId,
+      seq: msg.seq || 0,
+      total: msg.total || 1,
+      text: msg.text || "",
+      emotion: msg.emotion || currentReply.emotion || "happy",
+      gen: playbackGen,
+      arrayBuffer,
     });
+    drainDecodeQueue();
+  }
+
+  function stopPlayback() {
+    playbackGen += 1;
+    pendingDecodeQueue = [];
+    decodedWaitQueue = [];
+    clearSubtitleTimers();
+    hideAudioResumeBanner();
+    activeSources.forEach((src) => {
+      try {
+        src.onended = null;
+        src.stop(0);
+        src.disconnect();
+      } catch (_) {}
+    });
+    activeSources.clear();
+    nextPlayTime = 0;
+    playing = false;
+    deferredState = null;
   }
 
   function renderMeter(m) {
@@ -215,6 +440,10 @@
     ws.onclose = () => {
       connDot.className = "dot err";
       connText.textContent = "连接断开，重连中…";
+      stopRecording(false);
+      stopPlayback();
+      clearReplyFallbackTimer();
+      setVisualState("idle", "gentle");
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connectWs, 2000);
     };
@@ -240,7 +469,9 @@
           applyControls(msg.controls);
           applyMembers(msg.members, msg.active_member);
           renderMeter(msg.meter);
-          setVisualState("idle", "happy");
+          if (!isPlaybackActive() && !recording) {
+            setVisualState("idle", "happy");
+          }
           break;
         }
         case "member_updated": {
@@ -278,7 +509,9 @@
         case "client_control": {
           if (msg.action === "volume") {
             playbackVolume = Math.max(0.2, Math.min(1.0, playbackVolume + (msg.delta || 0)));
-            if (currentAudio) currentAudio.volume = playbackVolume;
+            if (playbackGain && playbackCtx) {
+              playbackGain.gain.setTargetAtTime(playbackVolume, playbackCtx.currentTime, 0.02);
+            }
           } else if (msg.action === "speed" && msg.value) {
             currentTtsSpeed = msg.value;
           }
@@ -292,8 +525,22 @@
           if (msg.turn_id && msg.turn_id >= activeTurnId) {
             activeTurnId = msg.turn_id;
           }
+          const emo = msg.emotion || currentReply.emotion || "happy";
+          if (msg.state === "speaking") {
+            currentReply.emotion = emo;
+            // Let actual Web Audio playback drive the speaking visual state.
+            if (playing && !recording) {
+              setVisualState("speaking", emo);
+            }
+            break;
+          }
           if (!recording) {
-            setVisualState(msg.state, msg.emotion || "happy");
+            if (isPlaybackActive() && (msg.state === "thinking" || msg.state === "idle")) {
+              deferredState = { state: msg.state, emotion: emo };
+            } else {
+              deferredState = null;
+              setVisualState(msg.state, emo);
+            }
           }
           break;
         }
@@ -309,7 +556,23 @@
         }
         case "assistant_text": {
           activeTurnId = Math.max(activeTurnId, msg.turn_id || 0);
-          botBubble.textContent = msg.text;
+          clearReplyFallbackTimer();
+          currentReply = {
+            turnId: msg.turn_id || activeTurnId,
+            fullText: msg.text || "",
+            emotion: msg.emotion || "happy",
+            chunksShown: [],
+            receivedAudio: false,
+            fallbackTimer: null,
+          };
+          // Fallback to full text if no audio chunk arrives (e.g. text-only or TTS unavailable).
+          const expectedTurn = currentReply.turnId;
+          currentReply.fallbackTimer = setTimeout(() => {
+            if (currentReply.turnId === expectedTurn && !currentReply.receivedAudio && currentReply.fullText) {
+              botBubble.textContent = currentReply.fullText;
+            }
+          }, 900);
+
           renderCard(msg.card);
           routeBadge.classList.remove("hidden", "cloud");
           if (msg.route === "cloud") {
@@ -326,22 +589,22 @@
           break;
         }
         case "audio_chunk": {
-          if ((msg.turn_id || 0) >= activeTurnId) {
-            audioQueue.push({ turnId: msg.turn_id || 0, wavB64: msg.wav_b64 });
-            playNextChunk();
-          }
+          enqueueAudioChunk(msg);
           break;
         }
         case "stopped": {
           stopPlayback();
           stopRecording(false);
+          clearReplyFallbackTimer();
           setVisualState("stopped", "gentle");
           routeBadge.classList.add("hidden");
           break;
         }
         case "turn_done": {
-          if (!playing && !recording && document.body.dataset.state !== "stopped") {
-            setVisualState("idle", "happy");
+          if (isPlaybackActive()) {
+            deferredState = { state: "idle", emotion: currentReply.emotion || "happy" };
+          } else if (!recording && document.body.dataset.state !== "stopped") {
+            setVisualState("idle", currentReply.emotion || "happy");
           }
           break;
         }
@@ -351,6 +614,7 @@
           break;
         }
         case "error": {
+          clearReplyFallbackTimer();
           botBubble.textContent = msg.message || "网络有一点卡顿，我们再试一次吧。";
           setVisualState("idle", "gentle");
           break;
@@ -423,6 +687,7 @@
 
   async function startRecording() {
     if (recording) return;
+    unlockPlaybackAudio();
     stopPlayback();
     sendJson({ type: "interrupt" });
 
@@ -521,7 +786,20 @@
     });
   }
 
+  if (audioResumeBanner) {
+    audioResumeBanner.addEventListener("click", () => {
+      unlockPlaybackAudio();
+    });
+  }
+
+  document.addEventListener("pointerdown", () => {
+    if (autoplayBlocked) {
+      unlockPlaybackAudio();
+    }
+  }, { passive: true });
+
   talkBtn.addEventListener("click", () => {
+    unlockPlaybackAudio();
     if (recording) {
       stopRecording(true);
     } else {
@@ -532,12 +810,17 @@
   stopBtn.addEventListener("click", () => {
     stopRecording(false);
     stopPlayback();
+    clearReplyFallbackTimer();
     sendJson({ type: "stop" });
     setVisualState("stopped", "gentle");
   });
 
   avatarZone.addEventListener("click", () => {
-    if (playing || document.body.dataset.state === "thinking") {
+    if (autoplayBlocked) {
+      unlockPlaybackAudio();
+      return;
+    }
+    if (isPlaybackActive() || document.body.dataset.state === "thinking") {
       stopPlayback();
       sendJson({ type: "interrupt" });
       startRecording();
@@ -897,6 +1180,7 @@
 
   textForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
+    unlockPlaybackAudio();
     const val = textInput.value.trim();
     if (!val) return;
     textInput.value = "";
