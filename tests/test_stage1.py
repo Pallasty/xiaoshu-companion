@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 os.environ["XIAOSHU_SKIP_WARMUP"] = "1"
 _TEST_DB_DIR = tempfile.TemporaryDirectory(prefix="xiaoshu_test_db_")
 os.environ["XIAOSHU_HOUSEHOLD_DB"] = str(Path(_TEST_DB_DIR.name) / "household.db")
+os.environ["XIAOSHU_AB_DB"] = str(Path(_TEST_DB_DIR.name) / "ab_state.db")
 
 from fastapi.testclient import TestClient
 
@@ -473,3 +474,104 @@ def test_websocket_member_switch_and_household_rest_api():
 
         # Cleanup test member
         assert client.delete("/api/household/members/grandpa").status_code == 200
+
+
+def test_ab_family_memory_strict_scope_isolation(tmp_path):
+    import asyncio
+    from server.ab_bridge import AgentBridgeAdapter, allowed_scopes_for, is_valid_family_scope
+
+    assert is_valid_family_scope("family:shared") is True
+    assert is_valid_family_scope("family:parent") is True
+    assert is_valid_family_scope("family:member:child") is True
+    assert is_valid_family_scope("global") is False
+    assert is_valid_family_scope("project:/Data/CascadeProjects/agent-bridge") is False
+
+    ab = AgentBridgeAdapter(db_path=str(tmp_path / "ab_iso.db"))
+
+    # Refuses non-family scope
+    ok_bad, _ = asyncio.run(ab.save_family_memory(scope="global", content="leak"))
+    assert ok_bad is False
+
+    # Save across 4 family scopes using real agent-cli
+    assert asyncio.run(ab.save_family_memory(scope="family:member:child", content="喜欢三角龙和太空故事"))[0] is True
+    assert asyncio.run(ab.save_family_memory(scope="family:member:dad", content="爸爸偏好爵士乐和无损音频"))[0] is True
+    assert asyncio.run(ab.save_family_memory(scope="family:shared", content="客厅是主影院区，厨房暂未接线"))[0] is True
+    assert asyncio.run(ab.save_family_memory(scope="family:parent", content="家长备忘：晚上九点后调低音量"))[0] is True
+
+    child_scopes = allowed_scopes_for("child", "child")
+    child_items = asyncio.run(ab.search_family_memories(query="三角龙", allowed_scopes=child_scopes, limit=10))
+    child_texts = " ".join(it.content for it in child_items)
+    assert "三角龙" in child_texts
+    assert "客厅是主影院区" in child_texts
+    assert "爵士乐" not in child_texts
+    assert "家长备忘" not in child_texts
+
+    dad_scopes = allowed_scopes_for("dad", "parent")
+    dad_items = asyncio.run(ab.list_family_memories(allowed_scopes=dad_scopes, limit=10))
+    dad_texts = " ".join(it.content for it in dad_items)
+    assert "爵士乐" in dad_texts
+    assert "家长备忘" in dad_texts
+    assert "三角龙" not in dad_texts
+
+
+def test_cloud_memory_note_and_parent_gated_proposal_flow():
+    fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+    RUNTIME.store.clear_turns()
+
+    parsed = parse_cloud_decision(
+        '{"emotion":"happy","reply":"好呀，我们可以一起给妹妹讲故事！","card_title":"新小伙伴","card_points":["等爸爸妈妈确认"],'
+        '"memory_note":"小朋友最近很喜欢和妹妹一起听睡前故事",'
+        '"proposal":{"kind":"new_member","title":"为妹妹建立成员档案","reason":"对话中提到新成员妹妹","payload":{"member_id":"sister","display_name":"妹妹","role":"child","avatar_emoji":"🌸"}}}',
+        elapsed_ms=900,
+        source="codex_exec",
+    )
+    assert "睡前故事" in parsed.memory_note
+    assert parsed.proposal is not None and parsed.proposal["kind"] == "new_member"
+
+    fast_cloud = RouteDecision(
+        route="cloud",
+        emotion="thinking",
+        reply="我想一下哦！",
+        card=None,
+        cloud_reason="深度互动",
+        elapsed_ms=100,
+        source="mi50_fast",
+    )
+
+    with (
+        patch.object(RUNTIME.router, "check_fast_llm_health", AsyncMock(return_value=True)),
+        patch.object(RUNTIME.router, "fast_decide", AsyncMock(return_value=fast_cloud)),
+        patch.object(RUNTIME.router, "slow_reason", AsyncMock(return_value=parsed)),
+        patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 30))),
+    ):
+        client = TestClient(app)
+        with client.websocket_connect("/ws/companion") as ws:
+            ws.receive_json()  # ready
+            ws.send_json({"type": "text_turn", "text": "我想和妹妹一起听故事"})
+            events = []
+            while True:
+                ev = ws.receive_json()
+                events.append(ev)
+                if ev["type"] == "turn_done":
+                    break
+
+        # Proposal is queued as pending, NOT auto-created!
+        assert any(e.get("type") == "proposal_created" for e in events)
+        members_before = client.get("/api/household/members").json()["members"]
+        assert not any(m["member_id"] == "sister" for m in members_before)
+
+        pending = client.get("/api/household/proposals?status=pending").json()["proposals"]
+        assert len(pending) >= 1
+        prop_id = pending[0]["id"]
+
+        # Parent approves -> now member 'sister' is created locally
+        appr = client.post(f"/api/household/proposals/{prop_id}/approve").json()
+        assert appr["ok"] is True
+        assert any(m["member_id"] == "sister" for m in appr["members"])
+
+        # Auto-distilled memory_note was persisted under family:member:child
+        child_mems = client.get("/api/household/memories?member_id=child").json()["memories"]
+        assert any("睡前故事" in m["content"] for m in child_mems)
+
+        # Cleanup
+        client.delete("/api/household/members/sister")

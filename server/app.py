@@ -16,7 +16,13 @@ from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .ab_bridge import AgentBridgeAdapter
+from .ab_bridge import (
+    FAMILY_PARENT_SCOPE,
+    FAMILY_SHARED_SCOPE,
+    AgentBridgeAdapter,
+    allowed_scopes_for,
+    is_valid_family_scope,
+)
 from .asr import LocalAsrEngine
 from .config import SETTINGS
 from .household_store import HouseholdStore, MemberProfile
@@ -40,6 +46,7 @@ class ParentControls:
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
     onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
+    cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +55,7 @@ class ParentControls:
             "vision_cloud_consent": self.vision_cloud_consent,
             "onkyo_l1_enabled": self.onkyo_l1_enabled,
             "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
+            "cloud_lookup_enabled": self.cloud_lookup_enabled,
             "cloud_turn_budget": self.cloud_turn_budget,
         }
 
@@ -321,6 +329,135 @@ async def purge_household_history():
     return JSONResponse({"ok": True, "purged": purged, "history_stats": RUNTIME.store.stats()})
 
 
+@app.get("/api/household/memories")
+async def get_household_memories(member_id: str | None = None, q: str = "", limit: int = 30):
+    """Read scoped Agent-Bridge `family:*` long-term memories (isolated from dev memories)."""
+    if member_id:
+        member = RUNTIME.store.get_member(member_id)
+        if member is None:
+            return JSONResponse({"ok": False, "error": "member not found"}, status_code=404)
+        scopes = allowed_scopes_for(member.member_id, member.role)
+    else:
+        # Parent dashboard overview: all valid family:* scopes only
+        scopes = [m.memory_scope for m in RUNTIME.store.list_members()] + [
+            FAMILY_SHARED_SCOPE,
+            FAMILY_PARENT_SCOPE,
+        ]
+    if q.strip():
+        items = await RUNTIME.ab.search_family_memories(query=q.strip(), allowed_scopes=scopes, limit=limit)
+    else:
+        items = await RUNTIME.ab.list_family_memories(allowed_scopes=scopes, limit=limit)
+    return JSONResponse(
+        {
+            "ok": True,
+            "scopes": scopes,
+            "memories": [it.to_dict() for it in items],
+        }
+    )
+
+
+@app.post("/api/household/memories")
+async def save_household_memory(payload: dict[str, Any] = Body(...)):
+    """Save a long-term memory entry strictly into a `family:*` scope in Agent-Bridge."""
+    scope = str(payload.get("scope") or "").strip()
+    if not scope:
+        member_id = str(payload.get("member_id") or "").strip()
+        scope = f"family:member:{member_id}" if member_id else FAMILY_SHARED_SCOPE
+    if not is_valid_family_scope(scope):
+        return JSONResponse({"ok": False, "error": f"invalid family scope: {scope}"}, status_code=400)
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        return JSONResponse({"ok": False, "error": "content is required"}, status_code=400)
+    ok, key_or_err = await RUNTIME.ab.save_family_memory(
+        scope=scope,
+        content=content,
+        key=str(payload.get("key") or "").strip() or None,
+        tags=[str(t) for t in (payload.get("tags") or []) if str(t).strip()],
+    )
+    if not ok:
+        return JSONResponse({"ok": False, "error": key_or_err}, status_code=500)
+    return JSONResponse({"ok": True, "key": key_or_err, "scope": scope})
+
+
+@app.delete("/api/household/memories/{key}")
+async def delete_household_memory(key: str):
+    """Delete a `family:*` long-term memory entry from Agent-Bridge."""
+    all_family_scopes = [m.memory_scope for m in RUNTIME.store.list_members()] + [
+        FAMILY_SHARED_SCOPE,
+        FAMILY_PARENT_SCOPE,
+    ]
+    ok, detail = await RUNTIME.ab.delete_family_memory(key, allowed_scopes=all_family_scopes)
+    if not ok:
+        return JSONResponse({"ok": False, "error": detail}, status_code=404)
+    return JSONResponse({"ok": True, "key": key})
+
+
+@app.get("/api/household/proposals")
+async def list_household_proposals(status: str = "pending", limit: int = 20):
+    """List cloud-suggested role/preference/memory proposals awaiting parent confirmation."""
+    st = None if status == "all" else status
+    proposals = RUNTIME.store.list_proposals(status=st, limit=limit)
+    return JSONResponse({"ok": True, "proposals": [p.to_dict() for p in proposals]})
+
+
+@app.post("/api/household/proposals/{proposal_id}/approve")
+async def approve_household_proposal(proposal_id: int):
+    """Parent confirmation endpoint: approve and apply a cloud proposal locally."""
+    prop = RUNTIME.store.resolve_proposal(proposal_id, "approved")
+    if prop is None:
+        return JSONResponse({"ok": False, "error": "proposal not found or already resolved"}, status_code=404)
+
+    applied: dict[str, Any] = {"kind": prop.kind}
+    payload = prop.payload or {}
+    if prop.kind == "new_member":
+        name = str(payload.get("display_name") or prop.title).strip()
+        role = str(payload.get("role") or "child").strip().lower()
+        mid = str(payload.get("member_id") or "").strip()
+        emoji = str(payload.get("avatar_emoji") or "").strip()
+        member = RUNTIME.store.upsert_member(mid, name, role, emoji)
+        applied["member"] = member.to_dict()
+    elif prop.kind == "member_pref":
+        target_id = str(payload.get("member_id") or prop.member_id).strip()
+        content = str(payload.get("content") or prop.title).strip()
+        ok, res = await RUNTIME.ab.save_family_memory(
+            scope=f"family:member:{target_id}",
+            content=content,
+            tags=["member_pref", "parent_approved"],
+        )
+        applied["memory_saved"] = ok
+        applied["detail"] = res
+    else:  # family_memory
+        raw_scope = str(payload.get("scope") or f"family:member:{prop.member_id}").strip()
+        scope = raw_scope if is_valid_family_scope(raw_scope) else FAMILY_SHARED_SCOPE
+        content = str(payload.get("content") or prop.title).strip()
+        ok, res = await RUNTIME.ab.save_family_memory(
+            scope=scope,
+            content=content,
+            tags=["parent_approved"],
+        )
+        applied["memory_saved"] = ok
+        applied["scope"] = scope
+        applied["detail"] = res
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "proposal": prop.to_dict(),
+            "applied": applied,
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.post("/api/household/proposals/{proposal_id}/reject")
+async def reject_household_proposal(proposal_id: int):
+    """Parent rejection endpoint: dismiss a cloud proposal without side effects."""
+    prop = RUNTIME.store.resolve_proposal(proposal_id, "rejected")
+    if prop is None:
+        return JSONResponse({"ok": False, "error": "proposal not found or already resolved"}, status_code=404)
+    return JSONResponse({"ok": True, "proposal": prop.to_dict()})
+
+
 @app.get("/api/parent/status")
 async def parent_status():
     """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, household members, and turn summaries."""
@@ -342,6 +479,7 @@ async def parent_status():
             },
             "members": [m.to_dict() for m in RUNTIME.store.list_members()],
             "history_stats": RUNTIME.store.stats(),
+            "pending_proposals": len(RUNTIME.store.list_proposals(status="pending", limit=50)),
             "stats": RUNTIME.stats,
             "active_sessions": [
                 {
@@ -374,6 +512,8 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
         RUNTIME.controls.onkyo_l1_enabled = bool(payload["onkyo_l1_enabled"])
     if "onkyo_ducking_enabled" in payload:
         RUNTIME.controls.onkyo_ducking_enabled = bool(payload["onkyo_ducking_enabled"])
+    if "cloud_lookup_enabled" in payload:
+        RUNTIME.controls.cloud_lookup_enabled = bool(payload["cloud_lookup_enabled"])
     if "cloud_turn_budget" in payload:
         try:
             budget = int(payload["cloud_turn_budget"])
@@ -596,15 +736,25 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        # 2. Local MI50 fast path decision.
+        # 2. Local MI50 fast path decision (with host-assembled scoped `family:*` long-term memory).
         session.state = "thinking"
         await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
+        scopes = allowed_scopes_for(session.member_id, session.member_role)
+        mem_items = await RUNTIME.ab.search_family_memories(
+            query=child_text,
+            allowed_scopes=scopes,
+            limit=5,
+        )
+        memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
             member_id=session.member_id,
             member_name=session.member_name,
             member_role=session.member_role,
+            memory_snippets=memory_snippets,
+            allow_external_lookup=RUNTIME.controls.cloud_lookup_enabled,
+            max_lookup_steps=SETTINGS.cloud_max_lookup_steps,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
         )
@@ -717,6 +867,26 @@ async def _handle_turn(
                 deep_decision.elapsed_ms,
                 t_turn_start,
             )
+            # Persist distilled durable member fact into isolated AB `family:member:<id>` scope
+            if deep_decision.memory_note and session.member_role != "guest":
+                await RUNTIME.ab.save_family_memory(
+                    scope=f"family:member:{session.member_id}",
+                    content=deep_decision.memory_note,
+                    tags=["auto_distilled", f"member:{session.member_id}"],
+                )
+            # Queue cloud proposal for parent confirmation (cloud never executes directly)
+            if deep_decision.proposal:
+                try:
+                    prop = RUNTIME.store.create_proposal(
+                        member_id=session.member_id,
+                        kind=str(deep_decision.proposal.get("kind") or "family_memory"),
+                        title=str(deep_decision.proposal.get("title") or ""),
+                        payload=deep_decision.proposal.get("payload") or {},
+                        reason=str(deep_decision.proposal.get("reason") or ""),
+                    )
+                    await _send_json(ws, {"type": "proposal_created", "proposal": prop.to_dict()})
+                except Exception as exc:
+                    logger.warning("Failed to queue cloud proposal: %s", exc)
             await _send_json(
                 ws,
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},

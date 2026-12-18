@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 VALID_ROLES = ("child", "parent", "guest")
+VALID_PROPOSAL_KINDS = ("new_member", "member_pref", "family_memory")
 
 DEFAULT_MEMBERS: tuple[tuple[str, str, str, str], ...] = (
     ("child", "小朋友", "child", "🌱"),
@@ -52,6 +54,32 @@ class MemberProfile:
             "voice_pref": self.voice_pref,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+        }
+
+
+@dataclass(frozen=True)
+class ProposalRecord:
+    id: int
+    member_id: str
+    kind: str  # "new_member" | "member_pref" | "family_memory"
+    title: str
+    payload: dict[str, Any]
+    reason: str
+    status: str  # "pending" | "approved" | "rejected"
+    created_at: int
+    resolved_at: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "member_id": self.member_id,
+            "kind": self.kind,
+            "title": self.title,
+            "payload": self.payload,
+            "reason": self.reason,
+            "status": self.status,
+            "created_at": self.created_at,
+            "resolved_at": self.resolved_at,
         }
 
 
@@ -109,6 +137,21 @@ class HouseholdStore:
                     ON turns (member_id, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_turns_created
                     ON turns (created_at);
+
+                CREATE TABLE IF NOT EXISTS proposals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at INTEGER NOT NULL,
+                    resolved_at INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_proposals_status_created
+                    ON proposals (status, created_at DESC);
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
@@ -394,3 +437,89 @@ class HouseholdStore:
             "total_turns": int(total),
             "per_member_counts": {str(r["member_id"]): int(r["cnt"]) for r in rows},
         }
+
+    @staticmethod
+    def _row_to_proposal(row: sqlite3.Row) -> ProposalRecord:
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        return ProposalRecord(
+            id=int(row["id"]),
+            member_id=str(row["member_id"]),
+            kind=str(row["kind"]),
+            title=str(row["title"]),
+            payload=payload,
+            reason=str(row["reason"] or ""),
+            status=str(row["status"]),
+            created_at=int(row["created_at"]),
+            resolved_at=int(row["resolved_at"] or 0),
+        )
+
+    def create_proposal(
+        self,
+        *,
+        member_id: str,
+        kind: str,
+        title: str,
+        payload: dict[str, Any],
+        reason: str = "",
+    ) -> ProposalRecord:
+        clean_kind = kind if kind in VALID_PROPOSAL_KINDS else "family_memory"
+        clean_title = (title or "").strip()[:80]
+        if not clean_title:
+            raise ValueError("proposal title is required")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO proposals (member_id, kind, title, payload_json, reason, status, created_at, resolved_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?, 0)
+                """,
+                (
+                    member_id,
+                    clean_kind,
+                    clean_title,
+                    json.dumps(payload or {}, ensure_ascii=False),
+                    (reason or "").strip()[:160],
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM proposals WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+            return self._row_to_proposal(row)
+
+    def list_proposals(self, *, status: str | None = "pending", limit: int = 20) -> list[ProposalRecord]:
+        lim = max(1, min(100, int(limit)))
+        with self._lock, self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM proposals WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (status, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM proposals ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [self._row_to_proposal(r) for r in rows]
+
+    def get_proposal(self, proposal_id: int) -> ProposalRecord | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM proposals WHERE id = ?", (int(proposal_id),)).fetchone()
+            return self._row_to_proposal(row) if row else None
+
+    def resolve_proposal(self, proposal_id: int, decision: str) -> ProposalRecord | None:
+        if decision not in ("approved", "rejected"):
+            raise ValueError("decision must be approved or rejected")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE proposals SET status = ?, resolved_at = ? WHERE id = ? AND status = 'pending'",
+                (decision, now, int(proposal_id)),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM proposals WHERE id = ?", (int(proposal_id),)).fetchone()
+            return self._row_to_proposal(row) if row else None

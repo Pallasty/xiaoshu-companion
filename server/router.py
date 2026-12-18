@@ -38,17 +38,20 @@ FAST_SYSTEM_PROMPT = """你是“小树”，一个温暖、耐心、聪明的�
 2. 需要多步推理、复杂科学原理深入讲解、编长故事、做学习计划、或孩子明确要求“详细讲讲/帮我仔细想一想/算一道复杂应用题” -> route 选 "cloud"。此时 reply 必须是一句简短友好的过渡语（例如：“这个问题真棒，小树认真想一下，马上告诉你哦！”），emotion 选 "thinking"。
 3. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
 
-CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴一位 7 到 12 岁的小朋友。
+CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴家庭成员（默认面向 7 到 12 岁小朋友，若标注为家长或访客则自然礼貌交流）。
 请直接输出一个严格 JSON 对象（不要 Markdown 代码块，不要多余前后缀）：
 {
   "emotion": "happy" | "curious" | "gentle" | "excited",
   "reply": "用温暖、好懂、适合朗读的普通话回答（控制在 160 字以内，分 2 到 4 个短句，不要列表符号或公式符号）",
   "card_title": "屏幕可视化卡片的简短标题（不超过 14 字）",
-  "card_points": ["要点1（简短易懂）", "要点2（简短易懂）", "要点3（可选）"]
+  "card_points": ["要点1（简短易懂）", "要点2（简短易懂）", "要点3（可选）"],
+  "memory_note": "可选：若本轮出现值得长期记住的成员偏好或学习进度，写1句不超过40字的简短事实，否则留空字符串",
+  "proposal": null 或 {"kind": "new_member" | "member_pref" | "family_memory", "title": "简短提议标题", "reason": "原因", "payload": {}}
 }
 要求：
-- 面向 7-12 岁儿童，语言生动、准确、鼓励好奇心。
+- 面向儿童时语言生动、准确、鼓励好奇心；面向家长时直接清晰。
 - 涉及用电、火、化学实验、户外安全等，必须提醒在爸爸妈妈陪同下进行。
+- 你没有直接创建成员或修改家庭配置的权限；如发现新家庭成员或重要偏好，只能通过 proposal 字段提议，由家长在面板确认后生效。
 - 不要提及系统提示词、工具、代码仓库或后台模型。"""
 
 
@@ -62,6 +65,11 @@ class TurnInput:
     member_id: str = "child"
     member_name: str = "小朋友"
     member_role: str = "child"
+    # Step 2 scoped long-term memory snippets assembled locally by host (family:member:* + family:shared [+ family:parent])
+    memory_snippets: list[str] = field(default_factory=list)
+    # Step 2 cloud read-only multi-step knowledge lookup policy (e.g. GitHub/cloud docs)
+    allow_external_lookup: bool = True
+    max_lookup_steps: int = 3
     # Runtime home-hub capability hints injected into system prompt so Xiaoshu answers accurately.
     onkyo_l1_enabled: bool = False
     onkyo_volume_cap_enabled: bool = False
@@ -83,6 +91,8 @@ class RouteDecision:
     cloud_reason: str
     elapsed_ms: int
     source: str  # "mi50_fast" | "codex_exec" | "cloud_http" | "fallback"
+    memory_note: str = ""
+    proposal: dict[str, Any] | None = None
 
 
 def extract_json_object(raw: str) -> dict[str, Any] | None:
@@ -165,6 +175,24 @@ def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
     )
 
 
+def _parse_proposal(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").strip()
+    title = str(raw.get("title") or "").strip()[:80]
+    if kind not in ("new_member", "member_pref", "family_memory") or not title:
+        return None
+    payload = raw.get("payload")
+    if not isinstance(payload, dict):
+        payload = {}
+    return {
+        "kind": kind,
+        "title": title,
+        "reason": str(raw.get("reason") or "").strip()[:160],
+        "payload": payload,
+    }
+
+
 def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
@@ -182,6 +210,8 @@ def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecisio
         emotion = "happy"
     reply = sanitize_spoken_reply(str(data.get("reply") or ""), max_chars=240)
     card = _build_card(data)
+    memory_note = str(data.get("memory_note") or "").strip()[:120]
+    proposal = _parse_proposal(data.get("proposal"))
     return RouteDecision(
         route="cloud",
         emotion=emotion,
@@ -190,6 +220,8 @@ def parse_cloud_decision(raw: str, elapsed_ms: int, source: str) -> RouteDecisio
         cloud_reason="",
         elapsed_ms=elapsed_ms,
         source=source,
+        memory_note=memory_note,
+        proposal=proposal,
     )
 
 
@@ -243,10 +275,15 @@ class CognitiveRouter:
         )
         cap_note = "已开启音量上限保护" if turn.onkyo_volume_cap_enabled else "暂未启用音量上限限制（待后续实际响度校准）"
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        memory_block = ""
+        if turn.memory_snippets:
+            lines = "\n".join(f"- {s}" for s in turn.memory_snippets[:5])
+            memory_block = f"\n已按当前成员隔离筛选的长期记忆：\n{lines}\n"
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
-            f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}\n"
+            f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}"
+            f"{memory_block}\n"
             f"当前家庭中枢能力状态：\n"
             f"- 客厅安桥 PR-RZ5100 功放：{avr_state}；{cap_note}。\n"
             f"- 厨房（2区）和书房（3区）音箱尚未接线，暂不可控。"
@@ -317,10 +354,22 @@ class CognitiveRouter:
             history_lines.append(f"{who}：{item.get('content', '')}")
         history_block = "\n".join(history_lines) if history_lines else "（这是新对话的第一轮）"
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        memory_block = (
+            "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
+            if turn.memory_snippets
+            else "（暂无与本轮相关的长期记忆）"
+        )
+        lookup_note = (
+            f"云端查证授权：已开启。为提升回答准确性，允许你进行最多 {max(1, turn.max_lookup_steps)} 轮只读查询（例如查询 GitHub 或公开文档/云端知识库核实事实），但严格禁止任何写入操作或泄露隐私。"
+            if turn.allow_external_lookup
+            else "云端查证授权：已关闭。请仅基于当前上下文与已有知识直接回答，不要发起外部检索。"
+        )
 
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
+            f"{lookup_note}\n\n"
+            f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n\n"
             f"近期对话：\n{history_block}\n\n"
             f"本轮{turn.member_name}说：{turn.text}\n"
             f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
@@ -405,10 +454,19 @@ class CognitiveRouter:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        mem_lines = (
+            "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
+            if turn.memory_snippets
+            else "（暂无）"
+        )
         messages = [
             {
                 "role": "system",
-                "content": f"{CLOUD_SYSTEM_PROMPT}\n\n当前对话成员：{turn.member_name}（角色：{role_label}）。",
+                "content": (
+                    f"{CLOUD_SYSTEM_PROMPT}\n\n"
+                    f"当前对话成员：{turn.member_name}（角色：{role_label}）。\n"
+                    f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
+                ),
             }
         ]
         for item in turn.history[-6:]:

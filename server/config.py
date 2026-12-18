@@ -41,11 +41,13 @@ class Settings:
     cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "codex_exec")
     codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
     codex_model: str = os.environ.get("XIAOSHU_CODEX_MODEL", "")
-    codex_timeout_s: float = float(os.environ.get("XIAOSHU_CODEX_TIMEOUT", "45.0"))
+    codex_timeout_s: float = float(os.environ.get("XIAOSHU_CODEX_TIMEOUT", "60.0"))
     cloud_http_url: str = os.environ.get("XIAOSHU_CLOUD_HTTP_URL", "")
     cloud_http_model: str = os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "")
     cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")
     cloud_turn_budget: int = int(os.environ.get("XIAOSHU_CLOUD_TURN_BUDGET", "50"))
+    cloud_allow_external_lookup: bool = os.environ.get("XIAOSHU_CLOUD_ALLOW_LOOKUP", "1") == "1"
+    cloud_max_lookup_steps: int = int(os.environ.get("XIAOSHU_CLOUD_MAX_LOOKUP_STEPS", "3"))
 
     # Local ASR (SenseVoiceSmall ONNX int8 by default for Mandarin accuracy; faster-whisper fallback)
     asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "sensevoice")
@@ -94,8 +96,10 @@ class Settings:
     tts_speed: float = float(os.environ.get("XIAOSHU_TTS_SPEED", "1.02"))
     tts_threads: int = int(os.environ.get("XIAOSHU_TTS_THREADS", "16"))
 
-    # Agent-Bridge integration (read/identity/status over local HTTP)
+    # Agent-Bridge integration (HTTP status + scoped family:* long-term memory via agent-cli)
     ab_http_url: str = os.environ.get("XIAOSHU_AB_HTTP_URL", "http://127.0.0.1:7878")
+    ab_cli_bin: str = os.environ.get("XIAOSHU_AB_CLI_BIN", "/home/pallasting/.local/bin/agent-cli")
+    ab_db_path: str = os.environ.get("XIAOSHU_AB_DB", "")
 
     # Home Hub L0 adapter: Onkyo PR-RZ5100 multi-zone AVR (eISCP)
     onkyo_host: str = os.environ.get("XIAOSHU_ONKYO_HOST", "192.168.1.20")

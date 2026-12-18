@@ -379,6 +379,22 @@ body[data-state="stopped"] .linglian-avatar {
   font-weight: 600;
   cursor: pointer;
 }
+.proposals-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.proposal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.proposal-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
 
 .controls {
   display: grid;

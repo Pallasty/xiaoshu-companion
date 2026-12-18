@@ -23,6 +23,7 @@
   const autoStopVad = document.getElementById("autoStopVad");
   const visionConsentCheck = document.getElementById("visionConsentCheck");
   const onkyoL1Check = document.getElementById("onkyoL1Check");
+  const cloudLookupCheck = document.getElementById("cloudLookupCheck");
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
@@ -37,6 +38,14 @@
   const memberAddForm = document.getElementById("memberAddForm");
   const newMemberName = document.getElementById("newMemberName");
   const newMemberRole = document.getElementById("newMemberRole");
+  const memoryStatsLine = document.getElementById("memoryStatsLine");
+  const viewMemoriesBtn = document.getElementById("viewMemoriesBtn");
+  const memoriesList = document.getElementById("memoriesList");
+  const memoryAddForm = document.getElementById("memoryAddForm");
+  const newMemoryContent = document.getElementById("newMemoryContent");
+  const newMemoryScope = document.getElementById("newMemoryScope");
+  const proposalsBox = document.getElementById("proposalsBox");
+  const proposalsList = document.getElementById("proposalsList");
 
   let ws = null;
   let reconnectTimer = null;
@@ -155,6 +164,9 @@
     if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
     if (visionConsentCheck) visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
     if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
+    if (cloudLookupCheck && typeof c.cloud_lookup_enabled === "boolean") {
+      cloudLookupCheck.checked = c.cloud_lookup_enabled;
+    }
   }
 
   function applyMembers(members, activeMember) {
@@ -311,6 +323,11 @@
           if (!playing && !recording && document.body.dataset.state !== "stopped") {
             setVisualState("idle", "happy");
           }
+          break;
+        }
+        case "proposal_created": {
+          metaLine.textContent = `收到新云端提议：${(msg.proposal && msg.proposal.title) || "请家长在设置面板确认"}`;
+          refreshProposals();
           break;
         }
         case "error": {
@@ -564,11 +581,88 @@
     } catch (_) {}
   }
 
+  async function loadFamilyMemories() {
+    if (!memoriesList) return;
+    try {
+      const resp = await fetch(`/api/household/memories?member_id=${encodeURIComponent(activeMemberId)}&limit=20`);
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const mems = d.memories || [];
+      if (memoryStatsLine) {
+        memoryStatsLine.textContent = `AB 长期记忆（当前成员可见 ${mems.length} 条）`;
+      }
+      memoriesList.innerHTML = "";
+      if (mems.length === 0) {
+        const empty = document.createElement("div");
+        empty.textContent = "当前成员长期记忆区暂无记录。";
+        memoriesList.appendChild(empty);
+      } else {
+        mems.forEach((m) => {
+          const item = document.createElement("div");
+          item.className = "history-item";
+          item.textContent = `[${m.scope}] ${m.content}`;
+          memoriesList.appendChild(item);
+        });
+      }
+      memoriesList.classList.remove("hidden");
+    } catch (_) {}
+  }
+
+  async function refreshProposals() {
+    if (!proposalsBox || !proposalsList) return;
+    try {
+      const resp = await fetch("/api/household/proposals?status=pending");
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const props = d.proposals || [];
+      proposalsList.innerHTML = "";
+      if (props.length === 0) {
+        proposalsBox.classList.add("hidden");
+        return;
+      }
+      props.forEach((p) => {
+        const row = document.createElement("div");
+        row.className = "history-item proposal-row";
+        const info = document.createElement("span");
+        info.textContent = `[${p.kind}] ${p.title}${p.reason ? `（${p.reason}）` : ""}`;
+        const actions = document.createElement("span");
+        actions.className = "proposal-actions";
+        const okBtn = document.createElement("button");
+        okBtn.className = "mini-btn";
+        okBtn.type = "button";
+        okBtn.textContent = "批准";
+        okBtn.onclick = async () => {
+          const r = await fetch(`/api/household/proposals/${p.id}/approve`, { method: "POST" });
+          if (r.ok) {
+            refreshHouseholdStatus();
+            refreshProposals();
+            metaLine.textContent = `已批准云端提议：${p.title}`;
+          }
+        };
+        const noBtn = document.createElement("button");
+        noBtn.className = "mini-btn warn";
+        noBtn.type = "button";
+        noBtn.textContent = "忽略";
+        noBtn.onclick = async () => {
+          await fetch(`/api/household/proposals/${p.id}/reject`, { method: "POST" });
+          refreshProposals();
+        };
+        actions.appendChild(okBtn);
+        actions.appendChild(noBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        proposalsList.appendChild(row);
+      });
+      proposalsBox.classList.remove("hidden");
+    } catch (_) {}
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
     if (!parentDrawer.classList.contains("hidden")) {
       refreshOnkyoStatus();
       refreshHouseholdStatus();
+      refreshProposals();
     }
   });
 
@@ -646,6 +740,36 @@
     onkyoL1Check.addEventListener("change", () => {
       sendJson({ type: "set_controls", onkyo_l1_enabled: onkyoL1Check.checked });
       setTimeout(refreshOnkyoStatus, 150);
+    });
+  }
+
+  if (cloudLookupCheck) {
+    cloudLookupCheck.addEventListener("change", () => {
+      sendJson({ type: "set_controls", cloud_lookup_enabled: cloudLookupCheck.checked });
+    });
+  }
+
+  if (viewMemoriesBtn) {
+    viewMemoriesBtn.addEventListener("click", loadFamilyMemories);
+  }
+
+  if (memoryAddForm) {
+    memoryAddForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const content = (newMemoryContent.value || "").trim();
+      if (!content) return;
+      const scopeChoice = newMemoryScope.value || "member";
+      const scope = scopeChoice === "member" ? `family:member:${activeMemberId}` : scopeChoice;
+      const resp = await fetch("/api/household/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope, content }),
+      });
+      if (resp.ok) {
+        newMemoryContent.value = "";
+        loadFamilyMemories();
+        metaLine.textContent = `已写入长期记忆区（${scope}）`;
+      }
     });
   }
 

@@ -68,6 +68,10 @@
           <input type="checkbox" id="onkyoL1Check" />
           允许控客厅功放（L1 护栏 + 对话压低音量）
         </label>
+        <label class="mode-check" style="margin-left: 0;">
+          <input type="checkbox" id="cloudLookupCheck" checked />
+          允许云端多轮查证（GitHub/知识库）
+        </label>
       </div>
       <form class="text-test-form" id="textForm">
         <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
@@ -93,6 +97,24 @@
           </select>
           <button type="submit">添加</button>
         </form>
+        <div class="drawer-row">
+          <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
+          <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
+        </div>
+        <div class="history-list hidden" id="memoriesList"></div>
+        <form class="member-add-form" id="memoryAddForm">
+          <input id="newMemoryContent" type="text" placeholder="写入长期记忆（如：喜欢恐龙故事 / 客厅是主影院）" maxlength="180" autocomplete="off" />
+          <select id="newMemoryScope">
+            <option value="member">当前成员私有</option>
+            <option value="family:shared">家庭共享</option>
+            <option value="family:parent">仅家长可见</option>
+          </select>
+          <button type="submit">记住</button>
+        </form>
+        <div class="proposals-box hidden" id="proposalsBox">
+          <div class="meta-line"><strong>待家长确认的云端提议：</strong></div>
+          <div class="history-list" id="proposalsList"></div>
+        </div>
       </div>
     </section>
 
