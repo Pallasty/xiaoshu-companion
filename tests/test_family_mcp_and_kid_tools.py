@@ -176,7 +176,7 @@ def test_websocket_audio_partial_returns_partial_transcript() -> None:
         patch.object(
             RUNTIME.asr,
             "transcribe",
-            new=AsyncMock(return_value=TranscriptResult(text="明天天气", duration_s=1.1, elapsed_ms=95)),
+            new=AsyncMock(return_value=TranscriptResult(text="明天天气", language="zh", duration_s=1.1, elapsed_ms=95)),
         ),
         TestClient(app) as client,
     ):
