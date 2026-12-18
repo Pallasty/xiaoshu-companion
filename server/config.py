@@ -34,7 +34,7 @@ class Settings:
         "XIAOSHU_FAST_LLM_HEALTH_URL",
         "http://127.0.0.1:18081/health",
     )
-    fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "qwen2.5-3b")
+    fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "edgeinstant")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
     # Cloud deep reasoning (codex exec by default; optional OpenAI-compatible/Grok HTTP fallback)

@@ -23,6 +23,7 @@
   const cloudModeSelect = document.getElementById("cloudModeSelect");
   const autoStopVad = document.getElementById("autoStopVad");
   const visionConsentCheck = document.getElementById("visionConsentCheck");
+  const onkyoL1Check = document.getElementById("onkyoL1Check");
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
@@ -154,6 +155,7 @@
     if (!c) return;
     if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
     if (visionConsentCheck) visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
+    if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
   }
 
   function connectWs() {
@@ -484,7 +486,8 @@
           return `${z.room_name}(${state})`;
         })
         .join(" · ");
-      onkyoLine.textContent = `功放 ${d.model} [${d.reachable ? "局域网在线" : "离线"}]：${zoneSummary}`;
+      const modeTag = d.control_enabled ? "L1已授权" : "L0只读";
+      onkyoLine.textContent = `功放 ${d.model} [${d.reachable ? "局域网在线" : "离线"}·${modeTag}]：${zoneSummary}`;
     } catch (_) {}
   }
 
@@ -506,6 +509,13 @@
   visionConsentCheck.addEventListener("change", () => {
     sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked });
   });
+
+  if (onkyoL1Check) {
+    onkyoL1Check.addEventListener("change", () => {
+      sendJson({ type: "set_controls", onkyo_l1_enabled: onkyoL1Check.checked });
+      setTimeout(refreshOnkyoStatus, 150);
+    });
+  }
 
   textForm.addEventListener("submit", (ev) => {
     ev.preventDefault();

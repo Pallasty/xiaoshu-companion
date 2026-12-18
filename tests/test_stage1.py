@@ -269,3 +269,51 @@ def test_home_onkyo_endpoint():
         assert body["model"] == "PR-RZ5100"
         assert body["control_enabled"] is False
         assert [z["room_name"] for z in body["zones"]] == ["客厅", "厨房", "书房"]
+
+
+def test_onkyo_l1_guards_and_ducking():
+    import asyncio
+    from server.onkyo_eiscp import OnkyoEiscpClient
+
+    assert match_instant_command("客厅静音").action == "onkyo_mute"
+    assert match_instant_command("功放小声点").action == "onkyo_vol_down"
+    assert match_instant_command("小声点").action == "volume_down"
+
+    sent: list[str] = []
+    avr = OnkyoEiscpClient(host="192.168.1.20")
+    avr._send_command_sync = lambda cmd: (sent.append(cmd) or [])
+
+    # 1. Refused when L1 is not enabled by parent
+    r_denied = asyncio.run(avr.execute_l1("mute", zone_id="main", l1_enabled=False))
+    assert r_denied.ok is False and len(sent) == 0
+
+    # 2. Refused when targeting unwired kitchen/study zone
+    r_unwired = asyncio.run(avr.execute_l1("mute", zone_id="zone2", l1_enabled=True))
+    assert r_unwired.ok is False and len(sent) == 0
+
+    # 3. Hard volume cap clamps 99 -> 45 (0x2D)
+    r_vol = asyncio.run(avr.execute_l1("set_volume", zone_id="main", value=99, l1_enabled=True))
+    assert r_vol.ok is True and r_vol.applied_value == 45
+    assert sent[-1] == "MVL2D"
+
+    # 4. Audio Ducking lowers playing Living Room volume by 8 steps and restores cleanly
+    playing_snap = OnkyoSnapshot(
+        host="192.168.1.20",
+        port=60128,
+        reachable=True,
+        model="PR-RZ5100",
+        zones=[
+            ZoneState("main", "客厅", "主区", True, 45, power="on", volume=32, muted=False, source="BD/DVD"),
+        ],
+    )
+    avr.get_status = AsyncMock(return_value=playing_snap)
+    assert asyncio.run(avr.duck_living_room(l1_enabled=True, drop_steps=8)) is True
+    assert sent[-1] == "MVL18"  # 32 - 8 = 24 = 0x18
+    assert asyncio.run(avr.restore_living_room(l1_enabled=True)) is True
+    assert sent[-1] == "MVL20"  # restored to 32 = 0x20
+
+    # 5. HTTP POST /api/home/onkyo/control returns 403 when parent hasn't enabled L1
+    RUNTIME.controls.onkyo_l1_enabled = False
+    client = TestClient(app)
+    resp = client.post("/api/home/onkyo/control", json={"action": "mute", "zone_id": "main"})
+    assert resp.status_code == 403

@@ -177,8 +177,9 @@ def parse_discovery_payload(frame: str) -> tuple[str, str]:
     if not frame.startswith("ECN"):
         return ("Onkyo AVR", "")
     parts = frame[3:].split("/")
-    model = parts[0].strip() if parts else "Onkyo AVR"
-    mac = parts[3].strip() if len(parts) >= 4 else ""
+    model = "".join(ch for ch in (parts[0] if parts else "") if ch.isprintable()).strip()
+    raw_mac = parts[3] if len(parts) >= 4 else ""
+    mac = "".join(ch for ch in raw_mac if ch.isalnum() or ch == ":").strip()
     return (model or "Onkyo AVR", mac)
 
 
@@ -215,18 +216,40 @@ def apply_eiscp_frames_to_zones(frames: list[str], zones: list[ZoneState]) -> No
                 z.source = INPUT_LABELS.get(code, f"INPUT_{code}")
 
 
-def clamp_safe_volume(zone_id: str, requested_volume: int) -> int:
-    """Hard deterministic volume ceiling per zone (protects children and speakers)."""
-    cap = SETTINGS.onkyo_max_volume
+@dataclass(frozen=True)
+class OnkyoControlResult:
+    ok: bool
+    action: str
+    zone_id: str
+    detail: str
+    applied_value: int | str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "action": self.action,
+            "zone_id": self.zone_id,
+            "detail": self.detail,
+            "applied_value": self.applied_value,
+        }
+
+
+def get_zone_definition(zone_id: str) -> ZoneDefinition | None:
     for d in DEFAULT_ZONES:
         if d.zone_id == zone_id:
-            cap = d.max_volume_cap
-            break
+            return d
+    return None
+
+
+def clamp_safe_volume(zone_id: str, requested_volume: int) -> int:
+    """Hard deterministic volume ceiling per zone (protects children and speakers)."""
+    zdef = get_zone_definition(zone_id)
+    cap = zdef.max_volume_cap if zdef is not None else SETTINGS.onkyo_max_volume
     return max(0, min(cap, int(requested_volume)))
 
 
 class OnkyoEiscpClient:
-    """Non-blocking L0 read-only eISCP probe client with short-TTL caching."""
+    """Non-blocking L0 read-only & parent-gated L1 eISCP client with Audio Ducking."""
 
     def __init__(
         self,
@@ -238,6 +261,7 @@ class OnkyoEiscpClient:
         self.port = port
         self.cache_ttl_s = cache_ttl_s
         self._cached: OnkyoSnapshot | None = None
+        self._pre_duck_volume: int | None = None
 
     def _probe_sync(self) -> OnkyoSnapshot:
         zones = [
@@ -320,10 +344,127 @@ class OnkyoEiscpClient:
             snap.note = "局域网暂未响应"
         return snap
 
-    async def get_status(self, force: bool = False) -> OnkyoSnapshot:
+    async def get_status(self, force: bool = False, l1_enabled: bool = False) -> OnkyoSnapshot:
         now = time.time()
         if not force and self._cached is not None and (now - self._cached.checked_at) < self.cache_ttl_s:
+            self._cached.control_enabled = l1_enabled
             return self._cached
         snap = await asyncio.to_thread(self._probe_sync)
+        snap.control_enabled = l1_enabled
         self._cached = snap
         return snap
+
+    def _send_command_sync(self, command: str) -> list[str]:
+        with socket.create_connection((self.host, self.port), timeout=0.8) as tcp:
+            tcp.settimeout(0.45)
+            tcp.sendall(build_eiscp_packet(command, destination="1"))
+            try:
+                data = tcp.recv(4096)
+                return parse_eiscp_frames(data)
+            except socket.timeout:
+                return []
+
+    async def execute_l1(
+        self,
+        action: str,
+        *,
+        zone_id: str = "main",
+        value: int | str | None = None,
+        l1_enabled: bool = False,
+        allow_unwired: bool = False,
+    ) -> OnkyoControlResult:
+        """Execute a reversible L1 command only when explicitly authorized by parent controls."""
+        if not l1_enabled:
+            return OnkyoControlResult(
+                ok=False,
+                action=action,
+                zone_id=zone_id,
+                detail="L1 控制未开启，请在家长面板打开“允许控制客厅功放”开关。",
+            )
+
+        zdef = get_zone_definition(zone_id)
+        if zdef is None:
+            return OnkyoControlResult(ok=False, action=action, zone_id=zone_id, detail=f"未知分区: {zone_id}")
+        if not zdef.wired and not allow_unwired:
+            return OnkyoControlResult(
+                ok=False,
+                action=action,
+                zone_id=zone_id,
+                detail=f"{zdef.room_name}（{zone_id}）音箱尚未接线，已拦截控制指令。",
+            )
+
+        cmd = ""
+        applied: int | str | None = None
+        if action == "mute":
+            cmd, applied = f"{zdef.mute_prefix}01", "muted"
+        elif action == "unmute":
+            cmd, applied = f"{zdef.mute_prefix}00", "unmuted"
+        elif action == "power_on":
+            cmd, applied = f"{zdef.pwr_prefix}01", "on"
+        elif action == "power_standby":
+            cmd, applied = f"{zdef.pwr_prefix}00", "standby"
+        elif action == "set_volume":
+            if value is None:
+                return OnkyoControlResult(ok=False, action=action, zone_id=zone_id, detail="缺少目标音量值")
+            safe_vol = clamp_safe_volume(zone_id, int(value))
+            cmd, applied = f"{zdef.vol_prefix}{safe_vol:02X}", safe_vol
+        elif action in ("volume_up", "volume_down"):
+            snap = await self.get_status(force=True, l1_enabled=True)
+            zstate = next((z for z in snap.zones if z.zone_id == zone_id), None)
+            if zstate is None or zstate.power != "on":
+                return OnkyoControlResult(
+                    ok=False,
+                    action=action,
+                    zone_id=zone_id,
+                    detail=f"{zdef.room_name}功放当前未开机，无需调音量。",
+                )
+            delta = int(value) if value is not None else (4 if action == "volume_up" else -4)
+            base_vol = zstate.volume if zstate.volume is not None else 25
+            safe_vol = clamp_safe_volume(zone_id, base_vol + delta)
+            cmd, applied = f"{zdef.vol_prefix}{safe_vol:02X}", safe_vol
+        elif action == "select_source":
+            code = str(value or "").upper()
+            if code not in INPUT_LABELS:
+                return OnkyoControlResult(ok=False, action=action, zone_id=zone_id, detail=f"不支持的信源代码: {code}")
+            cmd, applied = f"{zdef.src_prefix}{code}", INPUT_LABELS[code]
+        else:
+            return OnkyoControlResult(ok=False, action=action, zone_id=zone_id, detail=f"不支持的 L1 动作: {action}")
+
+        try:
+            await asyncio.to_thread(self._send_command_sync, cmd)
+            self._cached = None  # Invalidate cached snapshot after mutation
+            return OnkyoControlResult(
+                ok=True,
+                action=action,
+                zone_id=zone_id,
+                detail=f"{zdef.room_name}已执行 {action} ({applied})",
+                applied_value=applied,
+            )
+        except Exception as exc:
+            return OnkyoControlResult(ok=False, action=action, zone_id=zone_id, detail=f"发送失败: {exc}")
+
+    async def duck_living_room(self, *, l1_enabled: bool = False, drop_steps: int = 8) -> bool:
+        """Temporarily lower Living Room AVR volume while Xiaoshu talks (only if playing & authorized)."""
+        if not l1_enabled or self._pre_duck_volume is not None:
+            return False
+        snap = await self.get_status(force=False, l1_enabled=True)
+        main = snap.zones[0] if snap.zones else None
+        if main is None or main.power != "on" or main.muted or main.volume is None or main.volume <= 12:
+            return False
+        ducked = max(10, main.volume - drop_steps)
+        res = await self.execute_l1("set_volume", zone_id="main", value=ducked, l1_enabled=True)
+        if res.ok:
+            self._pre_duck_volume = main.volume
+            return True
+        return False
+
+    async def restore_living_room(self, *, l1_enabled: bool = False) -> bool:
+        """Restore Living Room AVR volume after Xiaoshu finishes speaking."""
+        if self._pre_duck_volume is None:
+            return False
+        orig = self._pre_duck_volume
+        self._pre_duck_volume = None
+        if not l1_enabled:
+            return False
+        res = await self.execute_l1("set_volume", zone_id="main", value=orig, l1_enabled=True)
+        return res.ok

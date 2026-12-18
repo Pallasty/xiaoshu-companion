@@ -37,12 +37,16 @@ class ParentControls:
 
     cloud_mode: str = "hybrid"  # "hybrid" (MI50 + cloud) | "offline" (local MI50 only)
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
+    onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
+    onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "cloud_mode": self.cloud_mode,
             "vision_cloud_consent": self.vision_cloud_consent,
+            "onkyo_l1_enabled": self.onkyo_l1_enabled,
+            "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
             "cloud_turn_budget": self.cloud_turn_budget,
         }
 
@@ -183,8 +187,24 @@ async def healthz():
 @app.get("/api/home/onkyo")
 async def home_onkyo_status(refresh: bool = False):
     """L0 read-only status for Onkyo PR-RZ5100 multi-zone AVR (Living Room / Kitchen / Study)."""
-    snap = await RUNTIME.onkyo.get_status(force=refresh)
+    snap = await RUNTIME.onkyo.get_status(force=refresh, l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
     return JSONResponse(snap.to_dict())
+
+
+@app.post("/api/home/onkyo/control")
+async def home_onkyo_control(payload: dict[str, Any] = Body(...)):
+    """Parent-gated L1 reversible control for Onkyo PR-RZ5100 (hard volume cap enforced)."""
+    action = str(payload.get("action") or "").strip()
+    zone_id = str(payload.get("zone_id") or "main").strip()
+    value = payload.get("value")
+    res = await RUNTIME.onkyo.execute_l1(
+        action,
+        zone_id=zone_id,
+        value=value,
+        l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+    )
+    status_code = 200 if res.ok else 403 if not RUNTIME.controls.onkyo_l1_enabled else 400
+    return JSONResponse(res.to_dict(), status_code=status_code)
 
 
 @app.get("/api/parent/status")
@@ -192,7 +212,7 @@ async def parent_status():
     """Read-only parent dashboard data: controls, runtime meter, Onkyo zones, and turn summaries."""
     fast_ok = await RUNTIME.router.check_fast_llm_health()
     ab = await RUNTIME.ab.get_status()
-    onkyo = await RUNTIME.onkyo.get_status()
+    onkyo = await RUNTIME.onkyo.get_status(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
     return JSONResponse(
         {
             "uptime_s": int(time.time() - RUNTIME.started_at),
@@ -231,6 +251,10 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
         RUNTIME.controls.cloud_mode = mode
     if "vision_cloud_consent" in payload:
         RUNTIME.controls.vision_cloud_consent = bool(payload["vision_cloud_consent"])
+    if "onkyo_l1_enabled" in payload:
+        RUNTIME.controls.onkyo_l1_enabled = bool(payload["onkyo_l1_enabled"])
+    if "onkyo_ducking_enabled" in payload:
+        RUNTIME.controls.onkyo_ducking_enabled = bool(payload["onkyo_ducking_enabled"])
     if "cloud_turn_budget" in payload:
         try:
             budget = int(payload["cloud_turn_budget"])
@@ -305,8 +329,11 @@ async def _handle_turn(
     t_turn_start = time.perf_counter()
     asr_ms = 0
     child_text = (raw_text or "").strip()
+    ducked = False
 
     try:
+        if RUNTIME.controls.onkyo_l1_enabled and RUNTIME.controls.onkyo_ducking_enabled:
+            ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
         if audio_bytes is not None:
             session.state = "thinking"
             await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
@@ -403,6 +430,27 @@ async def _handle_turn(
                     ws,
                     {"type": "client_control", "action": "volume", "delta": instant.delta, "turn_id": turn_id},
                 )
+            elif instant.action.startswith("onkyo_"):
+                action_map = {
+                    "onkyo_mute": ("mute", None),
+                    "onkyo_unmute": ("unmute", None),
+                    "onkyo_vol_down": ("volume_down", int(instant.delta)),
+                    "onkyo_vol_up": ("volume_up", int(instant.delta)),
+                }
+                l1_act, l1_val = action_map[instant.action]
+                res = await RUNTIME.onkyo.execute_l1(
+                    l1_act,
+                    zone_id="main",
+                    value=l1_val,
+                    l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+                )
+                if not res.ok:
+                    reply_text = (
+                        "客厅功放控制还没开启哦，请爸爸妈妈在家长面板打开开关！"
+                        if not RUNTIME.controls.onkyo_l1_enabled
+                        else f"客厅功放暂时没响应：{res.detail}"
+                    )
+                    emotion = "gentle"
 
             await _send_json(
                 ws,
@@ -561,6 +609,9 @@ async def _handle_turn(
             session.state = "idle"
             await _send_json(ws, {"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+    finally:
+        if ducked:
+            await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
 
 
 def _append_history(session: SessionRecord, user_text: str, assistant_text: str) -> None:

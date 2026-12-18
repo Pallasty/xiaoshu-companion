@@ -79,8 +79,10 @@ class RouteDecision:
 
 
 def extract_json_object(raw: str) -> dict[str, Any] | None:
-    """Extract the first JSON object from model output, tolerating fenced markdown."""
-    cleaned = raw.strip()
+    """Extract the first JSON object from model output, tolerating think tags & fenced markdown."""
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw).strip()
+    if cleaned.startswith("<think>"):
+        cleaned = cleaned.split("\n", 1)[-1].strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -240,6 +242,7 @@ class CognitiveRouter:
             "messages": messages,
             "temperature": 0.35,
             "max_tokens": 220,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         try:
             async with httpx.AsyncClient(timeout=SETTINGS.fast_llm_timeout_s) as client:
