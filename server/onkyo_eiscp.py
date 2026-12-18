@@ -241,8 +241,16 @@ def get_zone_definition(zone_id: str) -> ZoneDefinition | None:
     return None
 
 
-def clamp_safe_volume(zone_id: str, requested_volume: int) -> int:
-    """Hard deterministic volume ceiling per zone (protects children and speakers)."""
+def clamp_safe_volume(
+    zone_id: str,
+    requested_volume: int,
+    *,
+    enforce_cap: bool | None = None,
+) -> int:
+    """Clamp volume to protocol range (0-100), or to calibrated per-zone ceiling when enabled."""
+    use_cap = SETTINGS.onkyo_volume_cap_enabled if enforce_cap is None else enforce_cap
+    if not use_cap:
+        return max(0, min(100, int(requested_volume)))
     zdef = get_zone_definition(zone_id)
     cap = zdef.max_volume_cap if zdef is not None else SETTINGS.onkyo_max_volume
     return max(0, min(cap, int(requested_volume)))

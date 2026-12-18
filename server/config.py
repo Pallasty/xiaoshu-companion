@@ -87,6 +87,8 @@ class Settings:
     onkyo_host: str = os.environ.get("XIAOSHU_ONKYO_HOST", "192.168.1.20")
     onkyo_port: int = int(os.environ.get("XIAOSHU_ONKYO_PORT", "60128"))
     onkyo_max_volume: int = int(os.environ.get("XIAOSHU_ONKYO_MAX_VOLUME", "45"))
+    # Disabled until real room loudness calibration is completed.
+    onkyo_volume_cap_enabled: bool = os.environ.get("XIAOSHU_ONKYO_VOLUME_CAP_ENABLED", "0") == "1"
 
     # Runtime storage
     runtime_dir: Path = Path(

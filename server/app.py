@@ -480,7 +480,12 @@ async def _handle_turn(
         # 2. Local MI50 fast path decision.
         session.state = "thinking"
         await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
-        turn_in = TurnInput(text=child_text, history=list(session.history))
+        turn_in = TurnInput(
+            text=child_text,
+            history=list(session.history),
+            onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+            onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
+        )
         fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if session.turn_seq != turn_id:

@@ -247,8 +247,9 @@ def test_onkyo_eiscp_parsing_zones_and_volume_cap():
     assert zones[1].power == "standby"
     assert zones[2].power == "on"
 
-    # Hard volume ceilings protect Study (child zone) and speakers
-    assert clamp_safe_volume("zone3", 99) <= 35
+    # By default (before loudness calibration), protocol range 0-100 applies; calibrated cap clamps cleanly
+    assert clamp_safe_volume("zone3", 60) == 60
+    assert clamp_safe_volume("zone3", 99, enforce_cap=True) <= 35
     assert clamp_safe_volume("main", -5) == 0
 
 
@@ -291,10 +292,10 @@ def test_onkyo_l1_guards_and_ducking():
     r_unwired = asyncio.run(avr.execute_l1("mute", zone_id="zone2", l1_enabled=True))
     assert r_unwired.ok is False and len(sent) == 0
 
-    # 3. Hard volume cap clamps 99 -> 45 (0x2D)
-    r_vol = asyncio.run(avr.execute_l1("set_volume", zone_id="main", value=99, l1_enabled=True))
-    assert r_vol.ok is True and r_vol.applied_value == 45
-    assert sent[-1] == "MVL2D"
+    # 3. Default uncalibrated mode allows 0-100 (clamps 120 -> 100 = 0x64)
+    r_vol = asyncio.run(avr.execute_l1("set_volume", zone_id="main", value=120, l1_enabled=True))
+    assert r_vol.ok is True and r_vol.applied_value == 100
+    assert sent[-1] == "MVL64"
 
     # 4. Audio Ducking lowers playing Living Room volume by 8 steps and restores cleanly
     playing_snap = OnkyoSnapshot(

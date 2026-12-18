@@ -58,6 +58,9 @@ class TurnInput:
     history: list[dict[str, str]] = field(default_factory=list)
     # Reserved for Stage 2 on-demand camera frames (local VLM + codex exec -i).
     image_paths: list[str] = field(default_factory=list)
+    # Runtime home-hub capability hints injected into system prompt so Xiaoshu answers accurately.
+    onkyo_l1_enabled: bool = False
+    onkyo_volume_cap_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -229,7 +232,19 @@ class CognitiveRouter:
 
     async def fast_decide(self, turn: TurnInput) -> RouteDecision:
         t0 = time.perf_counter()
-        messages: list[dict[str, str]] = [{"role": "system", "content": FAST_SYSTEM_PROMPT}]
+        avr_state = (
+            "已授权开启（可直接响应‘客厅静音’、‘客厅取消静音’、‘客厅声音小一点/大一点’等免模型即时指令）"
+            if turn.onkyo_l1_enabled
+            else "当前未开启家长授权开关（仅只读感知状态；如果被问到能否控制客厅功放，请告诉对方已连上客厅安桥 PR-RZ5100 功放，但需爸爸妈妈在家长面板开启功放控制开关后再控制）"
+        )
+        cap_note = "已开启音量上限保护" if turn.onkyo_volume_cap_enabled else "暂未启用音量上限限制（待后续实际响度校准）"
+        sys_prompt = (
+            f"{FAST_SYSTEM_PROMPT}\n\n"
+            f"当前家庭中枢能力状态：\n"
+            f"- 客厅安桥 PR-RZ5100 功放：{avr_state}；{cap_note}。\n"
+            f"- 厨房（2区）和书房（3区）音箱尚未接线，暂不可控。"
+        )
+        messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
         for item in turn.history[-6:]:
             role = item.get("role", "user")
             content = item.get("content", "")

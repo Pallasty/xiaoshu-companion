@@ -1,14 +1,14 @@
 :root {
-  --bg-top: #ecfaf0;
-  --bg-bottom: #dff3ff;
-  --ink: #1e3529;
-  --muted: #547161;
+  --bg-top: #f5eeff;
+  --bg-bottom: #e3f2ff;
+  --ink: #2b2342;
+  --muted: #655980;
   --green: #2f9e66;
   --green-dark: #237c4f;
   --red: #e04848;
   --red-dark: #b93131;
   --card: rgba(255, 255, 255, 0.92);
-  --shadow: 0 10px 28px rgba(30, 53, 41, 0.10);
+  --shadow: 0 10px 28px rgba(72, 50, 118, 0.12);
 }
 
 * {
@@ -108,39 +108,71 @@ html, body {
 
 .halo {
   position: absolute;
-  width: 220px;
-  height: 220px;
+  width: 248px;
+  height: 248px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(82, 196, 130, 0.25) 0%, rgba(82, 196, 130, 0) 72%);
+  background: radial-gradient(circle, rgba(227, 202, 255, 0.62) 0%, rgba(227, 202, 255, 0) 72%);
   transition: transform 0.25s ease, background 0.25s ease;
 }
 
-.xiaoshu-svg {
-  width: min(56vw, 230px);
-  height: min(56vw, 230px);
+.linglian-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   z-index: 1;
-  transition: transform 0.25s ease;
 }
 
-/* Avatar states */
-body[data-state="idle"] .xiaoshu-svg {
+.linglian-avatar {
+  width: min(58vw, 240px);
+  height: min(58vw, 240px);
+  object-fit: contain;
+  filter: drop-shadow(0 12px 20px rgba(96, 65, 160, 0.22));
+  transform-origin: center 80%;
+  transition: transform 0.25s ease, opacity 0.25s ease;
+  user-select: none;
+  pointer-events: none;
+}
+
+.sparkle {
+  position: absolute;
+  color: #f5b942;
+  font-size: 20px;
+  opacity: 0;
+  pointer-events: none;
+  text-shadow: 0 0 8px rgba(255, 214, 102, 0.9);
+}
+.sparkle.s1 { top: 14px; left: 8px; font-size: 18px; }
+.sparkle.s2 { top: 4px; right: 16px; font-size: 22px; }
+.sparkle.s3 { bottom: 36px; right: 4px; font-size: 16px; }
+
+/* Avatar states (inspired by Xidengpu Linglian long-hair sway & starlight shimmer) */
+body[data-state="idle"] .linglian-avatar {
   animation: breathe 3.4s ease-in-out infinite;
 }
 body[data-state="listening"] .halo {
-  background: radial-gradient(circle, rgba(34, 197, 94, 0.42) 0%, rgba(34, 197, 94, 0) 72%);
+  background: radial-gradient(circle, rgba(167, 233, 255, 0.68) 0%, rgba(227, 202, 255, 0) 74%);
   animation: pulse 1.2s ease-in-out infinite;
 }
-body[data-state="thinking"] .xiaoshu-svg {
+body[data-state="listening"] .linglian-avatar {
+  transform: scale(1.03);
+}
+body[data-state="thinking"] .linglian-avatar {
   animation: sway 1.6s ease-in-out infinite;
 }
 body[data-state="thinking"] .halo {
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.34) 0%, rgba(59, 130, 246, 0) 72%);
+  background: radial-gradient(circle, rgba(180, 160, 255, 0.58) 0%, rgba(180, 160, 255, 0) 72%);
 }
-body[data-state="speaking"] .xiaoshu-svg {
-  animation: bounceSpeak 0.55s ease-in-out infinite;
+body[data-state="speaking"] .linglian-avatar {
+  animation: bounceSpeak 0.65s ease-in-out infinite;
 }
-body[data-state="stopped"] .xiaoshu-svg {
-  opacity: 0.78;
+body[data-state="speaking"] .sparkle {
+  animation: twinkle 1.2s ease-in-out infinite;
+}
+body[data-state="speaking"] .sparkle.s2 { animation-delay: 0.35s; }
+body[data-state="speaking"] .sparkle.s3 { animation-delay: 0.7s; }
+body[data-state="stopped"] .linglian-avatar {
+  opacity: 0.75;
 }
 
 .state-label {
@@ -316,6 +348,11 @@ body[data-state="stopped"] .xiaoshu-svg {
   50% { transform: rotate(2.5deg); }
 }
 @keyframes bounceSpeak {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.04) translateY(-3px); }
+  0%, 100% { transform: scale(1) skewX(0deg); }
+  25% { transform: scale(0.98, 1.04) translateY(-4px) skewX(3deg); }
+  75% { transform: scale(1.02, 0.99) translateY(-2px) skewX(-3deg); }
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.15; transform: scale(0.75) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.2) rotate(22deg); }
 }

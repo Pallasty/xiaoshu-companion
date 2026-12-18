@@ -5,7 +5,6 @@
   const connText = document.getElementById("connText");
   const routeBadge = document.getElementById("routeBadge");
   const stateLabel = document.getElementById("stateLabel");
-  const mouthPath = document.getElementById("mouthPath");
   const vuFill = document.getElementById("vuFill");
   const userBubble = document.getElementById("userBubble");
   const botBubble = document.getElementById("botBubble");
@@ -67,19 +66,8 @@
 
   function setVisualState(state, emotion = "happy") {
     document.body.dataset.state = state;
+    document.body.dataset.emotion = emotion;
     stateLabel.textContent = STATE_TEXT[state] || STATE_TEXT.idle;
-
-    if (state === "speaking") {
-      mouthPath.setAttribute("d", "M116 138 Q130 158 144 138 Q130 144 116 138");
-    } else if (state === "thinking" || emotion === "thinking") {
-      mouthPath.setAttribute("d", "M120 144 Q130 141 140 144");
-    } else if (state === "listening" || emotion === "curious") {
-      mouthPath.setAttribute("d", "M122 142 Q130 149 138 142");
-    } else if (emotion === "excited") {
-      mouthPath.setAttribute("d", "M110 137 Q130 158 150 137");
-    } else {
-      mouthPath.setAttribute("d", "M114 140 Q130 152 146 140");
-    }
   }
 
   function renderCard(card) {

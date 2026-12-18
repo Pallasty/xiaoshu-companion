@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#2f9e66" />
+  <meta name="theme-color" content="#9d7ae6" />
   <link rel="manifest" href="/manifest.json" />
-  <title>小树小伙伴</title>
+  <title>小树 · 铃帘小伙伴</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -21,36 +21,14 @@
       </div>
     </header>
 
-    <section class="avatar-zone" id="avatarZone" aria-label="小树形象，点击可打断">
+    <section class="avatar-zone" id="avatarZone" aria-label="小树（铃帘形象），点击可打断">
       <div class="halo" id="avatarHalo"></div>
-      <svg class="xiaoshu-svg" id="xiaoshuSvg" viewBox="0 0 260 260" role="img" aria-label="小树具身形象">
-        <!-- Soft sprout & canopy -->
-        <g class="canopy">
-          <ellipse cx="130" cy="112" rx="82" ry="74" fill="#52c482" />
-          <circle cx="82" cy="88" r="42" fill="#6ad496" />
-          <circle cx="176" cy="92" r="40" fill="#46b576" />
-          <circle cx="130" cy="60" r="44" fill="#77df9f" />
-          <!-- Top sprout leaf -->
-          <path class="sprout" d="M130 28 C126 10, 148 4, 154 18 C146 28, 136 28, 130 28 Z" fill="#a8f0b8" />
-          <path class="sprout" d="M130 28 C126 14, 108 12, 106 24 C114 32, 124 30, 130 28 Z" fill="#8ce5a4" />
-        </g>
-        <!-- Trunk / body -->
-        <path d="M108 176 Q130 184 152 176 L158 232 Q130 242 102 232 Z" fill="#b98052" />
-        <!-- Face plate -->
-        <ellipse cx="130" cy="126" rx="58" ry="44" fill="#fffdf6" opacity="0.95" />
-        <!-- Cheeks -->
-        <ellipse class="cheek" cx="92" cy="136" rx="9" ry="5.5" fill="#ffb7b2" />
-        <ellipse class="cheek" cx="168" cy="136" rx="9" ry="5.5" fill="#ffb7b2" />
-        <!-- Eyes -->
-        <g class="eyes" id="eyesGroup">
-          <circle class="eye left-eye" cx="107" cy="120" r="8.5" fill="#24382c" />
-          <circle class="eye right-eye" cx="153" cy="120" r="8.5" fill="#24382c" />
-          <circle cx="110" cy="117" r="2.8" fill="#ffffff" />
-          <circle cx="156" cy="117" r="2.8" fill="#ffffff" />
-        </g>
-        <!-- Mouth -->
-        <path id="mouthPath" class="mouth" d="M114 140 Q130 152 146 140" fill="none" stroke="#24382c" stroke-width="4.5" stroke-linecap="round" />
-      </svg>
+      <div class="linglian-stage">
+        <span class="sparkle s1" aria-hidden="true">✦</span>
+        <span class="sparkle s2" aria-hidden="true">✧</span>
+        <span class="sparkle s3" aria-hidden="true">✦</span>
+        <img class="linglian-avatar" id="linglianAvatar" src="/static/linglian.png" alt="小树 · 铃帘形象" />
+      </div>
       <div class="state-label" id="stateLabel">点下面按钮和我说话吧！</div>
       <div class="vu-bar"><div class="vu-fill" id="vuFill"></div></div>
     </section>
