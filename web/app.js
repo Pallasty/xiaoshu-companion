@@ -875,7 +875,16 @@
           }
           break;
         }
+        case "partial_transcript": {
+          partialAsrInFlight = false;
+          if (recording && msg.text) {
+            userBubble.textContent = `我：${msg.text}…`;
+            userBubble.classList.remove("hidden");
+          }
+          break;
+        }
         case "transcript": {
+          partialAsrInFlight = false;
           if (msg.text) {
             userBubble.textContent = `我：${msg.text}`;
             userBubble.classList.remove("hidden");
@@ -1016,6 +1025,42 @@
     return btoa(binary);
   }
 
+  let partialAsrTimer = null;
+  let partialAsrInFlight = false;
+  let lastPartialChunks = 0;
+
+  function stopPartialAsrLoop() {
+    if (partialAsrTimer) {
+      clearInterval(partialAsrTimer);
+      partialAsrTimer = null;
+    }
+    partialAsrInFlight = false;
+    lastPartialChunks = 0;
+  }
+
+  function startPartialAsrLoop() {
+    stopPartialAsrLoop();
+    partialAsrTimer = setInterval(() => {
+      if (!recording || !speechDetected || partialAsrInFlight) return;
+      if (pcmChunks.length <= lastPartialChunks || pcmChunks.length < 4) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      lastPartialChunks = pcmChunks.length;
+      let totalLen = 0;
+      pcmChunks.forEach((c) => { totalLen += c.length; });
+      const merged = new Float32Array(totalLen);
+      let off = 0;
+      pcmChunks.forEach((c) => { merged.set(c, off); off += c.length; });
+      const wavBytes = encodeWav16k(downsampleTo16k(merged, inputSampleRate));
+      if (wavBytes.length > 900000) return;
+      partialAsrInFlight = true;
+      sendJson({
+        type: "audio_partial",
+        audio_b64: uint8ToBase64(wavBytes),
+        mime_type: "audio/wav",
+      });
+    }, 1200);
+  }
+
   async function startRecording() {
     if (recording) return;
     unlockPlaybackAudio();
@@ -1089,11 +1134,13 @@
 
     sourceNode.connect(procNode);
     procNode.connect(audioCtx.destination);
+    startPartialAsrLoop();
   }
 
   function stopRecording(sendAudio) {
     if (!recording) return;
     recording = false;
+    stopPartialAsrLoop();
     vuFill.style.width = "0%";
     talkBtn.classList.remove("recording");
     talkIcon.textContent = "🎤";

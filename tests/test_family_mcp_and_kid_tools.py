@@ -163,3 +163,33 @@ def test_family_mcp_server_protocol_and_ab_op_log(tmp_path: Path) -> None:
         assert len(ab.logs) == 2
 
     asyncio.run(_run())
+
+
+def test_websocket_audio_partial_returns_partial_transcript() -> None:
+    import base64
+    from unittest.mock import AsyncMock, patch
+    from fastapi.testclient import TestClient
+    from server.app import RUNTIME, app
+    from server.asr import TranscriptResult
+
+    with (
+        patch.object(
+            RUNTIME.asr,
+            "transcribe",
+            new=AsyncMock(return_value=TranscriptResult(text="明天天气", duration_s=1.1, elapsed_ms=95)),
+        ),
+        TestClient(app) as client,
+    ):
+        with client.websocket_connect("/ws/companion") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            ws.send_json(
+                {
+                    "type": "audio_partial",
+                    "audio_b64": base64.b64encode(b"RIFF0000WAVE").decode("ascii"),
+                    "mime_type": "audio/wav",
+                }
+            )
+            msg = ws.receive_json()
+            assert msg["type"] == "partial_transcript"
+            assert msg["text"] == "明天天气"
