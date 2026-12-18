@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -264,11 +265,14 @@ def parse_cloud_decision(
 def prepare_isolated_codex_home(
     isolated_home: Path | None = None,
     user_codex_home: Path | None = None,
+    *,
+    enable_family_mcp: bool = False,
 ) -> Path:
     """Create an isolated CODEX_HOME without user MCP servers or write permissions.
 
     Symlinks only auth files (`auth.json`, `.credentials.json`) from `~/.codex` so login
-    continues to work while `~/.codex/config.toml` (and its MCP servers) is never inherited.
+    continues to work while `~/.codex/config.toml` (and its developer MCP servers) is never inherited.
+    When `enable_family_mcp=True`, mounts ONLY Xiaoshu's restricted read-only family MCP.
     """
     target = isolated_home or SETTINGS.codex_isolated_home
     target.mkdir(parents=True, exist_ok=True)
@@ -278,10 +282,23 @@ def prepare_isolated_codex_home(
         pass
 
     cfg_path = target / "config.toml"
-    minimal_cfg = (
-        "# Isolated Codex home for Xiaoshu Companion (no inherited MCP servers)\n"
-        'sandbox_mode = "read-only"\n'
-    )
+    lines = [
+        "# Isolated Codex home for Xiaoshu Companion (no inherited user MCP servers)",
+        'sandbox_mode = "read-only"',
+    ]
+    if enable_family_mcp:
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        py_bin = sys.executable
+        lines.extend(
+            [
+                "",
+                "[mcp_servers.xiaoshu_family]",
+                f'command = "{py_bin}"',
+                'args = ["-m", "server.family_mcp"]',
+                f'cwd = "{repo_root}"',
+            ]
+        )
+    minimal_cfg = "\n".join(lines) + "\n"
     if not cfg_path.exists() or cfg_path.read_text(encoding="utf-8", errors="ignore") != minimal_cfg:
         cfg_path.write_text(minimal_cfg, encoding="utf-8")
 
@@ -449,7 +466,9 @@ class CognitiveRouter:
             else "（暂无与本轮相关的长期记忆）"
         )
         lookup_note = (
-            "运行沙盒说明：当前后端为隔离的只读 Codex Exec，不提供外部工具或个人 MCP 访问；请基于已有知识与本轮上下文回答。"
+            f"受限家庭 MCP 工具已挂载（xiaoshu_family）：可按需调用 ab_memory_search / weather_forecast / story_bookmark / kid_encyclopedia / github_read / home_status / propose_action，最多 {max(1, turn.max_lookup_steps)} 轮；严禁编造实时信息。"
+            if turn.allow_external_lookup
+            else "运行沙盒说明：当前未开启外部工具查询，请仅基于已有知识与本轮上下文回答。"
         )
 
         game_block = format_game_context_prompt(turn.game_context)
@@ -474,9 +493,14 @@ class CognitiveRouter:
 
         work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
         work_dir.mkdir(parents=True, exist_ok=True)
-        isolated_home = prepare_isolated_codex_home()
+        isolated_home = prepare_isolated_codex_home(enable_family_mcp=turn.allow_external_lookup)
         child_env = dict(os.environ)
         child_env["CODEX_HOME"] = str(isolated_home)
+        child_env["XIAOSHU_MCP_MEMBER_ID"] = turn.member_id
+        child_env["XIAOSHU_MCP_MEMBER_ROLE"] = turn.member_role
+        child_env["XIAOSHU_MCP_SESSION_ID"] = session_id
+        child_env["XIAOSHU_MCP_ONKYO_L1"] = "1" if turn.onkyo_l1_enabled else "0"
+        child_env["XIAOSHU_MCP_MAX_CALLS"] = str(max(1, turn.max_lookup_steps))
 
         ephemeral_paths: list[Path] = []
         cloud_image_paths: list[str] = []

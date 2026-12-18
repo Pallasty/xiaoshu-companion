@@ -271,6 +271,36 @@ CLOUD_AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "story_bookmark",
+            "description": "读取或保存当前小朋友的睡前故事书签（上次讲到哪一章、主角和情节进度），方便下次接着讲。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["get", "save"], "description": "get 读取上次进度，save 保存当前进度"},
+                    "title": {"type": "string", "description": "故事标题（save 时填写）"},
+                    "summary": {"type": "string", "description": "讲到哪里的简短摘要（save 时填写，不超过120字）"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kid_encyclopedia",
+            "description": "只读查询中文维基百科词条摘要，用于核实科学、自然、动物、天文、字词等知识，回答小朋友时请用通俗口语转述。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "要查询的中文词条名称（如：霸王龙、光合作用、瑞利散射）"},
+                },
+                "required": ["topic"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "propose_action",
             "description": "当需要新增家庭成员、修改偏好、写入重要家庭长期记忆或建议家庭设备操作时，提交待家长确认的提案（不会直接执行）。",
             "parameters": {
@@ -338,6 +368,10 @@ class HostToolExecutor:
             result, status = await self._tool_propose_action(args)
         elif name == "weather_forecast":
             result, status = await self._tool_weather_forecast(args)
+        elif name == "story_bookmark":
+            result, status = await self._tool_story_bookmark(args)
+        elif name == "kid_encyclopedia":
+            result, status = await self._tool_kid_encyclopedia(args)
         else:
             result = {"ok": False, "error": f"工具未在白名单内：{name}"}
             status = "rejected"
@@ -467,6 +501,51 @@ class HostToolExecutor:
             city_label=city or None,
         )
         return result, ("ok" if result.get("ok") else "error")
+
+    async def _tool_story_bookmark(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.store is None:
+            return {"ok": False, "error": "家庭数据库未初始化"}, "error"
+        action = str(args.get("action") or "get").strip().lower()
+        key = f"story_bookmark:{self.member_id}"
+        if action == "get":
+            raw = self.store.get_setting(key, "")
+            if not raw:
+                return {"ok": True, "has_bookmark": False, "message": "还没有保存过故事书签"}, "ok"
+            try:
+                data = json.loads(raw)
+                return {"ok": True, "has_bookmark": True, "bookmark": data}, "ok"
+            except Exception:
+                return {"ok": True, "has_bookmark": False}, "ok"
+        if action == "save":
+            title = str(args.get("title") or "").strip()[:48]
+            summary = str(args.get("summary") or "").strip()[:160]
+            if not title or not summary:
+                return {"ok": False, "error": "保存书签需要 title 和 summary"}, "rejected"
+            payload = {"title": title, "summary": summary, "updated_at": int(time.time())}
+            self.store.set_setting(key, json.dumps(payload, ensure_ascii=False))
+            return {"ok": True, "saved": payload}, "ok"
+        return {"ok": False, "error": f"不支持的 story_bookmark 动作：{action}"}, "rejected"
+
+    async def _tool_kid_encyclopedia(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        from urllib.parse import quote
+
+        topic = str(args.get("topic") or "").strip()[:60]
+        if not topic:
+            return {"ok": False, "error": "词条不能为空"}, "rejected"
+        url = f"https://zh.wikipedia.org/api/rest_v1/page/summary/{quote(topic)}"
+        headers = {"User-Agent": "xiaoshu-companion-readonly/1.0", "Accept": "application/json"}
+        try:
+            data = await self._http_get_json(url, headers)
+            extract = str(data.get("extract") or "").strip()[:500]
+            if not extract:
+                return {"ok": False, "error": f"未找到词条摘要：{topic}"}, "error"
+            return {
+                "ok": True,
+                "title": str(data.get("title") or topic),
+                "extract": extract,
+            }, "ok"
+        except Exception as exc:
+            return {"ok": False, "error": f"科普词条查询失败：{exc}"}, "error"
 
     async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if self.store is None:

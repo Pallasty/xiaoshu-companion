@@ -1136,9 +1136,6 @@ async def _handle_turn(
         RUNTIME.stats["cloud_routes"] += 1
         RUNTIME.meter.cloud_calls_used += 1
         active_backend = RUNTIME.controls.cloud_backend
-        if classify_tool_intent(child_text) is not None and active_backend == "codex_exec":
-            # Codex Exec runs without tools; tool-needing turns use the configured tool-capable backend.
-            active_backend = normalize_cloud_backend(SETTINGS.tool_intent_backend)
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
             store=RUNTIME.store,
@@ -1582,6 +1579,27 @@ async def companion_ws(ws: WebSocket):
                 session.active_task = asyncio.create_task(
                     _handle_turn(ws, session, tid, raw_text=text, vision_frames=frames)
                 )
+
+            elif mtype == "audio_partial":
+                # Freefall-inspired partial ASR preview while the child is still speaking (no LLM/TTS triggered).
+                b64 = str(msg.get("audio_b64") or "")
+                mime = str(msg.get("mime_type") or "audio/wav")
+                if not b64 or len(b64) > 2_000_000:
+                    continue
+                try:
+                    partial_bytes = base64.b64decode(b64)
+                    tr = await RUNTIME.asr.transcribe(partial_bytes, mime_type=mime)
+                    if tr.text.strip():
+                        await _send_json(
+                            ws,
+                            {
+                                "type": "partial_transcript",
+                                "text": tr.text.strip(),
+                                "elapsed_ms": tr.elapsed_ms,
+                            },
+                        )
+                except Exception:
+                    pass
 
             elif mtype == "audio_turn":
                 b64 = str(msg.get("audio_b64") or "")
