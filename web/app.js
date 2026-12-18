@@ -52,8 +52,8 @@
   let silenceMs = 0;
   let recordMs = 0;
 
-  const SILENCE_THRESHOLD = 0.018;
-  const SILENCE_LIMIT_MS = 950;
+  const SILENCE_THRESHOLD = 0.016;
+  const SILENCE_LIMIT_MS = 1150;
   const MAX_RECORD_MS = 18000;
 
   const STATE_TEXT = {

@@ -318,3 +318,20 @@ def test_onkyo_l1_guards_and_ducking():
     client = TestClient(app)
     resp = client.post("/api/home/onkyo/control", json={"action": "mute", "zone_id": "main"})
     assert resp.status_code == 403
+
+
+def test_asr_audio_normalization_and_tag_cleanup():
+    import numpy as np
+    from server.asr import clean_tag, normalize_audio_samples
+
+    assert clean_tag("<|HAPPY|>") == "happy"
+    assert clean_tag("<|zh|>") == "zh"
+
+    # Quiet far-field speech gets boosted cleanly; near-silence stays unamplified
+    quiet = np.array([0.05, -0.05, 0.08, -0.08], dtype=np.float32)
+    boosted = normalize_audio_samples(quiet)
+    assert float(np.max(np.abs(boosted))) > 0.4
+
+    silence = np.array([0.001, -0.001, 0.002, -0.002], dtype=np.float32)
+    untouched = normalize_audio_samples(silence)
+    assert float(np.max(np.abs(untouched))) < 0.005

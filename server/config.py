@@ -47,8 +47,22 @@ class Settings:
     cloud_http_api_key_env: str = os.environ.get("XIAOSHU_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")
     cloud_turn_budget: int = int(os.environ.get("XIAOSHU_CLOUD_TURN_BUDGET", "50"))
 
-    # Local ASR (faster-whisper CPU int8: base for <600ms latency, set small for noisier rooms)
-    whisper_model: str = os.environ.get("XIAOSHU_WHISPER_MODEL", "base")
+    # Local ASR (SenseVoiceSmall ONNX int8 by default for Mandarin accuracy; faster-whisper fallback)
+    asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "sensevoice")
+    sensevoice_model: Path = Path(
+        os.environ.get(
+            "XIAOSHU_SENSEVOICE_MODEL",
+            "/4TNVMe3/xiaoshu-companion-runtime/models/sensevoice/model.int8.onnx",
+        )
+    )
+    sensevoice_tokens: Path = Path(
+        os.environ.get(
+            "XIAOSHU_SENSEVOICE_TOKENS",
+            "/4TNVMe3/xiaoshu-companion-runtime/models/sensevoice/tokens.txt",
+        )
+    )
+    sensevoice_threads: int = int(os.environ.get("XIAOSHU_SENSEVOICE_THREADS", "4"))
+    whisper_model: str = os.environ.get("XIAOSHU_WHISPER_MODEL", "small")
     whisper_dir: Path = Path(
         os.environ.get(
             "XIAOSHU_WHISPER_DIR",
