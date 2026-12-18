@@ -186,6 +186,12 @@ class HouseholdStore:
 
                 CREATE INDEX IF NOT EXISTS idx_agent_ops_member_created
                     ON agent_ops (member_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
                 """
             )
             # Idempotent migration: add per-member TTS voice + embodied avatar columns if missing.
@@ -743,3 +749,36 @@ class HouseholdStore:
             }
             for r in rows
         ]
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (key, value, now),
+            )
+
+    def get_home_location(self) -> tuple[str, float | None, float | None]:
+        city = self.get_setting("home_city", "").strip()
+        lat_raw = self.get_setting("home_lat", "").strip()
+        lon_raw = self.get_setting("home_lon", "").strip()
+        try:
+            lat = float(lat_raw) if lat_raw else None
+            lon = float(lon_raw) if lon_raw else None
+        except ValueError:
+            return city, None, None
+        return city, lat, lon
+
+    def set_home_location(self, city: str, lat: float, lon: float) -> None:
+        self.set_setting("home_city", city.strip()[:40])
+        self.set_setting("home_lat", f"{float(lat):.4f}")
+        self.set_setting("home_lon", f"{float(lon):.4f}")

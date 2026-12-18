@@ -13,6 +13,7 @@ import httpx
 from .config import SETTINGS
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
 _WEATHER_CODES = {
     0: "晴",
@@ -103,3 +104,41 @@ async def fetch_weather_forecast(
         }
     except (IndexError, TypeError):
         return {"ok": False, "error": "天气数据格式异常"}
+
+
+async def geocode_city(
+    city: str,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Resolve a city name to (city_label, lat, lon) via Open-Meteo Geocoding (free, no key)."""
+    clean = (city or "").strip()[:40]
+    if not clean:
+        return {"ok": False, "error": "城市名不能为空"}
+    params = {"name": clean, "count": 1, "language": "zh", "format": "json"}
+    try:
+        if http_client is not None:
+            resp = await http_client.get(OPEN_METEO_GEOCODE_URL, params=params)
+        else:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+                resp = await client.get(OPEN_METEO_GEOCODE_URL, params=params)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        return {"ok": False, "error": f"城市解析服务暂不可用：{exc}"}
+
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, list) or not results:
+        return {"ok": False, "error": f"未找到城市：{clean}"}
+    top = results[0]
+    try:
+        return {
+            "ok": True,
+            "city": str(top.get("name") or clean),
+            "admin1": str(top.get("admin1") or ""),
+            "country": str(top.get("country") or ""),
+            "lat": float(top["latitude"]),
+            "lon": float(top["longitude"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        return {"ok": False, "error": "城市坐标格式异常"}

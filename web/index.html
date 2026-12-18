@@ -159,6 +159,11 @@
               <option value="grok_http">xAI Grok API（备用+Agent）</option>
             </select>
           </div>
+          <form class="member-add-form" id="homeLocationForm">
+            <input id="homeCityInput" type="text" placeholder="天气城市（如：上海 / 北京 / 深圳，仅本机保存）" maxlength="32" autocomplete="off" />
+            <button type="submit">保存城市</button>
+            <span class="meta-line" id="homeCityStatus">天气城市：未设置</span>
+          </form>
           <div class="drawer-row">
             <label class="mode-check">
               <input type="checkbox" id="autoStopVad" checked />

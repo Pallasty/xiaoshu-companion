@@ -456,7 +456,16 @@ class HostToolExecutor:
         when = str(args.get("when") or "today").strip().lower()
         if when not in ("today", "tomorrow"):
             return {"ok": False, "error": "只支持 today 或 tomorrow"}, "rejected"
-        result = await fetch_weather_forecast(when, http_client=self.http_client)
+        city, lat, lon = ("", None, None)
+        if self.store is not None:
+            city, lat, lon = self.store.get_home_location()
+        result = await fetch_weather_forecast(
+            when,
+            http_client=self.http_client,
+            lat=lat,
+            lon=lon,
+            city_label=city or None,
+        )
         return result, ("ok" if result.get("ok") else "error")
 
     async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -578,12 +587,18 @@ async def run_openai_compatible_agent(
                 fn_args = fn.get("arguments") or "{}"
                 tool_res, step = await tool_executor.execute(fn_name, fn_args)
                 steps.append(step)
+                # FreeHand-style explicit step-budget meter so the model knows when to stop and summarize.
+                tool_payload = dict(tool_res)
+                tool_payload["_budget"] = {
+                    "remaining_tool_rounds": max(0, rounds_left - 1),
+                    "steps_used": len(steps),
+                }
                 convo.append(
                     {
                         "role": "tool",
                         "tool_call_id": tc_id,
                         "name": fn_name,
-                        "content": json.dumps(tool_res, ensure_ascii=False),
+                        "content": json.dumps(tool_payload, ensure_ascii=False),
                     }
                 )
             continue

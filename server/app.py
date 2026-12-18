@@ -43,6 +43,7 @@ from .safety import check_child_input, match_instant_command, split_sentences_fo
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
 from .vision import VisionFrame, parse_ws_images
+from .weather import geocode_city, home_location_configured
 
 logging.basicConfig(
     level=logging.INFO,
@@ -625,6 +626,7 @@ async def parent_status():
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
             "cloud_backends": describe_cloud_backends(),
+            "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
             "onkyo": onkyo.to_dict(),
@@ -701,6 +703,47 @@ async def list_agent_ops(member_id: str | None = None, limit: int = 40):
     """Return recent cloud-agent tool operations and AB memory sync status."""
     ops = RUNTIME.store.list_agent_ops(member_id=(member_id or "").strip() or None, limit=limit)
     return JSONResponse({"ops": ops})
+
+
+def _home_location_payload() -> dict[str, Any]:
+    city, lat, lon = RUNTIME.store.get_home_location()
+    if lat is None or lon is None:
+        lat, lon = SETTINGS.home_lat, SETTINGS.home_lon
+        city = city or SETTINGS.home_city_label
+    return {
+        "city": city,
+        "configured": home_location_configured(lat, lon),
+    }
+
+
+@app.get("/api/parent/location")
+async def get_parent_location():
+    """Return non-precise weather city configuration status."""
+    return JSONResponse(_home_location_payload())
+
+
+@app.post("/api/parent/location")
+async def set_parent_location(payload: dict[str, Any] = Body(...)):
+    """Parent-only home city configuration for read-only Open-Meteo weather queries."""
+    city = str(payload.get("city") or "").strip()[:40]
+    lat_raw = payload.get("lat")
+    lon_raw = payload.get("lon")
+    if lat_raw is not None and lon_raw is not None:
+        try:
+            lat = float(lat_raw)
+            lon = float(lon_raw)
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "经纬度格式无效"}, status_code=400)
+        RUNTIME.store.set_home_location(city or "家里", lat, lon)
+        return JSONResponse({"ok": True, "location": _home_location_payload()})
+
+    if not city:
+        return JSONResponse({"ok": False, "error": "请填写城市名称"}, status_code=400)
+    geo = await geocode_city(city)
+    if not geo.get("ok"):
+        return JSONResponse({"ok": False, "error": geo.get("error", "城市解析失败")}, status_code=400)
+    RUNTIME.store.set_home_location(str(geo["city"]), float(geo["lat"]), float(geo["lon"]))
+    return JSONResponse({"ok": True, "location": _home_location_payload()})
 
 
 async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:
@@ -1388,6 +1431,7 @@ async def companion_ws(ws: WebSocket):
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
             "cloud_backends": describe_cloud_backends(),
+            "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
             "active_member": _member_payload(active_member),

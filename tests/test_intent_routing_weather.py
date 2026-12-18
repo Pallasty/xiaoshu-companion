@@ -97,3 +97,45 @@ def test_tool_intent_turn_prompt_requires_tool_first() -> None:
 
     plain = CognitiveRouter._build_cloud_messages(turn, "需要更完整清晰的讲解")
     assert "请先调用对应工具" not in plain[0]["content"]
+
+
+def test_household_location_persistence_and_parent_location_api(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from server.app import app
+    from server.household_store import HouseholdStore
+    from server.safety import sanitize_spoken_reply
+    from server.weather import geocode_city
+
+    # Malformed think tag cleanup check
+    assert sanitize_spoken_reply("<think </think 我是小树，很高兴认识你！") == "我是小树，很高兴认识你！"
+
+    # HouseholdStore settings persistence
+    store = HouseholdStore(tmp_path / "loc.db")
+    assert store.get_home_location() == ("", None, None)
+    store.set_home_location("上海", 31.2304, 121.4737)
+    city, lat, lon = store.get_home_location()
+    assert city == "上海" and abs(lat - 31.2304) < 1e-3 and abs(lon - 121.4737) < 1e-3
+
+    # Geocode parser
+    def geo_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"results": [{"name": "北京市", "admin1": "北京", "country": "中国", "latitude": 39.9042, "longitude": 116.4074}]},
+        )
+
+    async def _run_geo() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(geo_handler)) as client:
+            return await geocode_city("北京", http_client=client)
+
+    g = asyncio.run(_run_geo())
+    assert g["ok"] is True and g["city"] == "北京市"
+
+    # Parent location API with explicit coordinates
+    with TestClient(app) as client:
+        r_post = client.post("/api/parent/location", json={"city": "上海", "lat": 31.23, "lon": 121.47})
+        assert r_post.status_code == 200
+        assert r_post.json()["location"] == {"city": "上海", "configured": True}
+
+        r_get = client.get("/api/parent/location")
+        assert r_get.status_code == 200
+        assert r_get.json() == {"city": "上海", "configured": True}

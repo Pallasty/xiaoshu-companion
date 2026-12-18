@@ -1492,6 +1492,47 @@
     });
   }
 
+  const homeLocationForm = document.getElementById("homeLocationForm");
+  const homeCityInput = document.getElementById("homeCityInput");
+  const homeCityStatus = document.getElementById("homeCityStatus");
+  async function refreshHomeLocation() {
+    if (!homeCityStatus) return;
+    try {
+      const res = await fetch("/api/parent/location");
+      const data = await res.json();
+      if (data.configured && data.city) {
+        homeCityStatus.textContent = `天气城市：${data.city}（已就绪）`;
+        if (homeCityInput && !homeCityInput.value) homeCityInput.value = data.city;
+      } else {
+        homeCityStatus.textContent = "天气城市：未设置";
+      }
+    } catch (_) {}
+  }
+  if (homeLocationForm && homeCityInput && homeCityStatus) {
+    refreshHomeLocation();
+    homeLocationForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const city = homeCityInput.value.trim();
+      if (!city) return;
+      homeCityStatus.textContent = "正在解析城市…";
+      try {
+        const res = await fetch("/api/parent/location", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ city }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok && data.location) {
+          homeCityStatus.textContent = `天气城市：${data.location.city}（已就绪）`;
+        } else {
+          homeCityStatus.textContent = data.error || "保存失败";
+        }
+      } catch (_) {
+        homeCityStatus.textContent = "网络错误";
+      }
+    });
+  }
+
   const viewAgentOpsBtn = document.getElementById("viewAgentOpsBtn");
   const agentOpsList = document.getElementById("agentOpsList");
   if (viewAgentOpsBtn && agentOpsList) {
