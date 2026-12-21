@@ -482,7 +482,7 @@ def test_cursor_cli_backend_normalization_and_readonly_command() -> None:
     assert normalize_cloud_backend("cursor-agent") == "cursor_cli"
 
     cmd_auto = build_cursor_cli_command("你好", cursor_bin="/usr/bin/cursor-agent", model="auto")
-    assert cmd_auto == ["/usr/bin/cursor-agent", "-p", "--mode", "ask", "--output-format", "text", "你好"]
+    assert cmd_auto == ["/usr/bin/cursor-agent", "-p", "--trust", "--mode", "ask", "--output-format", "text", "你好"]
 
     cmd_model = build_cursor_cli_command("你好", cursor_bin="/usr/bin/cursor-agent", model="sonnet-4.5")
     assert "--model" in cmd_model and "sonnet-4.5" in cmd_model

@@ -502,6 +502,7 @@ def build_cursor_cli_command(
     cmd = [
         cursor_bin,
         "-p",
+        "--trust",
         "--mode",
         "ask",
         "--output-format",
