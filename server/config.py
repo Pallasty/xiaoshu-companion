@@ -74,6 +74,11 @@ class Settings:
         os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "grok-3-mini"),
     )
     grok_api_key_env: str = os.environ.get("XIAOSHU_GROK_API_KEY_ENV", "XAI_API_KEY")
+    # Local Qwen4-35B-A3B "deep brain" (llama-server on MI50, no key, loopback only)
+    local_qwen4_api_url: str = os.environ.get(
+        "XIAOSHU_LOCAL_QWEN4_URL", "http://127.0.0.1:18082/v1/chat/completions"
+    )
+    local_qwen4_model: str = os.environ.get("XIAOSHU_LOCAL_QWEN4_MODEL", "qwen4")
     machine_env_path: Path = Path(
         os.environ.get("XIAOSHU_MACHINE_ENV", "/home/pallasting/.agent-bridge-secure/machine.env")
     )

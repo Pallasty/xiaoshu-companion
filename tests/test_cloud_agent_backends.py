@@ -359,7 +359,12 @@ def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
             r1 = client.post("/api/parent/controls", json={"cloud_backend": "kilo_autofree"})
             assert r1.status_code == 200
             assert r1.json()["controls"]["cloud_backend"] == "kilo_autofree"
-            assert set(r1.json()["cloud_backends"].keys()) == {"codex_exec", "kilo_autofree", "grok_http"}
+            assert set(r1.json()["cloud_backends"].keys()) == {
+                "codex_exec",
+                "kilo_autofree",
+                "grok_http",
+                "local_qwen4",
+            }
 
             r2 = client.post("/api/parent/controls", json={"cloud_backend": "grok_http"})
             assert r2.status_code == 200
@@ -374,3 +379,42 @@ def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
             assert "ops" in r_ops.json()
     finally:
         RUNTIME.controls.cloud_backend = orig_backend
+
+
+def test_local_qwen4_backend_is_selectable_and_keyless() -> None:
+    assert normalize_cloud_backend("local_qwen4") == "local_qwen4"
+    assert normalize_cloud_backend("qwen4") == "local_qwen4"
+    backends = describe_cloud_backends()
+    assert "local_qwen4" in backends
+    info = backends["local_qwen4"]
+    assert info["key_configured"] is False
+    assert info["endpoint"].startswith("http://127.0.0.1:")
+
+
+def test_extra_body_is_merged_into_openai_compatible_request() -> None:
+    seen: list[dict] = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "model": "qwen4",
+                "choices": [{"message": {"role": "assistant", "content": "<think></think>你好呀"}}],
+            },
+        )
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(mock_handler)) as client:
+            res = await run_openai_compatible_agent(
+                api_url="http://127.0.0.1:18082/v1/chat/completions",
+                model="qwen4",
+                messages=[{"role": "user", "content": "你好"}],
+                enable_tools=False,
+                http_client=client,
+                extra_body={"reasoning_effort": "off"},
+            )
+        assert seen[0]["reasoning_effort"] == "off"
+        assert "<think" in res.raw_content or "你好" in res.raw_content
+
+    asyncio.run(_run())

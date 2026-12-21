@@ -31,7 +31,7 @@ from .household_store import HouseholdStore, memory_scope_for_member
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
-VALID_CLOUD_BACKENDS = ("codex_exec", "kilo_autofree", "grok_http")
+VALID_CLOUD_BACKENDS = ("codex_exec", "kilo_autofree", "grok_http", "local_qwen4")
 KILO_CATALOG_TTL_S = 300.0
 
 _kilo_catalog_cache: dict[str, Any] = {"fetched_at": 0.0, "models": {}}
@@ -41,6 +41,8 @@ def normalize_cloud_backend(raw: str | None) -> str:
     val = (raw or "").strip().lower()
     if val == "http":
         return "grok_http"
+    if val in ("qwen4", "local", "local-qwen4"):
+        return "local_qwen4"
     if val in VALID_CLOUD_BACKENDS:
         return val
     return "codex_exec"
@@ -113,6 +115,15 @@ def describe_cloud_backends() -> dict[str, dict[str, Any]]:
             "endpoint": SETTINGS.kilo_api_url,
             "key_configured": kilo_key_ok,
             "note": "官方 Kilo Gateway 免费路由（零费用校验，支持主机侧工具循环）",
+        },
+        "local_qwen4": {
+            "id": "local_qwen4",
+            "label": "本地 Qwen4 深脑（MI50 · 不出门）",
+            "ready": True,
+            "model": SETTINGS.local_qwen4_model,
+            "endpoint": SETTINGS.local_qwen4_api_url,
+            "key_configured": False,
+            "note": "需先启动 Qwen4 服务（端口 18082）；离线可用，首字约 1 秒，约 20 tok/s",
         },
         "grok_http": {
             "id": "grok_http",
@@ -584,8 +595,12 @@ async def run_openai_compatible_agent(
     max_steps: int = 3,
     tool_executor: HostToolExecutor | None = None,
     http_client: httpx.AsyncClient | None = None,
+    extra_body: dict[str, Any] | None = None,
 ) -> CloudAgentResult:
-    """Run an OpenAI-compatible chat completion with optional host-side tool loop."""
+    """Run an OpenAI-compatible chat completion with optional host-side tool loop.
+
+    ``extra_body`` is merged into every request (e.g. local Qwen4 thinking-off flags).
+    """
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -611,6 +626,8 @@ async def run_openai_compatible_agent(
             "messages": convo,
             "temperature": 0.4,
         }
+        if extra_body:
+            req_body.update(extra_body)
         # Only expose tools when we still have budget for another tool step
         if use_tools and rounds_left > 0:
             req_body["tools"] = CLOUD_AGENT_TOOLS

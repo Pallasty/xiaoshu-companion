@@ -445,6 +445,8 @@ class CognitiveRouter:
             return await self._slow_reason_kilo_autofree(turn, reason, tool_executor=tool_executor)
         if selected == "grok_http":
             return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
+        if selected == "local_qwen4":
+            return await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
         return await self._slow_reason_codex_exec(session_id, turn, reason)
 
     async def _slow_reason_codex_exec(
@@ -687,6 +689,53 @@ class CognitiveRouter:
                 reply="Kilo 免费云端小助手刚才有点忙，我们换个简单方式一起聊吧！",
                 card=None,
                 cloud_reason=str(exc)[:120],
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+
+    async def _slow_reason_local_qwen4(
+        self,
+        turn: TurnInput,
+        reason: str,
+        *,
+        tool_executor: HostToolExecutor | None = None,
+    ) -> RouteDecision:
+        """Local Qwen4 deep tier on loopback (no key, no internet)."""
+        t0 = time.perf_counter()
+        messages = self._build_cloud_messages(turn, reason)
+        try:
+            agent_res = await run_openai_compatible_agent(
+                api_url=SETTINGS.local_qwen4_api_url,
+                model=SETTINGS.local_qwen4_model,
+                messages=messages,
+                api_key="",
+                timeout_s=max(SETTINGS.codex_timeout_s, 120.0),
+                enable_tools=turn.allow_external_lookup,
+                max_steps=turn.max_lookup_steps,
+                tool_executor=tool_executor,
+                # Companion replies must not spend time on hidden reasoning.
+                extra_body={
+                    "reasoning_effort": "off",
+                    "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "off"},
+                },
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return parse_cloud_decision(
+                agent_res.raw_content,
+                elapsed_ms,
+                source="local_qwen4",
+                reported_model=agent_res.reported_model or SETTINGS.local_qwen4_model,
+                op_steps=tuple(agent_res.op_steps),
+            )
+        except Exception as exc:
+            logger.warning("Local Qwen4 call failed: %s", exc)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="本地深脑还没有醒过来，我们先用快速回答陪你聊聊吧！",
+                card=None,
+                cloud_reason=f"local_qwen4_{type(exc).__name__}"[:120],
                 elapsed_ms=elapsed_ms,
                 source="fallback",
             )
