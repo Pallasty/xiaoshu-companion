@@ -29,7 +29,9 @@ from .cloud_agent import (
     VALID_CLOUD_BACKENDS,
     HostToolExecutor,
     describe_cloud_backends,
+    list_available_codex_models,
     normalize_cloud_backend,
+    normalize_codex_model,
     record_and_sync_op_logs,
 )
 from .config import SETTINGS
@@ -57,7 +59,8 @@ class ParentControls:
     """Parent-configurable runtime policy (inspired by opensky + freefall consent)."""
 
     cloud_mode: str = "hybrid"  # "hybrid" (MI50 + cloud) | "offline" (local MI50 only)
-    cloud_backend: str = normalize_cloud_backend(SETTINGS.cloud_backend)  # "codex_exec" | "kilo_autofree" | "grok_http"
+    cloud_backend: str = normalize_cloud_backend(SETTINGS.cloud_backend)  # "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http"
+    codex_model: str = normalize_codex_model(SETTINGS.codex_model)  # e.g. "gpt-6.3-astra" | "gpt-6.2-sol"
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
     onkyo_ducking_enabled: bool = True  # Auto lower Living Room AVR while Xiaoshu speaks (requires L1)
@@ -70,6 +73,7 @@ class ParentControls:
         return {
             "cloud_mode": self.cloud_mode,
             "cloud_backend": self.cloud_backend,
+            "codex_model": self.codex_model,
             "vision_cloud_consent": self.vision_cloud_consent,
             "onkyo_l1_enabled": self.onkyo_l1_enabled,
             "onkyo_ducking_enabled": self.onkyo_ducking_enabled,
@@ -223,7 +227,7 @@ async def healthz():
             "ok": True,
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
             "ab_connected": ab.reachable,
             "resident_name": ab.resident_name,
             "active_sessions": len(RUNTIME.sessions),
@@ -625,7 +629,7 @@ async def parent_status():
             "uptime_s": int(time.time() - RUNTIME.started_at),
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
             "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
@@ -670,6 +674,9 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
         norm = normalize_cloud_backend(backend)
         if norm in VALID_CLOUD_BACKENDS:
             RUNTIME.controls.cloud_backend = norm
+    codex_model = payload.get("codex_model")
+    if isinstance(codex_model, str) and codex_model.strip():
+        RUNTIME.controls.codex_model = normalize_codex_model(codex_model)
     if "vision_cloud_consent" in payload:
         RUNTIME.controls.vision_cloud_consent = bool(payload["vision_cloud_consent"])
     if "onkyo_l1_enabled" in payload:
@@ -695,7 +702,7 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
 async def update_parent_controls(payload: dict[str, Any] = Body(...)):
     """Parent toggle for hybrid/offline mode, cloud backend, cloud turn budget, and Stage 2 vision consent."""
     updated = _apply_parent_controls(payload)
-    return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends()})
+    return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model)})
 
 
 @app.get("/api/household/agent_ops")
@@ -1150,6 +1157,8 @@ async def _handle_turn(
                 turn_in,
                 reason=fast_decision.cloud_reason,
                 backend=active_backend,
+                codex_model=RUNTIME.controls.codex_model,
+                allow_cloud_fallback=(RUNTIME.controls.cloud_mode == "hybrid"),
                 tool_executor=tool_executor,
             )
         )
@@ -1427,7 +1436,7 @@ async def companion_ws(ws: WebSocket):
             "ab_connected": ab.reachable,
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
             "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),

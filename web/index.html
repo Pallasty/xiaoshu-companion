@@ -152,12 +152,24 @@
               <option value="hybrid">本地+云端</option>
               <option value="offline">纯本地离线</option>
             </select>
-            <label for="cloudBackendSelect">云端引擎：</label>
+            <label for="cloudBackendSelect">深脑引擎：</label>
             <select id="cloudBackendSelect">
-              <option value="codex_exec">Codex Exec（主力·隔离）</option>
+              <option value="local_qwen4">本地 Qwen4 深脑（L1主力·MI50）</option>
+              <option value="codex_exec">Codex Exec / GPT 系列（云端）</option>
               <option value="kilo_autofree">Kilo AutoFree（免费+Agent）</option>
               <option value="grok_http">xAI Grok API（备用+Agent）</option>
-              <option value="local_qwen4">本地 Qwen4 深脑（MI50）</option>
+            </select>
+            <label for="codexModelSelect">Codex/GPT 模型：</label>
+            <select id="codexModelSelect">
+              <option value="gpt-6.3-astra">gpt-6.3-astra（旗舰）</option>
+              <option value="gpt-6.2-astra">gpt-6.2-astra</option>
+              <option value="gpt-6.2-sol">gpt-6.2-sol（轻快）</option>
+              <option value="gpt-6.1-terra">gpt-6.1-terra</option>
+              <option value="gpt-6.1-sol">gpt-6.1-sol</option>
+              <option value="gpt-6-astra">gpt-6-astra</option>
+              <option value="gpt-6-sol">gpt-6-sol</option>
+              <option value="gpt-6-luna">gpt-6-luna</option>
+              <option value="gpt-5.6-luna">gpt-5.6-luna</option>
             </select>
           </div>
           <form class="member-add-form" id="homeLocationForm">

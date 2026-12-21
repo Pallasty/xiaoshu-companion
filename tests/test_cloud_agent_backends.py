@@ -418,3 +418,55 @@ def test_extra_body_is_merged_into_openai_compatible_request() -> None:
         assert "<think" in res.raw_content or "你好" in res.raw_content
 
     asyncio.run(_run())
+
+
+def test_codex_model_catalog_and_command_builder(tmp_path: Path) -> None:
+    from server.cloud_agent import list_available_codex_models, normalize_codex_model
+    from server.router import build_codex_exec_command
+
+    cache = tmp_path / "models_cache.json"
+    cache.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {"slug": "gpt-6.3-astra", "visibility": "list"},
+                    {"slug": "gpt-6.2-sol", "visibility": "list"},
+                    {"slug": "gpt-reserve", "visibility": "hide"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    models = list_available_codex_models(cache_path=cache)
+    assert models == ["gpt-6.3-astra", "gpt-6.2-sol"]
+    assert normalize_codex_model("gpt-6.3-astra") == "gpt-6.3-astra"
+    assert normalize_codex_model("bad model; rm -rf") == "gpt-6.3-astra"
+
+    cmd = build_codex_exec_command(
+        out_file=tmp_path / "out.txt",
+        codex_bin="/usr/bin/codex",
+        model="gpt-6.3-astra",
+        reasoning_effort="low",
+    )
+    assert "-m" in cmd and "gpt-6.3-astra" in cmd
+    assert 'model_reasoning_effort="low"' in cmd
+
+
+def test_parent_controls_can_switch_codex_model_and_local_qwen4() -> None:
+    orig_backend = RUNTIME.controls.cloud_backend
+    orig_model = RUNTIME.controls.codex_model
+    try:
+        with TestClient(app) as client:
+            r = client.post(
+                "/api/parent/controls",
+                json={"cloud_backend": "codex_exec", "codex_model": "gpt-6.2-sol"},
+            )
+            assert r.status_code == 200
+            data = r.json()
+            assert data["controls"]["cloud_backend"] == "codex_exec"
+            assert data["controls"]["codex_model"] == "gpt-6.2-sol"
+            assert data["cloud_backends"]["codex_exec"]["model"] == "gpt-6.2-sol"
+            assert "gpt-6.3-astra" in data["cloud_backends"]["codex_exec"]["available_models"]
+    finally:
+        RUNTIME.controls.cloud_backend = orig_backend
+        RUNTIME.controls.codex_model = orig_model

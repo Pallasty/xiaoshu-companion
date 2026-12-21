@@ -17,6 +17,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,9 +33,49 @@ from .household_store import HouseholdStore, memory_scope_for_member
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
 VALID_CLOUD_BACKENDS = ("codex_exec", "kilo_autofree", "grok_http", "local_qwen4")
+DEFAULT_CODEX_MODELS: tuple[str, ...] = (
+    "gpt-6.3-astra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-luna",
+)
+_CODEX_MODEL_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
 KILO_CATALOG_TTL_S = 300.0
 
 _kilo_catalog_cache: dict[str, Any] = {"fetched_at": 0.0, "models": {}}
+
+
+def list_available_codex_models(cache_path: Path | None = None) -> list[str]:
+    """Return visible Codex/GPT models from ~/.codex/models_cache.json with safe fallback."""
+    path = cache_path or (Path.home() / ".codex" / "models_cache.json")
+    found: list[str] = []
+    try:
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            entries = raw.get("models", []) if isinstance(raw, dict) else []
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("visibility") != "list":
+                    continue
+                slug = str(item.get("slug") or item.get("id") or "").strip()
+                if slug and _CODEX_MODEL_SLUG_RE.match(slug) and slug not in found:
+                    found.append(slug)
+    except Exception:
+        pass
+    return found or list(DEFAULT_CODEX_MODELS)
+
+
+def normalize_codex_model(raw: str | None) -> str:
+    val = (raw or "").strip()
+    if val and _CODEX_MODEL_SLUG_RE.match(val):
+        return val
+    return SETTINGS.codex_model or "gpt-6.3-astra"
 
 
 def normalize_cloud_backend(raw: str | None) -> str:
@@ -93,19 +134,32 @@ def allowed_github_repos(raw: str | None = None) -> set[str]:
     return repos
 
 
-def describe_cloud_backends() -> dict[str, dict[str, Any]]:
-    """Return non-secret status metadata for all 3 selectable cloud backends."""
+def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, dict[str, Any]]:
+    """Return non-secret status metadata for all selectable deep/cloud backends."""
     codex_ok = Path(SETTINGS.codex_bin).exists()
     grok_key_ok = has_secret_env(SETTINGS.grok_api_key_env)
     kilo_key_ok = has_secret_env(SETTINGS.kilo_api_key_env)
+    codex_models = list_available_codex_models()
+    chosen_codex = normalize_codex_model(active_codex_model)
     return {
+        "local_qwen4": {
+            "id": "local_qwen4",
+            "label": "本地 Qwen4 深脑（L1 主力 · MI50 不出门）",
+            "ready": True,
+            "model": SETTINGS.local_qwen4_model,
+            "endpoint": SETTINGS.local_qwen4_api_url,
+            "key_configured": False,
+            "note": "默认 L1 本地深脑（端口 18082），离线零费用；不可用时在混合模式下自动降级到云端",
+        },
         "codex_exec": {
             "id": "codex_exec",
-            "label": "Codex Exec（当前主力 · 隔离沙盒）",
+            "label": f"Codex Exec / GPT 系列（云端 · {chosen_codex}）",
             "ready": codex_ok,
-            "model": SETTINGS.codex_model or "codex-default",
+            "model": chosen_codex,
+            "available_models": codex_models,
+            "reasoning_effort": SETTINGS.codex_reasoning_effort,
             "isolated_home": str(SETTINGS.codex_isolated_home),
-            "note": "默认启用，使用独立 CODEX_HOME，不继承个人 MCP",
+            "note": "支持 GPT 全系列（含 gpt-6.3-astra / gpt-6.2-sol），已隔离 HOME 与全局 skills",
         },
         "kilo_autofree": {
             "id": "kilo_autofree",
@@ -115,15 +169,6 @@ def describe_cloud_backends() -> dict[str, dict[str, Any]]:
             "endpoint": SETTINGS.kilo_api_url,
             "key_configured": kilo_key_ok,
             "note": "官方 Kilo Gateway 免费路由（零费用校验，支持主机侧工具循环）",
-        },
-        "local_qwen4": {
-            "id": "local_qwen4",
-            "label": "本地 Qwen4 深脑（MI50 · 不出门）",
-            "ready": True,
-            "model": SETTINGS.local_qwen4_model,
-            "endpoint": SETTINGS.local_qwen4_api_url,
-            "key_configured": False,
-            "note": "需先启动 Qwen4 服务（端口 18082）；离线可用，首字约 1 秒，约 20 tok/s",
         },
         "grok_http": {
             "id": "grok_http",

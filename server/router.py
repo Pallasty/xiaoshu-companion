@@ -20,6 +20,7 @@ from .cloud_agent import (
     AgentOpStep,
     HostToolExecutor,
     normalize_cloud_backend,
+    normalize_codex_model,
     resolve_secret_env,
     run_openai_compatible_agent,
     verify_kilo_free_model,
@@ -319,6 +320,7 @@ def build_codex_exec_command(
     codex_bin: str = SETTINGS.codex_bin,
     model: str = SETTINGS.codex_model,
     image_paths: list[str] | None = None,
+    reasoning_effort: str = SETTINGS.codex_reasoning_effort,
 ) -> list[str]:
     """Build a read-only, ephemeral `codex exec` invocation."""
     cmd = [
@@ -335,6 +337,8 @@ def build_codex_exec_command(
     ]
     if model:
         cmd.extend(["-m", model])
+    if reasoning_effort:
+        cmd.extend(["-c", f'model_reasoning_effort="{reasoning_effort}"'])
     for img in image_paths or []:
         cmd.extend(["-i", img])
     cmd.append("-")
@@ -438,6 +442,8 @@ class CognitiveRouter:
         reason: str = "",
         *,
         backend: str | None = None,
+        codex_model: str | None = None,
+        allow_cloud_fallback: bool = True,
         tool_executor: HostToolExecutor | None = None,
     ) -> RouteDecision:
         selected = normalize_cloud_backend(backend or SETTINGS.cloud_backend)
@@ -446,14 +452,30 @@ class CognitiveRouter:
         if selected == "grok_http":
             return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
         if selected == "local_qwen4":
-            return await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
-        return await self._slow_reason_codex_exec(session_id, turn, reason)
+            decision = await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
+            if decision.source == "fallback" and allow_cloud_fallback and Path(SETTINGS.codex_bin).exists():
+                logger.info("Local Qwen4 unavailable (%s); falling back to codex_exec", decision.cloud_reason)
+                return await self._slow_reason_codex_exec(
+                    session_id,
+                    turn,
+                    reason,
+                    codex_model=codex_model,
+                )
+            return decision
+        return await self._slow_reason_codex_exec(
+            session_id,
+            turn,
+            reason,
+            codex_model=codex_model,
+        )
 
     async def _slow_reason_codex_exec(
         self,
         session_id: str,
         turn: TurnInput,
         reason: str,
+        *,
+        codex_model: str | None = None,
     ) -> RouteDecision:
         t0 = time.perf_counter()
         history_lines = []
@@ -497,6 +519,9 @@ class CognitiveRouter:
         work_dir.mkdir(parents=True, exist_ok=True)
         isolated_home = prepare_isolated_codex_home(enable_family_mcp=turn.allow_external_lookup)
         child_env = dict(os.environ)
+        # Isolate HOME alongside CODEX_HOME so `codex exec` does not scan user-wide ~/.agents/skills
+        # or ~/.claude/skills (saves ~80% input tokens per turn and prevents personal skill leakage).
+        child_env["HOME"] = str(isolated_home)
         child_env["CODEX_HOME"] = str(isolated_home)
         child_env["XIAOSHU_MCP_MEMBER_ID"] = turn.member_id
         child_env["XIAOSHU_MCP_MEMBER_ROLE"] = turn.member_role
@@ -521,11 +546,13 @@ class CognitiveRouter:
         ) as tf:
             out_path = Path(tf.name)
 
+        selected_model = normalize_codex_model(codex_model)
         cmd = build_codex_exec_command(
             out_file=out_path,
             codex_bin=SETTINGS.codex_bin,
-            model=SETTINGS.codex_model,
+            model=selected_model,
             image_paths=cloud_image_paths,
+            reasoning_effort=SETTINGS.codex_reasoning_effort,
         )
 
         proc: asyncio.subprocess.Process | None = None
@@ -562,7 +589,7 @@ class CognitiveRouter:
                 raw,
                 elapsed_ms,
                 source="codex_exec",
-                reported_model=SETTINGS.codex_model or "codex-default",
+                reported_model=selected_model or "codex-default",
             )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
@@ -597,8 +624,8 @@ class CognitiveRouter:
         )
         game_block = format_game_context_prompt(turn.game_context)
         tool_hint = (
-            f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status / weather_forecast）与提案工具（propose_action），"
-            f"最多 {max(1, turn.max_lookup_steps)} 轮；最终回答必须严格输出 JSON 对象。"
+            f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status / weather_forecast / story_bookmark / kid_encyclopedia）与提案工具（propose_action），"
+            f"最多 {max(1, turn.max_lookup_steps)} 轮；若孩子请求开灯或控制家电，必须真正调用 propose_action 工具，严禁未调用工具就口头宣称“已发送请求”；最终回答必须严格输出 JSON 对象。"
             if turn.allow_external_lookup
             else "\n当前未开启外部查证工具，请直接输出 JSON 对象回答。"
         )

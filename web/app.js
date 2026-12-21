@@ -25,6 +25,7 @@
   const memberPrefHint = document.getElementById("memberPrefHint");
   const cloudModeSelect = document.getElementById("cloudModeSelect");
   const cloudBackendSelect = document.getElementById("cloudBackendSelect");
+  const codexModelSelect = document.getElementById("codexModelSelect");
   const autoStopVad = document.getElementById("autoStopVad");
   const visionConsentCheck = document.getElementById("visionConsentCheck");
   const onkyoL1Check = document.getElementById("onkyoL1Check");
@@ -577,10 +578,31 @@
       ` · 音量 ${volPct}% / 语速 ${currentTtsSpeed}x`;
   }
 
+  function syncCodexModelOptions(backends, selectedModel) {
+    if (!codexModelSelect) return;
+    const models = backends && backends.codex_exec && Array.isArray(backends.codex_exec.available_models)
+      ? backends.codex_exec.available_models
+      : null;
+    if (models && models.length) {
+      const current = selectedModel || codexModelSelect.value;
+      codexModelSelect.innerHTML = "";
+      models.forEach((slug) => {
+        const opt = document.createElement("option");
+        opt.value = slug;
+        opt.textContent = slug === "gpt-6.3-astra" ? `${slug}（旗舰）` : (slug === "gpt-6.2-sol" ? `${slug}（轻快）` : slug);
+        codexModelSelect.appendChild(opt);
+      });
+      if (current) codexModelSelect.value = current;
+    } else if (selectedModel) {
+      codexModelSelect.value = selectedModel;
+    }
+  }
+
   function applyControls(c) {
     if (!c) return;
     if (cloudModeSelect && c.cloud_mode) cloudModeSelect.value = c.cloud_mode;
     if (cloudBackendSelect && c.cloud_backend) cloudBackendSelect.value = c.cloud_backend;
+    if (codexModelSelect && c.codex_model) codexModelSelect.value = c.codex_model;
     if (visionConsentCheck) {
       visionConsentCheck.checked = Boolean(c.vision_cloud_consent);
       updateVisionPrivacyBadge(visionConsentCheck.checked);
@@ -766,6 +788,7 @@
             voiceSelect.appendChild(opt);
           });
           if (msg.tts_speed) currentTtsSpeed = msg.tts_speed;
+          syncCodexModelOptions(msg.cloud_backends, msg.controls && msg.controls.codex_model);
           applyControls(msg.controls);
           // The server binds its default member before our hello restores this Pad's stored member,
           // so keep the stored member id here; hello's member_updated / member_prefs syncs prefs next.
@@ -1536,6 +1559,11 @@
   if (cloudBackendSelect) {
     cloudBackendSelect.addEventListener("change", () => {
       sendJson({ type: "set_controls", cloud_backend: cloudBackendSelect.value });
+    });
+  }
+  if (codexModelSelect) {
+    codexModelSelect.addEventListener("change", () => {
+      sendJson({ type: "set_controls", codex_model: codexModelSelect.value });
     });
   }
 
