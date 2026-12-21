@@ -107,6 +107,22 @@ html, body {
   background: #fef3c7;
   box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35);
 }
+.member-pill.vp-matched {
+  background: #dcfce7;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.35);
+}
+.vp-toast {
+  align-self: center;
+  background: rgba(21, 128, 61, 0.94);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(21, 128, 61, 0.25);
+  z-index: 5;
+  text-align: center;
+}
 .member-pill select {
   border: none;
   background: transparent;

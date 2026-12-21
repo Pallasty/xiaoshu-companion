@@ -274,5 +274,116 @@ def test_rest_endpoints_and_ui_elements(tmp_path: Path, monkeypatch):
         'id="policyReadPathsInput"',
         'id="policyWritePathsInput"',
         'id="saveAgentPolicyBtn"',
+        'id="vpToast"',
     ):
         assert elem_id in html
+
+
+def test_voiceprint_auto_switch_ui_profile_over_websocket(tmp_path: Path, monkeypatch):
+    """Verify voiceprint identification persists toggle & emits member_updated with new ui_profile."""
+    import base64
+    from server.asr import TranscriptResult
+    from server.router import RouteDecision
+    from server.speaker_id import SpeakerMatchResult
+
+    tmp_store = HouseholdStore(tmp_path / "vp_ws.db")
+    tmp_store.add_voiceprint("mom", [1.0, 0.0, 0.0, 0.0])
+    tmp_store.add_voiceprint("dad", [0.0, 1.0, 0.0, 0.0])
+    monkeypatch.setattr(RUNTIME, "store", tmp_store)
+    prev_vp_flag = RUNTIME.controls.voiceprint_enabled
+
+    # 1. Verify _apply_parent_controls persists voiceprint_enabled in SQLite settings
+    client = TestClient(app)
+    r = client.post("/api/parent/controls", json={"voiceprint_enabled": True})
+    assert r.status_code == 200
+    assert r.json()["controls"]["voiceprint_enabled"] is True
+    assert tmp_store.get_setting("voiceprint_enabled") == "1"
+
+    # Mock ASR, SpeakerID, Router, TTS for fast deterministic WS verification
+    async def fake_transcribe(audio_bytes, mime_type="audio/wav"):
+        return TranscriptResult(text="你好小树", language="zh", duration_s=1.5, elapsed_ms=10)
+
+    match_queue = iter(
+        [
+            SpeakerMatchResult(True, "mom", 0.88, 0.12, "matched", elapsed_ms=8),
+            SpeakerMatchResult(True, "dad", 0.91, 0.10, "matched", elapsed_ms=9),
+        ]
+    )
+
+    async def fake_identify(audio_bytes, *, mime_type="audio/wav", enrolled):
+        assert "mom" in enrolled and "dad" in enrolled
+        return next(match_queue)
+
+    async def fake_fast_route(*args, **kwargs):
+        return RouteDecision(
+            reply="收到啦！",
+            need_cloud=False,
+            emotion="happy",
+            tier="fast_2b",
+            elapsed_ms=5,
+        )
+
+    async def fake_synth(*args, **kwargs):
+        return b"", 0
+
+    monkeypatch.setattr(RUNTIME.asr, "transcribe", fake_transcribe)
+    monkeypatch.setattr(RUNTIME.speaker_id, "identify", fake_identify)
+    monkeypatch.setattr(RUNTIME.router, "fast_decide", fake_fast_route)
+    monkeypatch.setattr(RUNTIME.tts, "synthesize", fake_synth)
+
+    try:
+        with client.websocket_connect("/ws/companion") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            assert ready["controls"]["voiceprint_enabled"] is True
+
+            # Start as child -> child_easy
+            ws.send_json({"type": "hello", "member_id": "child"})
+            hello_msg = ws.receive_json()
+            assert hello_msg["active_member"]["member_id"] == "child"
+            assert hello_msg["active_member"]["ui_profile"] == "child_easy"
+
+            # Audio turn 1: voiceprint matches mom -> auto-switches to hold_to_talk
+            ws.send_json(
+                {
+                    "type": "audio_turn",
+                    "mime_type": "audio/wav",
+                    "audio_b64": base64.b64encode(b"RIFFfakewav1").decode("ascii"),
+                }
+            )
+            mom_switched = None
+            while True:
+                ev = ws.receive_json()
+                if ev["type"] == "member_updated":
+                    mom_switched = ev
+                if ev["type"] == "turn_done":
+                    break
+            assert mom_switched is not None
+            assert mom_switched["via"] == "voiceprint"
+            assert mom_switched["active_member"]["member_id"] == "mom"
+            assert mom_switched["active_member"]["ui_profile"] == "hold_to_talk"
+            assert mom_switched["ui_profile"] == "hold_to_talk"
+
+            # Audio turn 2: voiceprint matches dad -> auto-switches to parent_pro
+            ws.send_json(
+                {
+                    "type": "audio_turn",
+                    "mime_type": "audio/wav",
+                    "audio_b64": base64.b64encode(b"RIFFfakewav2").decode("ascii"),
+                }
+            )
+            dad_switched = None
+            while True:
+                ev = ws.receive_json()
+                if ev["type"] == "member_updated":
+                    dad_switched = ev
+                if ev["type"] == "turn_done":
+                    break
+            assert dad_switched is not None
+            assert dad_switched["via"] == "voiceprint"
+            assert dad_switched["active_member"]["member_id"] == "dad"
+            assert dad_switched["active_member"]["ui_profile"] == "parent_pro"
+            assert dad_switched["ui_profile"] == "parent_pro"
+    finally:
+        RUNTIME.controls.voiceprint_enabled = prev_vp_flag
+

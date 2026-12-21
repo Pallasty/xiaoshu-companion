@@ -156,6 +156,14 @@ class CompanionRuntime:
             retention_days=SETTINGS.raw_history_retention_days,
         )
         self.controls = ParentControls()
+        vp_saved = self.store.get_setting("voiceprint_enabled", "").strip().lower()
+        if vp_saved in ("1", "true", "yes"):
+            self.controls.voiceprint_enabled = True
+        elif vp_saved in ("0", "false", "no"):
+            self.controls.voiceprint_enabled = False
+        elif self.store.voiceprint_counts():
+            # Restore enabled state automatically if parent already enrolled local voiceprints
+            self.controls.voiceprint_enabled = True
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=30)
@@ -684,6 +692,9 @@ async def enroll_household_voiceprint(payload: dict[str, Any] = Body(...)):
             status_code=400,
         )
     vp_id = RUNTIME.store.add_voiceprint(member.member_id, vec)
+    if RUNTIME.store.get_setting("voiceprint_enabled", "") == "":
+        RUNTIME.controls.voiceprint_enabled = True
+        RUNTIME.store.set_setting("voiceprint_enabled", "1")
     return JSONResponse(
         {
             "ok": True,
@@ -780,7 +791,9 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
     if "cloud_lookup_enabled" in payload:
         RUNTIME.controls.cloud_lookup_enabled = bool(payload["cloud_lookup_enabled"])
     if "voiceprint_enabled" in payload:
-        RUNTIME.controls.voiceprint_enabled = bool(payload["voiceprint_enabled"])
+        enabled = bool(payload["voiceprint_enabled"])
+        RUNTIME.controls.voiceprint_enabled = enabled
+        RUNTIME.store.set_setting("voiceprint_enabled", "1" if enabled else "0")
     if "cloud_turn_budget" in payload:
         try:
             budget = int(payload["cloud_turn_budget"])
@@ -991,10 +1004,27 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
             if sp_res is not None:
+                logger.info(
+                    "Voiceprint identify: matched=%s member=%s score=%.3f second=%.3f reason=%s current=%s (%dms)",
+                    sp_res.matched,
+                    sp_res.member_id,
+                    sp_res.score,
+                    sp_res.second_best_score,
+                    sp_res.reason,
+                    session.member_id,
+                    sp_res.elapsed_ms,
+                )
                 if sp_res.matched and sp_res.member_id:
                     found_member = RUNTIME.store.get_member(sp_res.member_id)
                     if found_member is not None and found_member.member_id != session.member_id:
                         _bind_session_member(session, found_member)
+                        logger.info(
+                            "Voiceprint auto-switched session %s -> %s (%s, ui_profile=%s)",
+                            session.session_id,
+                            found_member.member_id,
+                            found_member.display_name,
+                            found_member.effective_ui_profile(),
+                        )
                         await _send_json(
                             ws,
                             {
@@ -1529,6 +1559,7 @@ def _session_member_sync(session: SessionRecord) -> dict[str, Any]:
         "members": _members_payload(),
         "tts_voice": session.voice,
         "avatar_id": session.avatar_id,
+        "ui_profile": member.effective_ui_profile(),
     }
 
 

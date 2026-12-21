@@ -51,6 +51,7 @@
   const avatarHalo = document.getElementById("avatarHalo");
   const memberSelect = document.getElementById("memberSelect");
   const memberPill = memberSelect ? memberSelect.closest(".member-pill") : null;
+  const vpToast = document.getElementById("vpToast");
   const historyStatsLine = document.getElementById("historyStatsLine");
   const viewHistoryBtn = document.getElementById("viewHistoryBtn");
   const clearMemberHistoryBtn = document.getElementById("clearMemberHistoryBtn");
@@ -175,10 +176,36 @@
     stopped: "已停下来啦，想聊时再点说话！",
   };
 
+  const UI_PROFILE_LABELS = {
+    parent_pro: "专业工作台",
+    child_easy: "儿童一键模式",
+    hold_to_talk: "按住说话模式",
+  };
+
+  let vpToastTimer = null;
+  function showVoiceprintToast(text) {
+    if (!vpToast) return;
+    vpToast.textContent = text;
+    vpToast.classList.remove("hidden");
+    if (memberPill) memberPill.classList.add("vp-matched");
+    if (vpToastTimer) clearTimeout(vpToastTimer);
+    vpToastTimer = setTimeout(() => {
+      vpToast.classList.add("hidden");
+      if (memberPill) memberPill.classList.remove("vp-matched");
+      vpToastTimer = null;
+    }, 4500);
+  }
+
+  function idleTextForProfile(profile) {
+    if (profile === "child_easy") return "点大按钮跟我说话，或者拍张照给我看吧！";
+    if (profile === "hold_to_talk") return "按住下方绿色按钮说话，松开就发送";
+    return STATE_TEXT.idle;
+  }
+
   function setVisualState(state, emotion = "happy") {
     document.body.dataset.state = state;
     document.body.dataset.emotion = emotion || "happy";
-    stateLabel.textContent = STATE_TEXT[state] || STATE_TEXT.idle;
+    stateLabel.textContent = state === "idle" ? idleTextForProfile(currentUiProfile) : (STATE_TEXT[state] || STATE_TEXT.idle);
   }
 
   const CARD_KIND_ICON = {
@@ -1058,7 +1085,9 @@
           const name = msg.active_member ? msg.active_member.display_name : activeMemberId;
           const turns = msg.context_turns || 0;
           if (msg.via === "voiceprint") {
-            metaLine.textContent = `声纹已自动识别为 ${name}（相似度 ${msg.score}，载入 ${turns} 轮上下文）`;
+            const profLabel = UI_PROFILE_LABELS[currentUiProfile] || currentUiProfile;
+            metaLine.textContent = `声纹已自动识别为 ${name}（相似度 ${msg.score}，已切换为${profLabel}，载入 ${turns} 轮上下文）`;
+            showVoiceprintToast(`🎙️ 声纹识别：${name}（${msg.score}）· 已切换为${profLabel}`);
           } else {
             metaLine.textContent = `已切换成员：${name}（已载入近期 ${turns} 轮上下文）`;
             userBubble.classList.add("hidden");
