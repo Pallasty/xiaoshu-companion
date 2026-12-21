@@ -25,7 +25,7 @@ from .cloud_agent import (
     run_openai_compatible_agent,
     verify_kilo_free_model,
 )
-from .cn_search import filter_card_links
+from .cn_search import RESOURCE_SITES_BY_ID, filter_card_links
 from .config import SETTINGS
 from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
@@ -105,10 +105,15 @@ class TurnInput:
     game_context: GameContext | None = None
     # Phase-1 2B policy router compressed handoff summary for downstream deep brain
     handoff_brief: str = ""
-    # Per-member reasoning & domestic web/video recommendation preferences
+    # Per-member reasoning, output-length & resource-policy preferences
     reasoning_depth: str = "balanced"  # "fast" | "balanced" | "deep"
+    output_length_mode: str = "auto"  # "auto" | "quick" | "200" | "400"
     web_search_enabled: bool = False
     recommend_links_enabled: bool = False
+    cn_resources_enabled: bool = True
+    overseas_resources_enabled: bool = False
+    child_safe_filter_enabled: bool = False
+    resource_sites: list[str] = field(default_factory=list)
     cn_video_sites: list[str] = field(default_factory=list)
     prefetched_cn_links: list[dict[str, str]] = field(default_factory=list)
 
@@ -290,7 +295,14 @@ def extract_json_object(raw: str) -> dict[str, Any] | None:
     return None
 
 
-def _build_card(data: dict[str, Any]) -> CardPayload | None:
+def _build_card(
+    data: dict[str, Any],
+    *,
+    allow_cn: bool = True,
+    allow_overseas: bool = False,
+    child_safe_only: bool = False,
+    allowed_sites: list[str] | None = None,
+) -> CardPayload | None:
     title = str(data.get("card_title") or "").strip()[:24]
     raw_kind = str(data.get("card_kind") or "summary").strip().lower()
     kind = raw_kind if raw_kind in VALID_CARD_KINDS else "summary"
@@ -301,7 +313,14 @@ def _build_card(data: dict[str, Any]) -> CardPayload | None:
             s = sanitize_spoken_reply(str(item), max_chars=56)
             if s:
                 points.append(s)
-    links = filter_card_links(data.get("card_links") or data.get("links") or [], max_items=5)
+    links = filter_card_links(
+        data.get("card_links") or data.get("links") or [],
+        max_items=6,
+        allow_cn=allow_cn,
+        allow_overseas=allow_overseas,
+        child_safe_only=child_safe_only,
+        allowed_sites=allowed_sites,
+    )
     if not title and not points and not links:
         return None
     return CardPayload(title=title or "小树小笔记", points=points, kind=kind, links=links)
@@ -384,32 +403,74 @@ def _reply_max_chars_for_depth(depth: str) -> int:
     return 260
 
 
+def _reply_max_chars_for_prefs(depth: str, output_length_mode: str = "auto") -> int:
+    mode = (output_length_mode or "auto").strip().lower()
+    if mode == "quick":
+        return 130
+    if mode == "200":
+        return 220
+    if mode == "400":
+        return 430
+    return _reply_max_chars_for_depth(depth)
+
+
 def _format_member_ai_prefs_prompt(turn: TurnInput) -> str:
-    """Build per-member reasoning-depth and domestic CN link/video recommendation guidance."""
+    """Build per-member reasoning-depth, output-length, child-safe, and resource-site guidance."""
     parts: list[str] = []
     depth = (turn.reasoning_depth or "balanced").strip().lower()
+    out_len = (turn.output_length_mode or "auto").strip().lower()
+
     if depth == "deep":
-        parts.append(
-            "推理与讲解深度偏好：深度模式（请给出结构清晰、细节扎实、有条理的知识讲解，口语回答可放宽至 280-360 字，卡片要点 3-5 条）。"
-        )
+        parts.append("推理深度偏好：深度知识推理（逻辑严谨、结构清晰、细节扎实，卡片要点 3-5 条）。")
     elif depth == "fast":
-        parts.append("推理与讲解深度偏好：极速简答模式（直奔重点，口语回答控制在 120 字以内）。")
+        parts.append("推理深度偏好：极速轻量模式（直奔核心结论，少铺垫）。")
+
+    if out_len == "quick":
+        parts.append("输出长度硬约束：快速回复模式（口语回复控制在 80-120 字以内，2-3 句话说清重点）。")
+    elif out_len == "200":
+        parts.append("输出长度硬约束：精炼 200 字模式（口语回复控制在 160-210 字左右，条理清晰）。")
+    elif out_len == "400":
+        parts.append("输出长度硬约束：详尽 400 字模式（口语回复可展开至 320-410 字，分点讲透原理与实用建议）。")
+    elif depth == "deep":
+        parts.append("输出长度：自动适配深度模式（口语回答可放宽至 280-360 字）。")
+
+    if turn.child_safe_filter_enabled:
+        parts.append(
+            "儿童资源输出限制（已开启）：表达需温暖、安全、通俗、积极正向；仅引用少儿科普/央视网/科普中国/百度百科/B站科普等儿童友好来源，严禁输出成人向、焦虑医疗推销、财经炒作、恐怖暴力或娱乐八卦链接与内容。"
+        )
 
     if turn.recommend_links_enabled:
-        sites_str = "、".join(turn.cn_video_sites) if turn.cn_video_sites else "B站、央视网、知乎、西瓜视频"
+        raw_sites = turn.resource_sites or turn.cn_video_sites
+        site_labels = [
+            RESOURCE_SITES_BY_ID[s]["label"]
+            for s in raw_sites
+            if s in RESOURCE_SITES_BY_ID
+        ]
+        sites_str = "、".join(site_labels) if site_labels else "B站、央视网、科普中国、百度百科"
+        region_rules: list[str] = []
+        if turn.cn_resources_enabled:
+            region_rules.append("允许国内直连站点")
+        else:
+            region_rules.append("当前已关闭国内资源")
+        if turn.overseas_resources_enabled:
+            region_rules.append("已开启国外资源（YouTube/维基百科/X 等海外链接需在 meta 注明“需网络工具”）")
+        else:
+            region_rules.append("严禁推荐 YouTube、X(Twitter)、Instagram、TikTok、Reddit、Wikipedia 等海外无法直连的链接")
         parts.append(
-            f"推荐链接与视频偏好（已开启）：在 JSON 中可增加 \"card_links\": "
-            "[{\"title\": \"标题\", \"url\": \"https://...\", \"site\": \"B站/知乎/央视网/百度百科\", \"kind\": \"video\"或\"article\", \"meta\": \"可选简介或时长\"}]。"
-            f"严格限定国内 Pad 可直连访问的站点（优先：{sites_str}、百度百科、科普中国等），严禁推荐 YouTube、X(Twitter)、Instagram、TikTok、Reddit、Wikipedia 等海外无法直连的链接！"
+            "推荐链接与视频偏好（已开启）：在 JSON 中可增加 \"card_links\": "
+            "[{\"title\": \"标题\", \"url\": \"https://...\", \"site\": \"站点名\", \"kind\": \"video\"或\"article\", \"meta\": \"可选简介或时长\"}]。"
+            f"优先站点：{sites_str}；资源边界：{'；'.join(region_rules)}。"
         )
+
     if turn.prefetched_cn_links:
         lines = []
-        for it in turn.prefetched_cn_links[:5]:
-            tag = "国内视频" if it.get("kind") == "video" else "国内阅读"
+        for it in turn.prefetched_cn_links[:6]:
+            tag = "视频" if it.get("kind") == "video" else "阅读"
+            reg = "海外·需网络工具" if it.get("region") == "overseas" else "国内直连"
             meta = f"（{it.get('meta')}）" if it.get("meta") else ""
-            lines.append(f"- [{tag}|{it.get('site','网页')}] {it.get('title','')} {meta} -> {it.get('url','')}")
+            lines.append(f"- [{reg}|{tag}|{it.get('site','网页')}] {it.get('title','')} {meta} -> {it.get('url','')}")
         parts.append(
-            "主机已实时检索到的国内可直连参考资料与视频（请优先从中挑选最相关的放入 card_links，不要编造不存在的 URL）：\n"
+            "主机已按成员策略实时检索到的参考资料与视频（请优先从中挑选最相关的放入 card_links，不要编造不存在的 URL）：\n"
             + "\n".join(lines)
         )
     return ("\n" + "\n".join(parts) + "\n") if parts else ""
@@ -423,6 +484,10 @@ def parse_cloud_decision(
     reported_model: str = "",
     op_steps: tuple[AgentOpStep, ...] = (),
     max_reply_chars: int = 240,
+    allow_cn: bool = True,
+    allow_overseas: bool = False,
+    child_safe_only: bool = False,
+    allowed_sites: list[str] | None = None,
 ) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
@@ -441,7 +506,13 @@ def parse_cloud_decision(
     if emotion not in VALID_EMOTIONS:
         emotion = "happy"
     reply = sanitize_spoken_reply(str(data.get("reply") or ""), max_chars=max_reply_chars)
-    card = _build_card(data)
+    card = _build_card(
+        data,
+        allow_cn=allow_cn,
+        allow_overseas=allow_overseas,
+        child_safe_only=child_safe_only,
+        allowed_sites=allowed_sites,
+    )
     memory_note = str(data.get("memory_note") or "").strip()[:120]
     proposal = _parse_proposal(data.get("proposal"))
     return RouteDecision(
@@ -820,7 +891,11 @@ class CognitiveRouter:
                 elapsed_ms,
                 source="codex_exec",
                 reported_model=selected_model or "codex-default",
-                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
+                max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+                allow_cn=turn.cn_resources_enabled,
+                allow_overseas=turn.overseas_resources_enabled,
+                child_safe_only=turn.child_safe_filter_enabled,
+                allowed_sites=turn.resource_sites or None,
             )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
@@ -945,7 +1020,11 @@ class CognitiveRouter:
                 source="kilo_autofree",
                 reported_model=agent_res.reported_model or SETTINGS.kilo_model,
                 op_steps=tuple(agent_res.op_steps),
-                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
+                max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+                allow_cn=turn.cn_resources_enabled,
+                allow_overseas=turn.overseas_resources_enabled,
+                child_safe_only=turn.child_safe_filter_enabled,
+                allowed_sites=turn.resource_sites or None,
             )
         except Exception as exc:
             logger.warning("Kilo AutoFree cloud call failed: %s", exc)
@@ -993,7 +1072,11 @@ class CognitiveRouter:
                 source="local_qwen4",
                 reported_model=agent_res.reported_model or SETTINGS.local_qwen4_model,
                 op_steps=tuple(agent_res.op_steps),
-                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
+                max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+                allow_cn=turn.cn_resources_enabled,
+                allow_overseas=turn.overseas_resources_enabled,
+                child_safe_only=turn.child_safe_filter_enabled,
+                allowed_sites=turn.resource_sites or None,
             )
         except Exception as exc:
             logger.warning("Local Qwen4 call failed: %s", exc)
@@ -1100,7 +1183,11 @@ class CognitiveRouter:
                 elapsed_ms,
                 source="cursor_cli",
                 reported_model=SETTINGS.cursor_cli_model or "cursor-auto",
-                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
+                max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+                allow_cn=turn.cn_resources_enabled,
+                allow_overseas=turn.overseas_resources_enabled,
+                child_safe_only=turn.child_safe_filter_enabled,
+                allowed_sites=turn.resource_sites or None,
             )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
@@ -1160,7 +1247,11 @@ class CognitiveRouter:
                 source="grok_http",
                 reported_model=agent_res.reported_model or SETTINGS.grok_model,
                 op_steps=tuple(agent_res.op_steps),
-                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
+                max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+                allow_cn=turn.cn_resources_enabled,
+                allow_overseas=turn.overseas_resources_enabled,
+                child_safe_only=turn.child_safe_filter_enabled,
+                allowed_sites=turn.resource_sites or None,
             )
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code if exc.response is not None else 0

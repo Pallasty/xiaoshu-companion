@@ -751,17 +751,24 @@ class HostToolExecutor:
 
     async def _tool_cn_web_video_search(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if not (self.ai_prefs.get("web_search_enabled") or self.ai_prefs.get("recommend_links_enabled")):
-            return {"ok": False, "error": "当前成员未开启国内联网搜索或推荐视频开关"}, "rejected"
+            return {"ok": False, "error": "当前成员未开启联网搜索或推荐链接开关"}, "rejected"
+        allow_cn = bool(self.ai_prefs.get("cn_resources_enabled", True))
+        allow_overseas = bool(self.ai_prefs.get("overseas_resources_enabled", False))
+        if not allow_cn and not allow_overseas:
+            return {"ok": False, "error": "当前成员同时关闭了国内与国外资源开关"}, "rejected"
         query = str(args.get("query") or "").strip()[:120]
         if not query:
             return {"ok": False, "error": "搜索关键词不能为空"}, "rejected"
         include_videos = bool(args.get("include_videos", True))
-        sites = list(self.ai_prefs.get("cn_video_sites") or [])
+        sites = list(self.ai_prefs.get("resource_sites") or self.ai_prefs.get("cn_video_sites") or [])
         res = await search_cn_knowledge_and_videos(
             query,
             include_web=bool(self.ai_prefs.get("web_search_enabled", True)),
             include_videos=include_videos and bool(self.ai_prefs.get("recommend_links_enabled", True)),
-            preferred_sites=sites or None,
+            resource_sites=sites or None,
+            allow_cn=allow_cn,
+            allow_overseas=allow_overseas,
+            child_safe_only=bool(self.ai_prefs.get("child_safe_filter_enabled", False)),
             http_client=self.http_client,
         )
         return res, ("ok" if res.get("ok") else "error")

@@ -6,6 +6,9 @@
   const routeBadge = document.getElementById("routeBadge");
   const stateLabel = document.getElementById("stateLabel");
   const vuFill = document.getElementById("vuFill");
+  const feedbackZone = document.getElementById("feedbackZone");
+  const chatHistory = document.getElementById("chatHistory");
+  const scrollBottomBtn = document.getElementById("scrollBottomBtn");
   const userBubble = document.getElementById("userBubble");
   const botBubble = document.getElementById("botBubble");
   const audioResumeBanner = document.getElementById("audioResumeBanner");
@@ -20,8 +23,15 @@
   const prefMaxInputVal = document.getElementById("prefMaxInputVal");
   const prefReasoningDepthSlider = document.getElementById("prefReasoningDepthSlider");
   const prefReasoningDepthVal = document.getElementById("prefReasoningDepthVal");
+  const prefOutputLengthSlider = document.getElementById("prefOutputLengthSlider");
+  const prefOutputLengthVal = document.getElementById("prefOutputLengthVal");
   const prefWebSearchCheck = document.getElementById("prefWebSearchCheck");
   const prefRecommendLinksCheck = document.getElementById("prefRecommendLinksCheck");
+  const prefCnResourcesCheck = document.getElementById("prefCnResourcesCheck");
+  const prefOverseasResourcesCheck = document.getElementById("prefOverseasResourcesCheck");
+  const prefChildSafeCheck = document.getElementById("prefChildSafeCheck");
+  const prefResourceSitesGrid = document.getElementById("prefResourceSitesGrid");
+  const prefSitesPolicyHint = document.getElementById("prefSitesPolicyHint");
   const talkBtn = document.getElementById("talkBtn");
   const talkIcon = document.getElementById("talkIcon");
   const talkText = document.getElementById("talkText");
@@ -180,6 +190,8 @@
   let currentMaxRecordMs = 20000;
   const DEPTH_SLIDER_VALUES = ["fast", "balanced", "deep"];
   const DEPTH_SLIDER_LABELS = { fast: "极速简答", balanced: "智能均衡", deep: "深度知识推理" };
+  const OUTPUT_LENGTH_VALUES = ["auto", "quick", "200", "400"];
+  const OUTPUT_LENGTH_LABELS = { auto: "自动", quick: "快速回复", "200": "200字", "400": "400字" };
 
   const STATE_TEXT = {
     idle: "点下面按钮和我说话吧！",
@@ -229,6 +241,135 @@
     safety: "🛡️ ",
   };
 
+  let liveTurnArchived = true;
+  let lastHydratedMemberId = "";
+
+  function formatShortTime(tsMs) {
+    const d = new Date(tsMs || Date.now());
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+
+  function isFeedNearBottom() {
+    if (!feedbackZone) return true;
+    const gap = feedbackZone.scrollHeight - feedbackZone.scrollTop - feedbackZone.clientHeight;
+    return gap < 72;
+  }
+
+  function updateScrollBottomBtn() {
+    if (!scrollBottomBtn || !feedbackZone) return;
+    const show = !isFeedNearBottom() && feedbackZone.scrollHeight > feedbackZone.clientHeight + 40;
+    scrollBottomBtn.classList.toggle("hidden", !show);
+  }
+
+  function scrollFeedToBottom(force = false) {
+    if (!feedbackZone) return;
+    if (!force && !isFeedNearBottom()) {
+      updateScrollBottomBtn();
+      return;
+    }
+    requestAnimationFrame(() => {
+      feedbackZone.scrollTop = feedbackZone.scrollHeight;
+      updateScrollBottomBtn();
+    });
+  }
+
+  function createHistoryTurnNode({ userText = "", botText = "", cardEl = null, tsMs = Date.now(), routeLabel = "" }) {
+    const wrap = document.createElement("div");
+    wrap.className = "history-turn";
+    if (tsMs) {
+      const stamp = document.createElement("div");
+      stamp.className = "turn-timestamp";
+      stamp.textContent = routeLabel ? `${formatShortTime(tsMs)} · ${routeLabel}` : formatShortTime(tsMs);
+      wrap.appendChild(stamp);
+    }
+    if (userText) {
+      const ub = document.createElement("div");
+      ub.className = "bubble user-bubble";
+      ub.textContent = userText.startsWith("我：") ? userText : `我：${userText}`;
+      wrap.appendChild(ub);
+    }
+    if (botText) {
+      const bb = document.createElement("div");
+      bb.className = "bubble bot-bubble";
+      bb.textContent = botText;
+      wrap.appendChild(bb);
+    }
+    if (cardEl) {
+      const cloned = cardEl.cloneNode(true);
+      cloned.removeAttribute("id");
+      cloned.classList.remove("hidden");
+      cloned.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+      wrap.appendChild(cloned);
+    }
+    return wrap;
+  }
+
+  function archiveCurrentTurnToHistory() {
+    if (!chatHistory || liveTurnArchived) return;
+    const uText = !userBubble.classList.contains("hidden") ? (userBubble.textContent || "").trim() : "";
+    const bText = (botBubble.textContent || "").trim();
+    const hasCard = visualCard && !visualCard.classList.contains("hidden");
+    if (!uText && !hasCard) {
+      liveTurnArchived = true;
+      return;
+    }
+    const routeTag = routeBadge && !routeBadge.classList.contains("hidden") ? routeBadge.textContent.trim() : "";
+    const node = createHistoryTurnNode({
+      userText: uText,
+      botText: bText && bText !== "小树正在认真思考…" ? bText : "",
+      cardEl: hasCard ? visualCard : null,
+      tsMs: Date.now(),
+      routeLabel: routeTag,
+    });
+    chatHistory.appendChild(node);
+    while (chatHistory.children.length > 40) {
+      chatHistory.removeChild(chatHistory.firstChild);
+    }
+    liveTurnArchived = true;
+  }
+
+  function beginNewUserTurn(displayText) {
+    archiveCurrentTurnToHistory();
+    userBubble.textContent = displayText.startsWith("我：") ? displayText : `我：${displayText}`;
+    userBubble.classList.remove("hidden");
+    botBubble.textContent = "小树正在认真思考…";
+    renderCard(null);
+    liveTurnArchived = false;
+    scrollFeedToBottom(true);
+  }
+
+  async function hydrateChatHistoryForMember(memberId) {
+    if (!chatHistory || !memberId) return;
+    lastHydratedMemberId = memberId;
+    try {
+      const resp = await fetch(`/api/household/history?member_id=${encodeURIComponent(memberId)}&limit=12`);
+      if (!resp.ok) return;
+      const d = await resp.json();
+      if (lastHydratedMemberId !== memberId) return;
+      const turns = Array.isArray(d.turns) ? d.turns.slice().reverse() : [];
+      chatHistory.innerHTML = "";
+      turns.forEach((t) => {
+        if (!t || (!t.user_text && !t.assistant_text)) return;
+        const node = createHistoryTurnNode({
+          userText: t.user_text || "",
+          botText: t.assistant_text || "",
+          tsMs: (t.created_at || 0) * 1000,
+        });
+        chatHistory.appendChild(node);
+      });
+      scrollFeedToBottom(true);
+    } catch (_) {}
+  }
+
+  if (feedbackZone) {
+    feedbackZone.addEventListener("scroll", updateScrollBottomBtn, { passive: true });
+  }
+  if (scrollBottomBtn) {
+    scrollBottomBtn.addEventListener("click", () => scrollFeedToBottom(true));
+  }
+
   function renderCard(card) {
     const hasLinks = card && Array.isArray(card.links) && card.links.length > 0;
     const hasPoints = card && Array.isArray(card.points) && card.points.length > 0;
@@ -262,23 +403,30 @@
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           const isVideo = lk.kind === "video";
+          const isOverseas = lk.region === "overseas";
           const badge = document.createElement("span");
-          badge.className = `card-link-badge${isVideo ? " video" : ""}`;
-          badge.textContent = `${isVideo ? "📺" : "🔗"} ${lk.site || (isVideo ? "国内视频" : "推荐阅读")}`;
+          badge.className = `card-link-badge${isVideo ? " video" : ""}${isOverseas ? " overseas" : ""}`;
+          const icon = isOverseas ? "🌍" : (isVideo ? "📺" : "🔗");
+          badge.textContent = `${icon} ${lk.site || (isVideo ? "推荐视频" : "推荐阅读")}`;
           const body = document.createElement("span");
           body.className = "card-link-body";
           const titleEl = document.createElement("span");
           titleEl.className = "card-link-title";
           titleEl.textContent = lk.title || lk.url;
           body.appendChild(titleEl);
-          if (lk.meta) {
+          if (lk.meta || isOverseas) {
             const metaEl = document.createElement("span");
             metaEl.className = "card-link-meta";
-            metaEl.textContent = lk.meta;
+            metaEl.textContent = lk.meta || "海外站点 · 需网络工具";
             body.appendChild(metaEl);
           }
+          const arrowEl = document.createElement("span");
+          arrowEl.className = "card-link-arrow";
+          arrowEl.setAttribute("aria-hidden", "true");
+          arrowEl.textContent = "↗";
           a.appendChild(badge);
           a.appendChild(body);
+          a.appendChild(arrowEl);
           cardLinks.appendChild(a);
         });
         cardLinks.classList.remove("hidden");
@@ -287,6 +435,7 @@
       }
     }
     visualCard.classList.remove("hidden");
+    scrollFeedToBottom(false);
   }
 
   function updateVisionPrivacyBadge(cloudAllowed) {
@@ -422,8 +571,7 @@
             unlockPlaybackAudio();
             stopPlayback();
             clearPendingPhotos();
-            userBubble.textContent = "我：[📸 已拍图] 帮我看看这张图！";
-            userBubble.classList.remove("hidden");
+            beginNewUserTurn("[📸 已拍图] 帮我看看这张图！");
             setVisualState("thinking", "curious");
             sendJson({ type: "text_turn", text: autoAskPrompt, images: [frame] });
           } else {
@@ -507,7 +655,12 @@
       } else {
         currentReply.chunksShown.push(item.text);
       }
-      botBubble.textContent = currentReply.chunksShown.join("");
+      // Always keep full reply visible so interrupting audio never cuts off text
+      if (currentReply.fullText) {
+        botBubble.textContent = currentReply.fullText;
+      } else {
+        botBubble.textContent = currentReply.chunksShown.join("");
+      }
     }
   }
 
@@ -685,6 +838,10 @@
     nextPlayTime = 0;
     playing = false;
     deferredState = null;
+    // Preserve full reply text whenever playback stops or is interrupted
+    if (currentReply && currentReply.fullText) {
+      botBubble.textContent = currentReply.fullText;
+    }
   }
 
   function renderMeter(m) {
@@ -858,6 +1015,7 @@
     if (stageMain) {
       stageMain.dataset.uiProfile = next;
     }
+    document.body.dataset.uiProfile = next;
     if (memberUiProfileSelect) {
       memberUiProfileSelect.value = next;
     }
@@ -992,16 +1150,50 @@
     }
   }
 
+  function updateResourceSiteChipStates() {
+    if (!prefResourceSitesGrid) return;
+    const allowCn = prefCnResourcesCheck ? prefCnResourcesCheck.checked : true;
+    const allowOverseas = prefOverseasResourcesCheck ? prefOverseasResourcesCheck.checked : false;
+    const childSafe = prefChildSafeCheck ? prefChildSafeCheck.checked : false;
+    prefResourceSitesGrid.querySelectorAll(".site-chip").forEach((chip) => {
+      const region = chip.dataset.region || "cn";
+      const isChildSafe = chip.dataset.childSafe === "1";
+      const cb = chip.querySelector("input.site-site-check");
+      const regionBlocked = (region === "cn" && !allowCn) || (region === "overseas" && !allowOverseas);
+      const childBlocked = childSafe && !isChildSafe;
+      const locked = regionBlocked || childBlocked;
+      chip.classList.toggle("is-locked", locked);
+      chip.classList.toggle("is-child-blocked", childBlocked);
+      chip.classList.toggle("is-checked", Boolean(cb && cb.checked && !locked));
+      if (cb) {
+        cb.disabled = locked;
+      }
+    });
+    if (prefSitesPolicyHint) {
+      if (childSafe) {
+        prefSitesPolicyHint.textContent = "儿童安全限制已开启：仅保留 B站科普 / 央视网 / 科普中国 / 百度百科 等少儿友好来源";
+      } else if (allowOverseas) {
+        prefSitesPolicyHint.textContent = "已解锁国外站点（YouTube / 维基百科 / X），Pad 打开国外链接需确保已开启网络工具";
+      } else if (!allowCn) {
+        prefSitesPolicyHint.textContent = "已关闭国内与国外资源：回答将仅使用模型自身知识，不附带外部链接";
+      } else {
+        prefSitesPolicyHint.textContent = "国内站点 Pad 直连可用；国外站点需开启上方开关并具备网络工具";
+      }
+    }
+  }
+
   function applyMemberAiPrefs(prefs, memberName = "") {
     const p = prefs || {};
     const maxRecS = Math.max(15, Math.min(90, Number(p.max_record_s) || 20));
     const maxInChars = Math.max(120, Math.min(1500, Number(p.max_input_chars) || 240));
     const depth = DEPTH_SLIDER_VALUES.includes(p.reasoning_depth) ? p.reasoning_depth : "balanced";
     const depthIdx = DEPTH_SLIDER_VALUES.indexOf(depth);
+    const outLen = OUTPUT_LENGTH_VALUES.includes(p.output_length_mode) ? p.output_length_mode : "auto";
+    const outLenIdx = OUTPUT_LENGTH_VALUES.indexOf(outLen);
     currentMaxRecordMs = maxRecS * 1000;
     if (textInput) textInput.maxLength = maxInChars;
     if (aiPrefsHeading && memberName) {
-      aiPrefsHeading.textContent = `🧠 「${memberName}」个人推理与联网偏好`;
+      aiPrefsHeading.textContent = `🧠 「${memberName}」个人推理与资源偏好`;
     }
     if (prefMaxRecordSlider) prefMaxRecordSlider.value = String(maxRecS);
     if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${maxRecS} 秒`;
@@ -1009,8 +1201,27 @@
     if (prefMaxInputVal) prefMaxInputVal.textContent = `${maxInChars} 字`;
     if (prefReasoningDepthSlider) prefReasoningDepthSlider.value = String(depthIdx);
     if (prefReasoningDepthVal) prefReasoningDepthVal.textContent = DEPTH_SLIDER_LABELS[depth] || depth;
+    if (prefOutputLengthSlider) prefOutputLengthSlider.value = String(outLenIdx);
+    if (prefOutputLengthVal) prefOutputLengthVal.textContent = OUTPUT_LENGTH_LABELS[outLen] || outLen;
     if (prefWebSearchCheck) prefWebSearchCheck.checked = Boolean(p.web_search_enabled);
     if (prefRecommendLinksCheck) prefRecommendLinksCheck.checked = Boolean(p.recommend_links_enabled);
+    if (prefCnResourcesCheck) prefCnResourcesCheck.checked = p.cn_resources_enabled !== false;
+    if (prefOverseasResourcesCheck) prefOverseasResourcesCheck.checked = Boolean(p.overseas_resources_enabled);
+    if (prefChildSafeCheck) prefChildSafeCheck.checked = Boolean(p.child_safe_filter_enabled);
+
+    if (prefResourceSitesGrid) {
+      const selectedSites = new Set(
+        Array.isArray(p.resource_sites)
+          ? p.resource_sites
+          : Array.isArray(p.cn_video_sites)
+          ? p.cn_video_sites
+          : ["bilibili", "cctv", "kepuchina", "baike"]
+      );
+      prefResourceSitesGrid.querySelectorAll("input.site-site-check").forEach((cb) => {
+        cb.checked = selectedSites.has(cb.value);
+      });
+      updateResourceSiteChipStates();
+    }
   }
 
   async function saveCurrentMemberAiPrefs() {
@@ -1018,14 +1229,30 @@
     const maxInChars = prefMaxInputSlider ? Number(prefMaxInputSlider.value) : 240;
     const depthIdx = prefReasoningDepthSlider ? Number(prefReasoningDepthSlider.value) : 1;
     const depth = DEPTH_SLIDER_VALUES[depthIdx] || "balanced";
+    const outLenIdx = prefOutputLengthSlider ? Number(prefOutputLengthSlider.value) : 0;
+    const outLen = OUTPUT_LENGTH_VALUES[outLenIdx] || "auto";
     const webSearch = prefWebSearchCheck ? prefWebSearchCheck.checked : false;
     const recLinks = prefRecommendLinksCheck ? prefRecommendLinksCheck.checked : false;
+    const cnRes = prefCnResourcesCheck ? prefCnResourcesCheck.checked : true;
+    const overseasRes = prefOverseasResourcesCheck ? prefOverseasResourcesCheck.checked : false;
+    const childSafe = prefChildSafeCheck ? prefChildSafeCheck.checked : false;
+    const sites = [];
+    if (prefResourceSitesGrid) {
+      prefResourceSitesGrid.querySelectorAll("input.site-site-check").forEach((cb) => {
+        if (cb.checked) sites.push(cb.value);
+      });
+    }
     const patch = {
       max_record_s: maxRecS,
       max_input_chars: maxInChars,
       reasoning_depth: depth,
+      output_length_mode: outLen,
       web_search_enabled: webSearch,
       recommend_links_enabled: recLinks,
+      cn_resources_enabled: cnRes,
+      overseas_resources_enabled: overseasRes,
+      child_safe_filter_enabled: childSafe,
+      resource_sites: sites,
     };
     const active = getActiveMemberObj();
     applyMemberAiPrefs(patch, active ? active.display_name : "");
@@ -1039,7 +1266,7 @@
       if (resp.ok && d.ok && Array.isArray(d.members)) {
         applyMembers(d.members, d.member || null);
         if (metaLine) {
-          metaLine.textContent = `已保存「${active ? active.display_name : activeMemberId}」的推理与联网偏好（录音${maxRecS}秒 / ${DEPTH_SLIDER_LABELS[depth]}）`;
+          metaLine.textContent = `已保存「${active ? active.display_name : activeMemberId}」配置（${DEPTH_SLIDER_LABELS[depth]} / 输出${OUTPUT_LENGTH_LABELS[outLen]} / ${sites.length}个站点）`;
         }
       }
     } catch (_) {}
@@ -1156,6 +1383,7 @@
           if (msg.active_member && msg.active_member.member_id === activeMemberId) {
             applyMemberPrefs(msg);
           }
+          hydrateChatHistoryForMember(activeMemberId);
           renderMeter(msg.meter);
           if (!isPlaybackActive() && !recording) {
             setVisualState("idle", "happy");
@@ -1213,6 +1441,8 @@
             userBubble.classList.add("hidden");
             botBubble.textContent = `你好呀 ${name}！现在由小树陪你聊，你想聊什么都可以哦。`;
             renderCard(null);
+            liveTurnArchived = true;
+            hydrateChatHistoryForMember(activeMemberId);
           }
           if (!parentDrawer.classList.contains("hidden")) {
             refreshHouseholdStatus();
@@ -1277,16 +1507,19 @@
         case "partial_transcript": {
           partialAsrInFlight = false;
           if (recording && msg.text) {
+            if (!liveTurnArchived) {
+              archiveCurrentTurnToHistory();
+            }
             userBubble.textContent = `我：${msg.text}…`;
             userBubble.classList.remove("hidden");
+            scrollFeedToBottom(true);
           }
           break;
         }
         case "transcript": {
           partialAsrInFlight = false;
           if (msg.text) {
-            userBubble.textContent = `我：${msg.text}`;
-            userBubble.classList.remove("hidden");
+            beginNewUserTurn(msg.text);
             metaLine.textContent = `ASR ${msg.elapsed_ms}ms (${msg.duration_s}s)`;
           } else {
             metaLine.textContent = "没有听清声音，可以靠近一点再说哦";
@@ -1304,13 +1537,12 @@
             receivedAudio: false,
             fallbackTimer: null,
           };
-          // Fallback to full text if no audio chunk arrives (e.g. text-only or TTS unavailable).
-          const expectedTurn = currentReply.turnId;
-          currentReply.fallbackTimer = setTimeout(() => {
-            if (currentReply.turnId === expectedTurn && !currentReply.receivedAudio && currentReply.fullText) {
-              botBubble.textContent = currentReply.fullText;
-            }
-          }, 900);
+          // Immediately show full reply text in the scrollable feed so pausing/interrupting voice NEVER loses text.
+          if (currentReply.fullText) {
+            botBubble.textContent = currentReply.fullText;
+            liveTurnArchived = false;
+            scrollFeedToBottom(false);
+          }
 
           renderCard(msg.card);
           routeBadge.classList.remove("hidden", "cloud");
@@ -1704,10 +1936,15 @@
       unlockPlaybackAudio();
       return;
     }
-    if (isPlaybackActive() || document.body.dataset.state === "thinking") {
+    // Safe tap on avatar: ONLY pause voice playback while preserving full reply text & cards.
+    // Never abort in-flight deep thinking or accidentally start mic recording on a stray touch.
+    if (isPlaybackActive()) {
       stopPlayback();
       sendJson({ type: "interrupt" });
-      startRecording();
+      setVisualState("idle", currentReply.emotion || "gentle");
+      if (stateLabel) {
+        stateLabel.textContent = "语音已暂停，完整回复已保留在下方（可滚动回看）";
+      }
     }
   });
 
@@ -2282,11 +2519,44 @@
     });
     prefReasoningDepthSlider.addEventListener("change", saveCurrentMemberAiPrefs);
   }
+  if (prefOutputLengthSlider) {
+    prefOutputLengthSlider.addEventListener("input", () => {
+      const m = OUTPUT_LENGTH_VALUES[Number(prefOutputLengthSlider.value)] || "auto";
+      if (prefOutputLengthVal) prefOutputLengthVal.textContent = OUTPUT_LENGTH_LABELS[m] || m;
+    });
+    prefOutputLengthSlider.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
   if (prefWebSearchCheck) {
     prefWebSearchCheck.addEventListener("change", saveCurrentMemberAiPrefs);
   }
   if (prefRecommendLinksCheck) {
     prefRecommendLinksCheck.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
+  if (prefCnResourcesCheck) {
+    prefCnResourcesCheck.addEventListener("change", () => {
+      updateResourceSiteChipStates();
+      saveCurrentMemberAiPrefs();
+    });
+  }
+  if (prefOverseasResourcesCheck) {
+    prefOverseasResourcesCheck.addEventListener("change", () => {
+      updateResourceSiteChipStates();
+      saveCurrentMemberAiPrefs();
+    });
+  }
+  if (prefChildSafeCheck) {
+    prefChildSafeCheck.addEventListener("change", () => {
+      updateResourceSiteChipStates();
+      saveCurrentMemberAiPrefs();
+    });
+  }
+  if (prefResourceSitesGrid) {
+    prefResourceSitesGrid.addEventListener("change", (ev) => {
+      if (ev.target && ev.target.classList && ev.target.classList.contains("site-site-check")) {
+        updateResourceSiteChipStates();
+        saveCurrentMemberAiPrefs();
+      }
+    });
   }
 
   if (holdTalkBtn) {
@@ -2342,8 +2612,7 @@
       if (!prompt) return;
       unlockPlaybackAudio();
       stopPlayback();
-      userBubble.textContent = `我：${btn.textContent.trim()}`;
-      userBubble.classList.remove("hidden");
+      beginNewUserTurn(btn.textContent.trim());
       setVisualState("thinking", "curious");
       sendJson({ type: "text_turn", text: prompt });
     });
@@ -2407,8 +2676,7 @@
     textInput.value = "";
     stopPlayback();
     clearPendingPhotos();
-    userBubble.textContent = turnImages.length > 0 ? `我：[📷×${turnImages.length}] ${val || "看看这张图"}` : `我：${val}`;
-    userBubble.classList.remove("hidden");
+    beginNewUserTurn(turnImages.length > 0 ? `[📷×${turnImages.length}] ${val || "看看这张图"}` : val);
     setVisualState("thinking", "curious");
     const payload = { type: "text_turn", text: val };
     if (turnImages.length > 0) payload.images = turnImages;
@@ -2459,8 +2727,7 @@
       stopPlayback();
       const imgs = pendingVisionFrames.slice(0, 2);
       clearPendingPhotos();
-      userBubble.textContent = `我：[📷×${imgs.length}] 请帮我看看这张图！`;
-      userBubble.classList.remove("hidden");
+      beginNewUserTurn(`[📷×${imgs.length}] 请帮我看看这张图！`);
       setVisualState("thinking", "curious");
       sendJson({ type: "text_turn", text: "请看看这张画面，用小朋友听得懂的话告诉我你看到了什么！", images: imgs });
     });

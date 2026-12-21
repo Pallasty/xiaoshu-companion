@@ -225,3 +225,88 @@ def test_mom_deep_turn_attaches_cn_video_and_article_links_over_ws(tmp_path: Pat
         assert links[0]["site"] == "B站"
         assert links[0]["url"].startswith("https://www.bilibili.com/video/")
         assert all("youtube" not in lk["url"] and "x.com" not in lk["url"] for lk in links)
+
+
+def test_output_length_mode_overseas_child_safe_and_site_filters(tmp_path: Path):
+    from server.router import _reply_max_chars_for_prefs
+
+    assert _reply_max_chars_for_prefs("balanced", "quick") == 130
+    assert _reply_max_chars_for_prefs("balanced", "200") == 220
+    assert _reply_max_chars_for_prefs("fast", "400") == 430
+    assert _reply_max_chars_for_prefs("deep", "auto") == 400
+
+    store = HouseholdStore(tmp_path / "policy_prefs.db")
+    child_p = store.get_member("child").effective_ai_prefs()
+    assert child_p["child_safe_filter_enabled"] is True
+    assert child_p["overseas_resources_enabled"] is False
+    assert child_p["output_length_mode"] == "auto"
+
+    updated = store.set_member_ai_prefs(
+        "mom",
+        {
+            "output_length_mode": "400",
+            "cn_resources_enabled": True,
+            "overseas_resources_enabled": True,
+            "child_safe_filter_enabled": False,
+            "resource_sites": ["bilibili", "kepuchina", "youtube", "wikipedia"],
+        },
+    )
+    assert updated is not None
+    mp = updated.effective_ai_prefs()
+    assert mp["output_length_mode"] == "400"
+    assert mp["overseas_resources_enabled"] is True
+    assert "youtube" in mp["resource_sites"]
+    assert "zhihu" not in mp["resource_sites"]
+
+    sample_links = [
+        {"title": "B站儿童太空科普动画", "url": "https://www.bilibili.com/video/BV1kids123", "kind": "video"},
+        {"title": "知乎成年人炒股攻略", "url": "https://www.zhihu.com/question/555", "kind": "article"},
+        {"title": "YouTube Space Documentary", "url": "https://www.youtube.com/watch?v=abc123", "kind": "video"},
+        {"title": "维基百科太阳系词条", "url": "https://zh.wikipedia.org/wiki/Solar_System", "kind": "article"},
+        {"title": "科普中国：星星为什么会眨眼", "url": "https://www.kepuchina.cn/article/1", "kind": "article"},
+    ]
+
+    # 1) Default domestic-only: blocks YouTube & Wikipedia, respects unchecked zhihu
+    cn_only = filter_card_links(
+        sample_links,
+        allow_cn=True,
+        allow_overseas=False,
+        child_safe_only=False,
+        allowed_sites=["bilibili", "kepuchina"],
+    )
+    assert [x["site"] for x in cn_only] == ["B站", "科普中国"]
+
+    # 2) Overseas enabled + selected sites: allows YouTube & Wikipedia and tags "需网络工具"
+    with_overseas = filter_card_links(
+        sample_links,
+        allow_cn=True,
+        allow_overseas=True,
+        child_safe_only=False,
+        allowed_sites=["bilibili", "kepuchina", "youtube", "wikipedia"],
+    )
+    urls = [x["url"] for x in with_overseas]
+    assert "https://www.youtube.com/watch?v=abc123" in urls
+    assert "https://zh.wikipedia.org/wiki/Solar_System" in urls
+    assert "https://www.zhihu.com/question/555" not in urls
+    yt = next(x for x in with_overseas if x["site"] == "YouTube")
+    assert yt["region"] == "overseas"
+    assert "需网络工具" in yt["meta"]
+
+    # 3) Child-safe restriction ON: blocks YouTube, Zhihu, and adult/stock titles even if overseas ON
+    child_safe = filter_card_links(
+        sample_links + [
+            {"title": "B站最新炒股暴富技巧", "url": "https://www.bilibili.com/video/BV1stock99", "kind": "video"},
+        ],
+        allow_cn=True,
+        allow_overseas=True,
+        child_safe_only=True,
+        allowed_sites=["bilibili", "kepuchina", "youtube", "wikipedia", "zhihu"],
+    )
+    safe_urls = [x["url"] for x in child_safe]
+    assert "https://www.bilibili.com/video/BV1kids123" in safe_urls
+    assert "https://www.kepuchina.cn/article/1" in safe_urls
+    assert "https://zh.wikipedia.org/wiki/Solar_System" in safe_urls
+    assert "https://www.youtube.com/watch?v=abc123" not in safe_urls
+    assert "https://www.zhihu.com/question/555" not in safe_urls
+    assert "https://www.bilibili.com/video/BV1stock99" not in safe_urls
+

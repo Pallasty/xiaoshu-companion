@@ -130,14 +130,18 @@
           </div>
         </div>
 
-        <section class="feedback-zone">
-          <div class="bubble user-bubble hidden" id="userBubble"></div>
-          <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
-          <article class="visual-card hidden" id="visualCard" data-kind="summary">
-            <h2 id="cardTitle"></h2>
-            <ul id="cardPoints"></ul>
-            <div class="card-links hidden" id="cardLinks" aria-label="推荐国内链接与视频"></div>
-          </article>
+        <section class="feedback-zone" id="feedbackZone" aria-label="对话记录，可上下滚动查看">
+          <div class="chat-history" id="chatHistory" role="log" aria-live="polite"></div>
+          <div class="live-turn" id="liveTurn">
+            <div class="bubble user-bubble hidden" id="userBubble"></div>
+            <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
+            <article class="visual-card hidden" id="visualCard" data-kind="summary">
+              <h2 id="cardTitle"></h2>
+              <ul id="cardPoints"></ul>
+              <div class="card-links hidden" id="cardLinks" aria-label="推荐链接与视频"></div>
+            </article>
+          </div>
+          <button class="scroll-bottom-btn hidden" id="scrollBottomBtn" type="button">⬇️ 回到最新回复</button>
         </section>
 
         <section class="child-quick-chips" id="childQuickChips" aria-label="快捷好玩问题">
@@ -159,33 +163,101 @@
             <span class="meta-line" id="memberPrefHint">音色、形象与界面模式会自动保存到当前成员</span>
           </div>
           <div class="ai-prefs-box" id="memberAiPrefsBox">
-            <div class="drawer-row">
-              <strong id="aiPrefsHeading">🧠 当前成员个人推理与联网偏好</strong>
+            <div class="ai-prefs-header">
+              <strong id="aiPrefsHeading">🧠 当前成员个人推理与资源偏好</strong>
               <span class="meta-line" id="aiPrefsSaveHint">按成员独立保存，切换角色或声纹识别后自动切换</span>
             </div>
             <div class="ai-prefs-sliders">
               <label class="slider-field">
-                <span>语音最长录音：<strong id="prefMaxRecordVal">60 秒</strong></span>
+                <span class="slider-label-row">语音最长录音：<strong id="prefMaxRecordVal">60 秒</strong></span>
                 <input type="range" id="prefMaxRecordSlider" min="15" max="90" step="5" value="20" />
+                <span class="slider-ticks"><span>15s</span><span>45s</span><span>90s</span></span>
               </label>
               <label class="slider-field">
-                <span>单轮输入上限：<strong id="prefMaxInputVal">800 字</strong></span>
+                <span class="slider-label-row">单轮输入上限：<strong id="prefMaxInputVal">800 字</strong></span>
                 <input type="range" id="prefMaxInputSlider" min="120" max="1500" step="60" value="240" />
+                <span class="slider-ticks"><span>120字</span><span>780字</span><span>1500字</span></span>
               </label>
               <label class="slider-field">
-                <span>推理深度：<strong id="prefReasoningDepthVal">智能均衡</strong></span>
+                <span class="slider-label-row">推理深度：<strong id="prefReasoningDepthVal">智能均衡</strong></span>
                 <input type="range" id="prefReasoningDepthSlider" min="0" max="2" step="1" value="1" />
+                <span class="slider-ticks"><span>极速</span><span>均衡</span><span>深度</span></span>
+              </label>
+              <label class="slider-field">
+                <span class="slider-label-row">输出长度：<strong id="prefOutputLengthVal">自动</strong></span>
+                <input type="range" id="prefOutputLengthSlider" min="0" max="3" step="1" value="0" />
+                <span class="slider-ticks"><span>自动</span><span>快速</span><span>200字</span><span>400字</span></span>
               </label>
             </div>
-            <div class="drawer-row">
-              <label class="mode-check">
+            <div class="resource-toggles-row">
+              <label class="toggle-pill">
                 <input type="checkbox" id="prefWebSearchCheck" />
-                🌐 启用国内联网知识查询
+                <span>🌐 联网知识查询</span>
               </label>
-              <label class="mode-check">
+              <label class="toggle-pill">
                 <input type="checkbox" id="prefRecommendLinksCheck" />
-                📺 附带推荐链接与国内视频（B站/央视/知乎/西瓜，屏蔽YouTube/X）
+                <span>📺 推荐链接与视频</span>
               </label>
+              <label class="toggle-pill cn-pill">
+                <input type="checkbox" id="prefCnResourcesCheck" checked />
+                <span>🇨🇳 国内资源</span>
+              </label>
+              <label class="toggle-pill overseas-pill">
+                <input type="checkbox" id="prefOverseasResourcesCheck" />
+                <span>🌍 国外资源（需网络工具）</span>
+              </label>
+              <label class="toggle-pill child-pill">
+                <input type="checkbox" id="prefChildSafeCheck" />
+                <span>🧒 儿童资源输出限制</span>
+              </label>
+            </div>
+            <div class="resource-sites-section" id="prefResourceSitesSection">
+              <div class="resource-sites-header">
+                <span class="resource-sites-title">📌 勾选可检索 / 推荐的资源站点：</span>
+                <span class="meta-line" id="prefSitesPolicyHint">国内站点 Pad 直连可用；国外站点需开启上方开关并具备网络工具</span>
+              </div>
+              <div class="resource-sites-grid" id="prefResourceSitesGrid">
+                <label class="site-chip" data-site-id="bilibili" data-region="cn" data-child-safe="1">
+                  <input type="checkbox" class="site-site-check" value="bilibili" checked />
+                  <span>📺 B站</span>
+                </label>
+                <label class="site-chip" data-site-id="cctv" data-region="cn" data-child-safe="1">
+                  <input type="checkbox" class="site-site-check" value="cctv" checked />
+                  <span>📺 央视网</span>
+                </label>
+                <label class="site-chip" data-site-id="kepuchina" data-region="cn" data-child-safe="1">
+                  <input type="checkbox" class="site-site-check" value="kepuchina" checked />
+                  <span>🔬 科普中国</span>
+                </label>
+                <label class="site-chip" data-site-id="baike" data-region="cn" data-child-safe="1">
+                  <input type="checkbox" class="site-site-check" value="baike" checked />
+                  <span>📖 百度百科</span>
+                </label>
+                <label class="site-chip" data-site-id="zhihu" data-region="cn" data-child-safe="0">
+                  <input type="checkbox" class="site-site-check" value="zhihu" />
+                  <span>💡 知乎</span>
+                </label>
+                <label class="site-chip" data-site-id="xigua" data-region="cn" data-child-safe="0">
+                  <input type="checkbox" class="site-site-check" value="xigua" />
+                  <span>🍉 西瓜视频</span>
+                </label>
+                <label class="site-chip" data-site-id="douyin" data-region="cn" data-child-safe="0">
+                  <input type="checkbox" class="site-site-check" value="douyin" />
+                  <span>🎵 抖音</span>
+                </label>
+                <label class="site-chip overseas-site" data-site-id="youtube" data-region="overseas" data-child-safe="0">
+                  <input type="checkbox" class="site-site-check" value="youtube" />
+                  <span>▶️ YouTube <em class="site-tag">需工具</em></span>
+                </label>
+                <label class="site-chip overseas-site" data-site-id="wikipedia" data-region="overseas" data-child-safe="1">
+                  <input type="checkbox" class="site-site-check" value="wikipedia" />
+                  <span>📚 维基百科 <em class="site-tag">需工具</em></span>
+                </label>
+                <label class="site-chip overseas-site" data-site-id="x" data-region="overseas" data-child-safe="0">
+                  <input type="checkbox" class="site-site-check" value="x" />
+                  <span>𝕏 X / Twitter <em class="site-tag">需工具</em></span>
+                </label>
+              </div>
             </div>
           </div>
           <div class="drawer-row avatar-picker-row">

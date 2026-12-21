@@ -231,14 +231,28 @@ def _asset_version(filename: str) -> str:
         return "1"
 
 
-def _card_to_dict(card: CardPayload | None) -> dict[str, Any] | None:
+def _card_to_dict(
+    card: CardPayload | None,
+    *,
+    allow_cn: bool = True,
+    allow_overseas: bool = False,
+    child_safe_only: bool = False,
+    allowed_sites: list[str] | None = None,
+) -> dict[str, Any] | None:
     if card is None:
         return None
     return {
         "title": card.title,
         "points": card.points,
         "kind": card.kind,
-        "links": filter_card_links(card.links, max_items=5),
+        "links": filter_card_links(
+            card.links,
+            max_items=6,
+            allow_cn=allow_cn,
+            allow_overseas=allow_overseas,
+            child_safe_only=child_safe_only,
+            allowed_sites=allowed_sites,
+        ),
     }
 
 
@@ -247,13 +261,31 @@ def _merge_card_with_cn_links(
     cn_links: list[dict[str, str]],
     *,
     fallback_title: str = "延伸阅读与推荐视频",
+    allow_cn: bool = True,
+    allow_overseas: bool = False,
+    child_safe_only: bool = False,
+    allowed_sites: list[str] | None = None,
 ) -> CardPayload | None:
-    """Attach verified domestic CN video/article links onto a reply card without losing model links."""
-    clean_extra = filter_card_links(cn_links, max_items=5)
+    """Attach verified resource links onto a reply card respecting domestic/overseas/child-safe policy."""
+    clean_extra = filter_card_links(
+        cn_links,
+        max_items=6,
+        allow_cn=allow_cn,
+        allow_overseas=allow_overseas,
+        child_safe_only=child_safe_only,
+        allowed_sites=allowed_sites,
+    )
     if not clean_extra:
         return card
     existing = list(card.links) if card is not None else []
-    merged_links = filter_card_links(existing + clean_extra, max_items=5)
+    merged_links = filter_card_links(
+        existing + clean_extra,
+        max_items=6,
+        allow_cn=allow_cn,
+        allow_overseas=allow_overseas,
+        child_safe_only=child_safe_only,
+        allowed_sites=allowed_sites,
+    )
     if card is None:
         return CardPayload(title=fallback_title, points=[], kind="summary", links=merged_links)
     return CardPayload(title=card.title, points=card.points, kind=card.kind, links=merged_links)
@@ -1272,8 +1304,13 @@ async def _handle_turn(
                 "max_record_s": 20,
                 "max_input_chars": 240,
                 "reasoning_depth": "balanced",
+                "output_length_mode": "auto",
                 "web_search_enabled": False,
                 "recommend_links_enabled": False,
+                "cn_resources_enabled": True,
+                "overseas_resources_enabled": False,
+                "child_safe_filter_enabled": session.member_role == "child",
+                "resource_sites": ["bilibili", "cctv", "kepuchina", "baike"],
                 "cn_video_sites": ["bilibili", "cctv"],
             }
         )
@@ -1299,8 +1336,13 @@ async def _handle_turn(
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
             game_context=session.game_context,
             reasoning_depth=str(active_ai_prefs.get("reasoning_depth") or "balanced"),
+            output_length_mode=str(active_ai_prefs.get("output_length_mode") or "auto"),
             web_search_enabled=bool(active_ai_prefs.get("web_search_enabled")),
             recommend_links_enabled=bool(active_ai_prefs.get("recommend_links_enabled")),
+            cn_resources_enabled=bool(active_ai_prefs.get("cn_resources_enabled", True)),
+            overseas_resources_enabled=bool(active_ai_prefs.get("overseas_resources_enabled", False)),
+            child_safe_filter_enabled=bool(active_ai_prefs.get("child_safe_filter_enabled", session.member_role == "child")),
+            resource_sites=list(active_ai_prefs.get("resource_sites") or active_ai_prefs.get("cn_video_sites") or []),
             cn_video_sites=list(active_ai_prefs.get("cn_video_sites") or []),
         )
         intent = classify_tool_intent(child_text)
@@ -1332,11 +1374,11 @@ async def _handle_turn(
         if session.turn_seq != turn_id:
             return
 
-        # Respect per-member deep reasoning preference for substantive/long questions
+        # Respect per-member deep reasoning or 400-char detailed output preference for substantive/long questions
         if (
-            turn_in.reasoning_depth == "deep"
+            (turn_in.reasoning_depth == "deep" or turn_in.output_length_mode == "400")
             and fast_decision.route == "local"
-            and len(child_text) >= 20
+            and len(child_text) >= 18
             and not frames
         ):
             fast_decision = RouteDecision(
@@ -1387,7 +1429,13 @@ async def _handle_turn(
                     "phase": phase,
                     "target_tier": plan.proposed_tier,
                     "emotion": fast_decision.emotion,
-                    "card": _card_to_dict(fast_decision.card) if phase == "direct" else None,
+                    "card": _card_to_dict(
+                        fast_decision.card,
+                        allow_cn=turn_in.cn_resources_enabled,
+                        allow_overseas=turn_in.overseas_resources_enabled,
+                        child_safe_only=turn_in.child_safe_filter_enabled,
+                        allowed_sites=turn_in.resource_sites or None,
+                    ) if phase == "direct" else None,
                     "elapsed_ms": fast_decision.elapsed_ms,
                     "turn_id": turn_id,
                 },
@@ -1437,10 +1485,11 @@ async def _handle_turn(
         active_agent_policy = (
             active_member_obj.effective_agent_policy() if active_member_obj is not None else None
         )
-        # Host-controlled domestic CN web & video prefetch (runs for ALL deep backends: Qwen4/Codex/Cursor/Kilo/Grok)
+        # Host-controlled resource prefetch respecting domestic/overseas/child-safe/site toggles
         prefetched_cn_links: list[dict[str, str]] = []
         if (
             (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
+            and (turn_in.cn_resources_enabled or turn_in.overseas_resources_enabled)
             and RUNTIME.controls.cloud_mode != "offline"
             and len(child_text) >= 6
         ):
@@ -1450,7 +1499,10 @@ async def _handle_turn(
                         child_text,
                         include_web=turn_in.web_search_enabled,
                         include_videos=turn_in.recommend_links_enabled,
-                        preferred_sites=turn_in.cn_video_sites or None,
+                        resource_sites=turn_in.resource_sites or None,
+                        allow_cn=turn_in.cn_resources_enabled,
+                        allow_overseas=turn_in.overseas_resources_enabled,
+                        child_safe_only=turn_in.child_safe_filter_enabled,
                         max_videos=2,
                         max_articles=3,
                     ),
@@ -1459,7 +1511,7 @@ async def _handle_turn(
                 prefetched_cn_links = list(cn_res.get("links") or [])
                 turn_in.prefetched_cn_links = prefetched_cn_links
             except Exception as exc:
-                logger.debug("CN web/video prefetch skipped: %s", exc)
+                logger.debug("Resource web/video prefetch skipped: %s", exc)
 
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
@@ -1509,7 +1561,14 @@ async def _handle_turn(
                 return
 
             deep_card = (
-                _merge_card_with_cn_links(deep_decision.card, prefetched_cn_links)
+                _merge_card_with_cn_links(
+                    deep_decision.card,
+                    prefetched_cn_links,
+                    allow_cn=turn_in.cn_resources_enabled,
+                    allow_overseas=turn_in.overseas_resources_enabled,
+                    child_safe_only=turn_in.child_safe_filter_enabled,
+                    allowed_sites=turn_in.resource_sites or None,
+                )
                 if turn_in.recommend_links_enabled and prefetched_cn_links
                 else deep_decision.card
             )
@@ -1526,7 +1585,13 @@ async def _handle_turn(
                     "reported_model": deep_decision.reported_model,
                     "agent_tool_steps": len(deep_decision.op_steps),
                     "emotion": deep_decision.emotion,
-                    "card": _card_to_dict(deep_card),
+                    "card": _card_to_dict(
+                        deep_card,
+                        allow_cn=turn_in.cn_resources_enabled,
+                        allow_overseas=turn_in.overseas_resources_enabled,
+                        child_safe_only=turn_in.child_safe_filter_enabled,
+                        allowed_sites=turn_in.resource_sites or None,
+                    ),
                     "elapsed_ms": deep_decision.elapsed_ms,
                     "turn_id": turn_id,
                 },

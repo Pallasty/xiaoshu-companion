@@ -11,49 +11,71 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .cn_search import VALID_CN_VIDEO_SITES
+from .cn_search import (
+    VALID_ALL_RESOURCE_SITES,
+    VALID_CN_RESOURCE_SITES,
+)
 from .parent_workspace import normalize_policy_paths
 
 VALID_ROLES = ("child", "parent", "guest")
 VALID_PROPOSAL_KINDS = ("new_member", "member_pref", "family_memory")
 VALID_UI_PROFILES = ("parent_pro", "child_easy", "hold_to_talk")
 VALID_REASONING_DEPTHS = ("fast", "balanced", "deep")
+VALID_OUTPUT_LENGTH_MODES = ("auto", "quick", "200", "400")
 
 
 def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "") -> dict[str, Any]:
-    """Choose sensible per-member inference, input-length, web-search, and CN-video defaults."""
+    """Choose sensible per-member inference, length, resource-region, child-safe, and site defaults."""
     low_id = (member_id or "").strip().lower()
     is_mom = low_id == "mom" or "妈" in (display_name or "")
     if role == "child":
+        sites = ["bilibili", "cctv", "kepuchina", "baike"]
         return {
             "max_record_s": 20,
             "max_input_chars": 240,
             "reasoning_depth": "balanced",
+            "output_length_mode": "auto",
             "web_search_enabled": False,
             "recommend_links_enabled": False,
-            "cn_video_sites": ["bilibili", "cctv"],
+            "cn_resources_enabled": True,
+            "overseas_resources_enabled": False,
+            "child_safe_filter_enabled": True,
+            "resource_sites": list(sites),
+            "cn_video_sites": [s for s in sites if s in VALID_CN_RESOURCE_SITES],
         }
     if role == "parent":
+        sites = ["bilibili", "cctv", "kepuchina", "baike", "zhihu", "xigua"]
         return {
             "max_record_s": 60 if is_mom else 45,
             "max_input_chars": 900 if is_mom else 800,
             "reasoning_depth": "deep" if is_mom else "balanced",
+            "output_length_mode": "auto",
             "web_search_enabled": True,
             "recommend_links_enabled": True,
-            "cn_video_sites": ["bilibili", "cctv", "zhihu", "xigua"],
+            "cn_resources_enabled": True,
+            "overseas_resources_enabled": False,
+            "child_safe_filter_enabled": False,
+            "resource_sites": list(sites),
+            "cn_video_sites": [s for s in sites if s in VALID_CN_RESOURCE_SITES],
         }
+    sites = ["bilibili", "cctv", "baike"]
     return {
         "max_record_s": 30,
         "max_input_chars": 400,
         "reasoning_depth": "fast",
+        "output_length_mode": "auto",
         "web_search_enabled": False,
         "recommend_links_enabled": False,
-        "cn_video_sites": ["bilibili", "cctv"],
+        "cn_resources_enabled": True,
+        "overseas_resources_enabled": False,
+        "child_safe_filter_enabled": False,
+        "resource_sites": list(sites),
+        "cn_video_sites": [s for s in sites if s in VALID_CN_RESOURCE_SITES],
     }
 
 
 def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str = "") -> dict[str, Any]:
-    """Validate and clamp per-member AI reasoning/input/web-search preferences."""
+    """Validate and clamp per-member AI reasoning, output-length, resource-policy & site preferences."""
     base = default_ai_prefs_for_member(member_id, role, display_name)
     if isinstance(raw, str):
         try:
@@ -81,24 +103,44 @@ def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str 
     if depth not in VALID_REASONING_DEPTHS:
         depth = base["reasoning_depth"]
 
+    out_len = str(data.get("output_length_mode", base["output_length_mode"])).strip().lower()
+    if out_len not in VALID_OUTPUT_LENGTH_MODES:
+        out_len = base["output_length_mode"]
+
     web_search = bool(data.get("web_search_enabled", base["web_search_enabled"]))
     rec_links = bool(data.get("recommend_links_enabled", base["recommend_links_enabled"]))
+    cn_res = bool(data.get("cn_resources_enabled", base["cn_resources_enabled"]))
+    overseas_res = bool(data.get("overseas_resources_enabled", base["overseas_resources_enabled"]))
+    child_safe = bool(data.get("child_safe_filter_enabled", base["child_safe_filter_enabled"]))
 
-    raw_sites = data.get("cn_video_sites", base["cn_video_sites"])
+    raw_sites = data.get("resource_sites")
+    if raw_sites is None:
+        raw_sites = data.get("cn_video_sites", base["resource_sites"])
     if isinstance(raw_sites, list):
-        sites = [s for s in (str(x).strip().lower() for x in raw_sites) if s in VALID_CN_VIDEO_SITES]
+        # Preserve order, deduplicate, keep only known catalog site ids
+        seen: set[str] = set()
+        sites: list[str] = []
+        for x in raw_sites:
+            sid = str(x).strip().lower()
+            if sid in VALID_ALL_RESOURCE_SITES and sid not in seen:
+                seen.add(sid)
+                sites.append(sid)
     else:
-        sites = list(base["cn_video_sites"])
-    if not sites:
-        sites = list(base["cn_video_sites"])
+        sites = list(base["resource_sites"])
 
+    cn_sites = [s for s in sites if s in VALID_CN_RESOURCE_SITES]
     return {
         "max_record_s": max_record_s,
         "max_input_chars": max_input_chars,
         "reasoning_depth": depth,
+        "output_length_mode": out_len,
         "web_search_enabled": web_search,
         "recommend_links_enabled": rec_links,
-        "cn_video_sites": sites,
+        "cn_resources_enabled": cn_res,
+        "overseas_resources_enabled": overseas_res,
+        "child_safe_filter_enabled": child_safe,
+        "resource_sites": sites,
+        "cn_video_sites": cn_sites,
     }
 
 
@@ -591,12 +633,19 @@ class HouseholdStore:
             "max_record_s",
             "max_input_chars",
             "reasoning_depth",
+            "output_length_mode",
             "web_search_enabled",
             "recommend_links_enabled",
+            "cn_resources_enabled",
+            "overseas_resources_enabled",
+            "child_safe_filter_enabled",
+            "resource_sites",
             "cn_video_sites",
         ):
             if key in patch and patch[key] is not None:
                 merged[key] = patch[key]
+        if "cn_video_sites" in patch and patch["cn_video_sites"] is not None and "resource_sites" not in patch:
+            merged["resource_sites"] = patch["cn_video_sites"]
         clean = sanitize_ai_prefs(
             merged,
             member_id=member.member_id,
