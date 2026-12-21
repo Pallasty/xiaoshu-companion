@@ -764,34 +764,32 @@ class HouseholdStore:
         *,
         member_id: str | None = None,
         limit: int = 50,
+        before_id: int | None = None,
     ) -> list[dict[str, Any]]:
         cutoff = self._cutoff_ts()
         lim = max(1, min(200, int(limit)))
+        clauses = ["t.created_at >= ?"]
+        params: list[Any] = [cutoff]
+        if member_id:
+            clauses.append("t.member_id = ?")
+            params.append(member_id)
+        if before_id is not None and int(before_id) > 0:
+            clauses.append("t.id < ?")
+            params.append(int(before_id))
+        where_sql = " AND ".join(clauses)
+        params.append(lim)
         with self._lock, self._connect() as conn:
-            if member_id:
-                rows = conn.execute(
-                    """
-                    SELECT t.*, COALESCE(m.display_name, t.member_id) AS member_name
-                    FROM turns t
-                    LEFT JOIN members m ON m.member_id = t.member_id
-                    WHERE t.member_id = ? AND t.created_at >= ?
-                    ORDER BY t.created_at DESC, t.id DESC
-                    LIMIT ?
-                    """,
-                    (member_id, cutoff, lim),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT t.*, COALESCE(m.display_name, t.member_id) AS member_name
-                    FROM turns t
-                    LEFT JOIN members m ON m.member_id = t.member_id
-                    WHERE t.created_at >= ?
-                    ORDER BY t.created_at DESC, t.id DESC
-                    LIMIT ?
-                    """,
-                    (cutoff, lim),
-                ).fetchall()
+            rows = conn.execute(
+                f"""
+                SELECT t.*, COALESCE(m.display_name, t.member_id) AS member_name
+                FROM turns t
+                LEFT JOIN members m ON m.member_id = t.member_id
+                WHERE {where_sql}
+                ORDER BY t.id DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
         return [
             {
                 "id": int(r["id"]),

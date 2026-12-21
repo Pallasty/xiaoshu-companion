@@ -9,6 +9,9 @@
   const vuFill = document.getElementById("vuFill");
   const thinkingMotionSelect = document.getElementById("thinkingMotionSelect");
   const feedbackZone = document.getElementById("feedbackZone");
+  const historyTopBar = document.getElementById("historyTopBar");
+  const loadOlderHistoryBtn = document.getElementById("loadOlderHistoryBtn");
+  const clearScreenBtn = document.getElementById("clearScreenBtn");
   const chatHistory = document.getElementById("chatHistory");
   const scrollBottomBtn = document.getElementById("scrollBottomBtn");
   const userBubble = document.getElementById("userBubble");
@@ -698,10 +701,11 @@
       rating: liveTurnMeta.rating || 0,
     });
     chatHistory.appendChild(node);
-    while (chatHistory.children.length > 40) {
+    while (chatHistory.children.length > 80) {
       chatHistory.removeChild(chatHistory.firstChild);
     }
     liveTurnArchived = true;
+    updateHistoryTopBar();
   }
 
   function beginNewUserTurn(displayText) {
@@ -720,9 +724,39 @@
     scrollFeedToBottom(true);
   }
 
+  let oldestLoadedTurnId = null;
+  let historyHasMore = false;
+  let historyLoadingMore = false;
+  let historyScreenCleared = false;
+
+  function updateHistoryTopBar() {
+    if (!historyTopBar) return;
+    const hasVisibleHistory = Boolean(
+      chatHistory && chatHistory.querySelector(".history-turn")
+    );
+    const showLoadBtn = historyHasMore || historyScreenCleared;
+    const showClearBtn = hasVisibleHistory;
+    if (loadOlderHistoryBtn) {
+      loadOlderHistoryBtn.classList.toggle("hidden", !showLoadBtn);
+      if (!historyLoadingMore) {
+        loadOlderHistoryBtn.textContent = historyScreenCleared
+          ? "⬆️ 恢复历史对话"
+          : "⬆️ 加载更早的对话";
+      }
+    }
+    if (clearScreenBtn) {
+      clearScreenBtn.classList.toggle("hidden", !showClearBtn);
+    }
+    historyTopBar.classList.toggle("hidden", !showLoadBtn && !showClearBtn);
+  }
+
   async function hydrateChatHistoryForMember(memberId) {
     if (!chatHistory || !memberId) return;
     lastHydratedMemberId = memberId;
+    oldestLoadedTurnId = null;
+    historyHasMore = false;
+    historyScreenCleared = false;
+    updateHistoryTopBar();
     try {
       const resp = await fetch(`/api/household/history?member_id=${encodeURIComponent(memberId)}&limit=12`);
       if (!resp.ok) return;
@@ -742,8 +776,91 @@
         });
         chatHistory.appendChild(node);
       });
+      oldestLoadedTurnId = d.next_before_id || (turns.length ? Number(turns[0].id) || null : null);
+      historyHasMore = Boolean(d.has_more);
+      updateHistoryTopBar();
       scrollFeedToBottom(true);
     } catch (_) {}
+  }
+
+  async function loadOlderHistoryForMember() {
+    if (!chatHistory || !activeMemberId || historyLoadingMore) return;
+    if (historyScreenCleared) {
+      await hydrateChatHistoryForMember(activeMemberId);
+      return;
+    }
+    if (!historyHasMore || !oldestLoadedTurnId) return;
+    historyLoadingMore = true;
+    if (loadOlderHistoryBtn) {
+      loadOlderHistoryBtn.disabled = true;
+      loadOlderHistoryBtn.textContent = "⏳ 正在加载更早对话…";
+    }
+    const targetMemberId = activeMemberId;
+    try {
+      const prevHeight = feedbackZone ? feedbackZone.scrollHeight : 0;
+      const resp = await fetch(
+        `/api/household/history?member_id=${encodeURIComponent(targetMemberId)}&limit=12&before_id=${encodeURIComponent(oldestLoadedTurnId)}`
+      );
+      if (!resp.ok) return;
+      const d = await resp.json();
+      if (lastHydratedMemberId !== targetMemberId) return;
+      const turns = Array.isArray(d.turns) ? d.turns.slice().reverse() : [];
+      const frag = document.createDocumentFragment();
+      turns.forEach((t) => {
+        if (!t || (!t.user_text && !t.assistant_text)) return;
+        frag.appendChild(
+          createHistoryTurnNode({
+            userText: t.user_text || "",
+            botText: t.assistant_text || "",
+            tsMs: (t.created_at || 0) * 1000,
+            routeLabel: t.route || "",
+            dbTurnId: Number(t.id) || 0,
+            rating: Number(t.feedback_rating) || 0,
+          })
+        );
+      });
+      chatHistory.insertBefore(frag, chatHistory.firstChild);
+      if (d.next_before_id) oldestLoadedTurnId = d.next_before_id;
+      historyHasMore = Boolean(d.has_more);
+      if (feedbackZone) {
+        const delta = feedbackZone.scrollHeight - prevHeight;
+        if (delta > 0) feedbackZone.scrollTop += delta;
+      }
+    } catch (_) {
+    } finally {
+      historyLoadingMore = false;
+      if (loadOlderHistoryBtn) loadOlderHistoryBtn.disabled = false;
+      updateHistoryTopBar();
+    }
+  }
+
+  function clearScreenDisplayOnly() {
+    if (!chatHistory) return;
+    chatHistory.innerHTML = "";
+    const divider = document.createElement("div");
+    divider.className = "history-round-divider";
+    divider.innerHTML = "<span>新的一轮</span>";
+    chatHistory.appendChild(divider);
+    if (userBubble) {
+      userBubble.textContent = "";
+      userBubble.classList.add("hidden");
+    }
+    if (liveUserActions) liveUserActions.classList.add("hidden");
+    if (liveBotActions) liveBotActions.classList.add("hidden");
+    if (botBubble) {
+      botBubble.textContent = "已开启新的一轮对话！想聊什么随时告诉我哦（历史记录已安全保留）";
+    }
+    liveTurnArchived = true;
+    historyScreenCleared = true;
+    updateHistoryTopBar();
+    scrollFeedToBottom(true);
+  }
+
+  if (loadOlderHistoryBtn) {
+    loadOlderHistoryBtn.addEventListener("click", loadOlderHistoryForMember);
+  }
+  if (clearScreenBtn) {
+    clearScreenBtn.addEventListener("click", clearScreenDisplayOnly);
   }
 
   if (feedbackZone) {

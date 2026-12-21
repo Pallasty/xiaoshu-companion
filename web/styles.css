@@ -2029,3 +2029,47 @@ body[data-ui-profile="child_easy"] {
   font-size: 12px;
   line-height: 1.4;
 }
+.history-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px;
+}
+.history-bar-btn {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(255, 255, 255, 0.88);
+  color: #334155;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.history-bar-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+.history-bar-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.history-bar-btn.subtle {
+  margin-left: auto;
+  color: #64748b;
+}
+.history-round-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 6px;
+  color: #94a3b8;
+  font-size: 12px;
+}
+.history-round-divider::before,
+.history-round-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(148, 163, 184, 0.35);
+}

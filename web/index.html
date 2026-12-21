@@ -132,6 +132,10 @@
         </div>
 
         <section class="feedback-zone" id="feedbackZone" aria-label="对话记录，可上下滚动查看">
+          <div class="history-top-bar hidden" id="historyTopBar">
+            <button class="history-bar-btn hidden" id="loadOlderHistoryBtn" type="button">⬆️ 加载更早的对话</button>
+            <button class="history-bar-btn subtle hidden" id="clearScreenBtn" type="button" title="只清空当前屏幕显示，不删除历史记录">🧹 清屏（新的一轮）</button>
+          </div>
           <div class="chat-history" id="chatHistory" role="log" aria-live="polite"></div>
           <div class="live-turn" id="liveTurn">
             <div class="bubble user-bubble hidden" id="userBubble"></div>

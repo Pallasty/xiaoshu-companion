@@ -718,15 +718,29 @@ async def get_parent_node_tasks(member_id: str | None = None, limit: int = 10):
 
 
 @app.get("/api/household/history")
-async def get_household_history(member_id: str | None = None, limit: int = 30):
-    """Read local raw conversation history (within 30-day retention window)."""
+async def get_household_history(
+    member_id: str | None = None,
+    limit: int = 30,
+    before_id: int | None = None,
+):
+    """Read local raw conversation history (within 30-day retention window) with cursor pagination."""
     RUNTIME.store.purge_expired_turns()
-    turns = RUNTIME.store.list_turns(member_id=member_id or None, limit=limit)
+    lim = max(1, min(100, int(limit)))
+    rows = RUNTIME.store.list_turns(
+        member_id=member_id or None,
+        limit=lim + 1,
+        before_id=before_id,
+    )
+    has_more = len(rows) > lim
+    turns = rows[:lim]
+    next_before_id = int(turns[-1]["id"]) if turns else None
     return JSONResponse(
         {
             "member_id": member_id or None,
             "retention_days": RUNTIME.store.retention_days,
             "turns": turns,
+            "has_more": has_more,
+            "next_before_id": next_before_id,
             "history_stats": RUNTIME.store.stats(),
         }
     )
