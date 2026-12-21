@@ -2073,3 +2073,240 @@ body[data-ui-profile="child_easy"] {
   height: 1px;
   background: rgba(148, 163, 184, 0.35);
 }
+
+/* ==========================================================================
+   Multi-Role Visual Themes (auto-matched by household role, user-overridable)
+   - storybook : 儿童模式 · 晨曦绘本森林
+   - sanctuary : 妈妈模式 · 莫兰迪丝绒沙龙
+   - aurora    : 爸爸/极客工作台 · 极光磨砂中枢
+   - warmtea   : 长辈/访客模式 · 温润茶韵大字版
+   ========================================================================== */
+
+body {
+  transition: background 0.35s ease, color 0.25s ease;
+}
+
+/* --- Theme A: Storybook Forest (儿童 · 晨曦绘本森林) --- */
+body[data-theme="storybook"] {
+  --bg-top: #fff7df;
+  --bg-bottom: #e3f7ee;
+  --ink: #1b4332;
+  --muted: #4b6b5c;
+  --green: #16a34a;
+  --green-dark: #15803d;
+  --card: rgba(255, 255, 255, 0.94);
+  --shadow: 0 12px 28px rgba(16, 185, 129, 0.12);
+  background: radial-gradient(circle at 18% 10%, #fff9df 0%, #f3fbf1 48%, #e1f5ec 100%);
+}
+body[data-theme="storybook"] .feedback-zone {
+  background: rgba(255, 255, 255, 0.56);
+  border: 1.5px solid rgba(167, 243, 208, 0.72);
+  border-radius: 26px;
+}
+body[data-theme="storybook"] .bubble.bot,
+body[data-theme="storybook"] .visual-card {
+  border-radius: 24px;
+  border: 1.5px solid #bbf7d0;
+  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.09);
+}
+body[data-theme="storybook"] .bubble.user {
+  border-radius: 22px 22px 6px 22px;
+  background: #ffffff;
+  border: 1.5px solid #fde68a;
+  color: #1b4332;
+}
+body[data-theme="storybook"] .quick-chip {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1.5px solid #fde68a;
+  color: #92400e;
+  border-radius: 999px;
+  font-weight: 700;
+}
+body[data-theme="storybook"] .talk-btn,
+body[data-theme="storybook"] .hold-talk-btn {
+  background: linear-gradient(135deg, #22c55e, #10b981);
+  box-shadow: 0 12px 24px rgba(16, 185, 129, 0.30);
+}
+body[data-theme="storybook"] .quick-photo-btn {
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  color: #ffffff;
+  box-shadow: 0 12px 24px rgba(245, 158, 11, 0.28);
+}
+
+/* --- Theme B: Soft Editorial Sanctuary (妈妈 · 莫兰迪丝绒沙龙) --- */
+body[data-theme="sanctuary"] {
+  --bg-top: #faf7f2;
+  --bg-bottom: #eef2ee;
+  --ink: #343d38;
+  --muted: #6c756f;
+  --green: #5c8a72;
+  --green-dark: #48735d;
+  --card: rgba(255, 255, 255, 0.88);
+  --shadow: 0 10px 26px rgba(74, 64, 54, 0.08);
+  background: linear-gradient(180deg, #faf7f2 0%, #f3efe9 56%, #edf1ed 100%);
+}
+body[data-theme="sanctuary"] .status-pill,
+body[data-theme="sanctuary"] .member-pill,
+body[data-theme="sanctuary"] .icon-btn {
+  border-color: rgba(180, 168, 154, 0.30);
+}
+body[data-theme="sanctuary"] .feedback-zone {
+  background: rgba(255, 253, 249, 0.54);
+  border: 1px solid rgba(180, 168, 154, 0.26);
+  border-radius: 22px;
+}
+body[data-theme="sanctuary"] .bubble.bot,
+body[data-theme="sanctuary"] .visual-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(180, 168, 154, 0.28);
+  line-height: 1.72;
+}
+body[data-theme="sanctuary"] .bubble.user {
+  background: #ebe5dc;
+  color: #3d352e;
+  border: 1px solid rgba(180, 168, 154, 0.30);
+}
+body[data-theme="sanctuary"] .talk-btn,
+body[data-theme="sanctuary"] .hold-talk-btn {
+  background: linear-gradient(135deg, #5c8a72, #48735d);
+  box-shadow: 0 10px 22px rgba(72, 115, 93, 0.26);
+}
+body[data-theme="sanctuary"] .stage-meta {
+  color: #3b6350;
+  background: rgba(232, 241, 236, 0.92);
+  border-color: rgba(91, 140, 115, 0.30);
+}
+
+/* --- Theme C: Aurora Glass Command Deck (爸爸/工作台 · 极光磨砂中枢) --- */
+body[data-theme="aurora"] {
+  --bg-top: #0c1222;
+  --bg-bottom: #111827;
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --green: #10b981;
+  --green-dark: #059669;
+  --card: rgba(30, 41, 59, 0.78);
+  --shadow: 0 14px 36px rgba(2, 6, 23, 0.45);
+  color: #f1f5f9;
+  background:
+    radial-gradient(circle at 82% 8%, rgba(124, 58, 237, 0.26) 0%, rgba(15, 23, 42, 0) 42%),
+    radial-gradient(circle at 16% 24%, rgba(16, 185, 129, 0.22) 0%, rgba(15, 23, 42, 0) 48%),
+    linear-gradient(180deg, #0c1222 0%, #0f172a 58%, #111827 100%);
+}
+body[data-theme="aurora"] .status-pill,
+body[data-theme="aurora"] .member-pill,
+body[data-theme="aurora"] .icon-btn,
+body[data-theme="aurora"] .route-badge {
+  background: rgba(15, 23, 42, 0.76);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+body[data-theme="aurora"] .member-pill select,
+body[data-theme="aurora"] .parent-drawer select,
+body[data-theme="aurora"] .parent-drawer input[type="text"],
+body[data-theme="aurora"] .parent-drawer input[type="search"],
+body[data-theme="aurora"] .parent-drawer input[type="number"],
+body[data-theme="aurora"] .quick-keyboard-bar input {
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+body[data-theme="aurora"] .feedback-zone {
+  background: rgba(15, 23, 42, 0.50);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+body[data-theme="aurora"] .bubble.bot,
+body[data-theme="aurora"] .visual-card {
+  background: rgba(30, 41, 59, 0.80);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.20);
+}
+body[data-theme="aurora"] .visual-card h2 {
+  color: #38bdf8;
+}
+body[data-theme="aurora"] .bubble.user {
+  background: rgba(51, 65, 85, 0.86);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+body[data-theme="aurora"] .parent-drawer,
+body[data-theme="aurora"] .ai-prefs-box,
+body[data-theme="aurora"] .cli-params-box,
+body[data-theme="aurora"] .vision-panel,
+body[data-theme="aurora"] .quick-keyboard-bar {
+  background: rgba(15, 23, 42, 0.90);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+body[data-theme="aurora"] .mini-btn,
+body[data-theme="aurora"] .quick-chip,
+body[data-theme="aurora"] .msg-action-btn,
+body[data-theme="aurora"] .site-chip {
+  background: rgba(30, 41, 59, 0.86);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+body[data-theme="aurora"] .stage-meta {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+body[data-theme="aurora"] .vu-bar {
+  background: rgba(148, 163, 184, 0.18);
+}
+body[data-theme="aurora"] .meta-line {
+  color: #94a3b8;
+}
+body[data-theme="aurora"] .advanced-modal-card {
+  background: #0f172a;
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+/* --- Theme D: Warm Tea High-Contrast (长辈/访客 · 温润茶韵大字版) --- */
+body[data-theme="warmtea"] {
+  --bg-top: #fcf8ee;
+  --bg-bottom: #f3ead6;
+  --ink: #17231c;
+  --muted: #4b5548;
+  --green: #15803d;
+  --green-dark: #166534;
+  --card: #ffffff;
+  --shadow: 0 8px 22px rgba(68, 54, 34, 0.10);
+  background: linear-gradient(180deg, #fcf8ee 0%, #f4ecd9 100%);
+}
+body[data-theme="warmtea"] .state-label {
+  font-size: 19px;
+}
+body[data-theme="warmtea"] .stage-meta {
+  font-size: 13.5px;
+  color: #78350f;
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+body[data-theme="warmtea"] .vu-bar {
+  height: 11px;
+  background: rgba(180, 83, 9, 0.14);
+}
+body[data-theme="warmtea"] .feedback-zone {
+  background: rgba(255, 253, 247, 0.85);
+  border: 1.5px solid #d6cbb5;
+}
+body[data-theme="warmtea"] .bubble,
+body[data-theme="warmtea"] .visual-card {
+  font-size: 18px;
+  line-height: 1.72;
+  border: 2px solid #d6cbb5;
+  color: #171717;
+}
+body[data-theme="warmtea"] .talk-btn,
+body[data-theme="warmtea"] .hold-talk-btn {
+  min-height: 66px;
+  font-size: 20px;
+  background: #15803d;
+}
+body[data-theme="warmtea"] .stop-btn {
+  min-height: 66px;
+  font-size: 19px;
+  background: #d97706;
+}

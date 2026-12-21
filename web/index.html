@@ -185,7 +185,15 @@
               <option value="child_easy">儿童一键模式（大按钮+一键拍图）</option>
               <option value="hold_to_talk">按住说话极简模式（微信风格）</option>
             </select>
-            <span class="meta-line" id="memberPrefHint">音色、形象与界面模式会自动保存到当前成员</span>
+            <label for="memberThemeSelect">视觉主题：</label>
+            <select id="memberThemeSelect" title="按当前成员角色自动匹配或手动切换视觉主题">
+              <option value="auto">按角色自动匹配（推荐）</option>
+              <option value="storybook">🌱 晨曦绘本森林（儿童）</option>
+              <option value="sanctuary">🌿 莫兰迪丝绒沙龙（妈妈）</option>
+              <option value="aurora">🌌 极光磨砂中枢（深色工作台）</option>
+              <option value="warmtea">🍵 温润茶韵大字版（长辈/护眼）</option>
+            </select>
+            <span class="meta-line" id="memberPrefHint">音色、形象、视觉主题与界面模式会自动保存到当前成员</span>
           </div>
           <div class="ai-prefs-box" id="memberAiPrefsBox">
             <div class="config-member-bar hidden" id="configMemberBar">

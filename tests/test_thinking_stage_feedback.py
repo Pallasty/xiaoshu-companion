@@ -50,3 +50,18 @@ def test_frontend_thinking_stage_hooks_present() -> None:
     assert "data-thinking-motion" in css
     assert "applyThinkingMotionPreset" in js
     assert "stage_label" in js
+
+
+def test_frontend_multi_role_themes_present() -> None:
+    root = Path(__file__).resolve().parent.parent / "web"
+    html = (root / "index.html").read_text(encoding="utf-8")
+    css = (root / "styles.css").read_text(encoding="utf-8")
+    js = (root / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="memberThemeSelect"' in html
+    for theme in ("storybook", "sanctuary", "aurora", "warmtea"):
+        assert f'value="{theme}"' in html
+        assert f'body[data-theme="{theme}"]' in css
+    assert "resolveAutoThemeForMember" in js
+    assert "applyMemberTheme" in js
+

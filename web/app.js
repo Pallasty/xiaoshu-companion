@@ -77,6 +77,7 @@
   const childQuickChips = document.getElementById("childQuickChips");
   const stageMain = document.getElementById("stageMain");
   const memberUiProfileSelect = document.getElementById("memberUiProfileSelect");
+  const memberThemeSelect = document.getElementById("memberThemeSelect");
   const stopBtn = document.getElementById("stopBtn");
   const avatarZone = document.getElementById("avatarZone");
   const parentToggle = document.getElementById("parentToggle");
@@ -1888,6 +1889,65 @@
     sendJson({ type: "set_ai_prefs", member_id: targetId, ai_prefs: patch });
   }
 
+  const MEMBER_THEMES_STORAGE_KEY = "xiaoshu_member_themes_v1";
+  const VALID_THEMES = ["storybook", "sanctuary", "aurora", "warmtea"];
+  const THEME_META_COLORS = {
+    storybook: "#e7f8ef",
+    sanctuary: "#f3efe9",
+    aurora: "#0c1222",
+    warmtea: "#f5eedd",
+  };
+
+  function loadMemberThemePrefs() {
+    try {
+      const raw = localStorage.getItem(MEMBER_THEMES_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveMemberThemePref(memberId, pref) {
+    if (!memberId) return;
+    try {
+      const map = loadMemberThemePrefs();
+      if (!pref || pref === "auto") {
+        delete map[memberId];
+      } else if (VALID_THEMES.includes(pref)) {
+        map[memberId] = pref;
+      }
+      localStorage.setItem(MEMBER_THEMES_STORAGE_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  function resolveAutoThemeForMember(member, uiProfile) {
+    const id = String((member && member.member_id) || "").toLowerCase();
+    const name = String((member && member.display_name) || "");
+    const role = String((member && member.role) || "").toLowerCase();
+    const prof = uiProfile || (member && member.ui_profile) || currentUiProfile || "parent_pro";
+    if (role === "child" || prof === "child_easy") return "storybook";
+    if (role === "guest" || /[爷奶公婆老]|长辈|访客/.test(name)) return "warmtea";
+    if (id === "mom" || name.includes("妈") || prof === "hold_to_talk") return "sanctuary";
+    return "aurora";
+  }
+
+  function applyMemberTheme(member, uiProfile, explicitPref) {
+    const m = member || getActiveMemberObj();
+    const mId = (m && m.member_id) || activeMemberId || "";
+    const savedMap = loadMemberThemePrefs();
+    const pref = explicitPref !== undefined ? explicitPref : (savedMap[mId] || "auto");
+    const resolved = VALID_THEMES.includes(pref) ? pref : resolveAutoThemeForMember(m, uiProfile);
+    document.body.dataset.theme = resolved;
+    if (memberThemeSelect) {
+      memberThemeSelect.value = VALID_THEMES.includes(pref) ? pref : "auto";
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme && THEME_META_COLORS[resolved]) {
+      metaTheme.setAttribute("content", THEME_META_COLORS[resolved]);
+    }
+  }
+
   // Apply the active member's saved TTS voice + embodied avatar + UI profile + personal AI prefs.
   function applyMemberPrefs(msg) {
     const member = (msg && msg.active_member) || getActiveMemberObj();
@@ -1899,11 +1959,12 @@
     if (voice) syncVoiceSelect(voice);
     applyAvatar(avatar);
     applyUiProfile(uiProfile);
+    applyMemberTheme(member, uiProfile);
     renderConfigMemberBar();
     if (aiPrefs) applyMemberAiPrefs(aiPrefs, member ? member.display_name : "", activeMemberId);
     renderParentWorkspacePanel();
     if (memberPrefHint && member && member.display_name) {
-      memberPrefHint.textContent = "音色、形象与界面模式会自动保存到「" + member.display_name + "」";
+      memberPrefHint.textContent = "音色、形象、视觉主题与界面模式会自动保存到「" + member.display_name + "」";
     }
   }
 
@@ -3122,6 +3183,7 @@
       const targetId = configTargetMemberId || activeMemberId;
       if (targetId === activeMemberId) {
         applyUiProfile(nextProfile);
+        applyMemberTheme(getActiveMemberObj(), nextProfile);
       }
       try {
         const resp = await fetch(`/api/household/members/${encodeURIComponent(targetId)}/ui_profile`, {
@@ -3746,6 +3808,26 @@
   } else {
     applyThinkingMotionPreset("vivid", false);
   }
+
+  if (memberThemeSelect) {
+    memberThemeSelect.addEventListener("change", () => {
+      const nextPref = memberThemeSelect.value || "auto";
+      const targetId = activeMemberId || configTargetMemberId || "default";
+      saveMemberThemePref(targetId, nextPref);
+      applyMemberTheme(getActiveMemberObj(), currentUiProfile, nextPref);
+      const themeNames = {
+        auto: "按角色自动匹配",
+        storybook: "晨曦绘本森林",
+        sanctuary: "莫兰迪丝绒沙龙",
+        aurora: "极光磨砂中枢",
+        warmtea: "温润茶韵大字版",
+      };
+      if (metaLine) {
+        metaLine.textContent = `已切换视觉主题：${themeNames[nextPref] || nextPref}`;
+      }
+    });
+  }
+  applyMemberTheme(getActiveMemberObj(), currentUiProfile);
 
   connectWs();
 })();
