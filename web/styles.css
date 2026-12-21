@@ -611,7 +611,7 @@ body[data-state="stopped"] .linglian-avatar {
 
 .controls {
   display: grid;
-  grid-template-columns: 2fr 1.1fr 0.9fr;
+  grid-template-columns: 2fr auto 1.05fr 0.85fr;
   gap: 10px;
   flex-shrink: 0;
 }
@@ -1365,6 +1365,251 @@ body[data-ui-profile="child_easy"] {
 .stage[data-ui-profile="parent_pro"] #quickPhotoBtn,
 .stage[data-ui-profile="parent_pro"] .child-quick-chips {
   display: none !important;
+}
+
+/* Compact message action bars (under user & bot bubbles) */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -2px;
+}
+.msg-actions.user-actions {
+  justify-content: flex-end;
+}
+.msg-actions.bot-actions {
+  justify-content: flex-start;
+}
+.act-btn {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 9px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+.act-btn:hover {
+  background: #ffffff;
+  color: var(--ink);
+}
+.act-btn:active {
+  transform: scale(0.95);
+}
+.act-btn.accent {
+  background: rgba(238, 242, 255, 0.92);
+  border-color: rgba(99, 102, 241, 0.32);
+  color: #4338ca;
+}
+.act-btn.warn {
+  color: #b91c1c;
+  border-color: rgba(248, 113, 113, 0.32);
+}
+.act-btn.is-active {
+  background: #dcfce7;
+  border-color: #22c55e;
+  color: #15803d;
+}
+.act-btn.is-active-warn {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+.act-model-select {
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 3px 8px;
+  min-height: 28px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Cedric / Parent direct multi-member config switcher */
+.config-member-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed rgba(34, 197, 94, 0.28);
+}
+.config-member-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #166534;
+}
+.config-member-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.config-member-pill {
+  border: 1.5px solid rgba(148, 163, 184, 0.42);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.config-member-pill.is-selected {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.25);
+}
+
+/* Codex Exec / Cursor CLI runtime parameter switches */
+.cli-params-box {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(239, 246, 255, 0.9);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cli-params-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 12px;
+}
+@media (max-width: 600px) {
+  .cli-params-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.cli-param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.cli-param-field .param-desc {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 11px;
+}
+.cli-param-field select {
+  min-height: 36px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  font-size: 13px;
+  color: var(--ink);
+}
+.cli-ephemeral-pill {
+  align-self: end;
+}
+
+/* Compact keyboard toggle button next to voice button + inline keyboard bar */
+.kb-toggle-btn {
+  flex: 0 0 54px;
+  min-width: 52px;
+  min-height: 60px;
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+.kb-toggle-btn:active {
+  transform: scale(0.95);
+  background: #eef2ff;
+}
+.quick-keyboard-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1.5px solid rgba(47, 158, 102, 0.32);
+  box-shadow: var(--shadow);
+  flex-shrink: 0;
+}
+.quick-keyboard-bar input {
+  flex: 1;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  font-size: 15px;
+  color: var(--ink);
+  background: #fff;
+}
+.kb-send-btn {
+  min-height: 42px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 12px;
+  background: var(--green);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.kb-close-btn {
+  min-height: 42px;
+  min-width: 38px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Photo-ask choice sheet with clear Back / Cancel button */
+.photo-choice-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1.5px solid rgba(99, 102, 241, 0.35);
+  box-shadow: 0 12px 28px rgba(79, 70, 229, 0.16);
+  flex-shrink: 0;
+}
+.photo-choice-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.photo-choice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mini-btn.primary {
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  border-color: #4f46e5;
+  color: #fff;
 }
 
 .hidden {

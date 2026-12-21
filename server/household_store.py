@@ -433,6 +433,12 @@ class HouseholdStore:
                 conn.execute("ALTER TABLE routing_logs ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0")
             if "feedback_at" not in rl_cols:
                 conn.execute("ALTER TABLE routing_logs ADD COLUMN feedback_at INTEGER NOT NULL DEFAULT 0")
+            # Idempotent migration: add per-turn feedback rating & model columns on turns.
+            turn_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(turns)").fetchall()}
+            if "feedback_rating" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN feedback_rating INTEGER NOT NULL DEFAULT 0")
+            if "feedback_note" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN feedback_note TEXT NOT NULL DEFAULT ''")
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
             if count == 0:
                 now = int(time.time())
@@ -800,9 +806,31 @@ class HouseholdStore:
                 "llm_ms": int(r["llm_ms"]),
                 "total_ms": int(r["total_ms"]),
                 "created_at": int(r["created_at"]),
+                "feedback_rating": int(r["feedback_rating"]) if "feedback_rating" in r.keys() else 0,
+                "feedback_note": str(r["feedback_note"]) if "feedback_note" in r.keys() else "",
             }
             for r in rows
         ]
+
+    def rate_turn(self, turn_id: int, rating: int, note: str = "") -> bool:
+        """Persist user thumbs-up (+1), neutral (0), or needs-improvement (-1) rating for a turn."""
+        clamped = 1 if int(rating) > 0 else (-1 if int(rating) < 0 else 0)
+        clean_note = (note or "").strip()[:160]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE turns SET feedback_rating = ?, feedback_note = ? WHERE id = ?",
+                (clamped, clean_note, int(turn_id)),
+            )
+            return cur.rowcount > 0
+
+    def delete_turn(self, turn_id: int) -> dict[str, Any] | None:
+        """Delete a single turn by ID and return its previous payload so caller can sync session history."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM turns WHERE id = ?", (int(turn_id),)).fetchone()
+            if not row:
+                return None
+            conn.execute("DELETE FROM turns WHERE id = ?", (int(turn_id),))
+            return dict(row)
 
     def clear_turns(self, member_id: str | None = None) -> int:
         with self._lock, self._connect() as conn:

@@ -32,6 +32,34 @@
   const prefChildSafeCheck = document.getElementById("prefChildSafeCheck");
   const prefResourceSitesGrid = document.getElementById("prefResourceSitesGrid");
   const prefSitesPolicyHint = document.getElementById("prefSitesPolicyHint");
+  const configMemberBar = document.getElementById("configMemberBar");
+  const configMemberPills = document.getElementById("configMemberPills");
+  const liveUserActions = document.getElementById("liveUserActions");
+  const liveEditQBtn = document.getElementById("liveEditQBtn");
+  const liveRecallQBtn = document.getElementById("liveRecallQBtn");
+  const liveBotActions = document.getElementById("liveBotActions");
+  const liveReplayBtn = document.getElementById("liveReplayBtn");
+  const liveLikeBtn = document.getElementById("liveLikeBtn");
+  const liveDislikeBtn = document.getElementById("liveDislikeBtn");
+  const liveRegenBtn = document.getElementById("liveRegenBtn");
+  const liveRegenModelSelect = document.getElementById("liveRegenModelSelect");
+  const liveDeepBtn = document.getElementById("liveDeepBtn");
+  const liveCopyBtn = document.getElementById("liveCopyBtn");
+  const codexEffortSelect = document.getElementById("codexEffortSelect");
+  const codexTimeoutSelect = document.getElementById("codexTimeoutSelect");
+  const codexEphemeralCheck = document.getElementById("codexEphemeralCheck");
+  const cursorModelSelect = document.getElementById("cursorModelSelect");
+  const cursorModeSelect = document.getElementById("cursorModeSelect");
+  const cursorTimeoutSelect = document.getElementById("cursorTimeoutSelect");
+  const keyboardToggleBtn = document.getElementById("keyboardToggleBtn");
+  const quickKeyboardBar = document.getElementById("quickKeyboardBar");
+  const quickKeyboardInput = document.getElementById("quickKeyboardInput");
+  const quickKeyboardCloseBtn = document.getElementById("quickKeyboardCloseBtn");
+  const photoChoiceSheet = document.getElementById("photoChoiceSheet");
+  const photoChoiceCameraBtn = document.getElementById("photoChoiceCameraBtn");
+  const photoChoiceAlbumBtn = document.getElementById("photoChoiceAlbumBtn");
+  const photoChoiceBackBtn = document.getElementById("photoChoiceBackBtn");
+  const quickAlbumInput = document.getElementById("quickAlbumInput");
   const talkBtn = document.getElementById("talkBtn");
   const talkIcon = document.getElementById("talkIcon");
   const talkText = document.getElementById("talkText");
@@ -243,6 +271,133 @@
 
   let liveTurnArchived = true;
   let lastHydratedMemberId = "";
+  let liveTurnMeta = { dbTurnId: 0, userText: "", botText: "", rating: 0 };
+  let configTargetMemberId = "";
+
+  const REGEN_MODEL_OPTIONS = [
+    ["", "自动模型"],
+    ["local_qwen4", "本地 Qwen4"],
+    ["codex_exec", "Codex/GPT"],
+    ["cursor_cli", "Cursor CLI"],
+    ["kilo_autofree", "Kilo Free"],
+    ["grok_http", "Grok"],
+  ];
+
+  async function copyTextToClipboard(text, btn) {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(clean);
+        ok = true;
+      }
+    } catch (_) {}
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = clean;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    if (btn) {
+      const prev = btn.textContent;
+      btn.textContent = ok ? "✅ 已复制" : "复制失败";
+      setTimeout(() => { btn.textContent = prev; }, 1600);
+    }
+  }
+
+  function replayAnswerVoice(text, emotion = "happy") {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    unlockPlaybackAudio();
+    stopPlayback();
+    sendJson({ type: "replay_tts", text: clean, emotion });
+    if (stateLabel) stateLabel.textContent = "正在重播语音…";
+  }
+
+  async function rateTurnById(dbTurnId, nextRating, likeBtn, dislikeBtn) {
+    const finalRating = nextRating;
+    if (likeBtn) likeBtn.classList.toggle("is-active", finalRating === 1);
+    if (dislikeBtn) dislikeBtn.classList.toggle("is-active-warn", finalRating === -1);
+    if (dbTurnId > 0) {
+      try {
+        await fetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}/feedback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating: finalRating }),
+        });
+      } catch (_) {}
+    }
+    if (metaLine) {
+      metaLine.textContent = finalRating === 1 ? "已点赞该回答 👍" : (finalRating === -1 ? "已标记该回答需改进 👎" : "已取消评价");
+    }
+  }
+
+  function openQuickKeyboardWithText(prefill = "") {
+    if (!quickKeyboardBar || !quickKeyboardInput) return;
+    quickKeyboardBar.classList.remove("hidden");
+    if (prefill) {
+      quickKeyboardInput.value = prefill;
+    }
+    requestAnimationFrame(() => {
+      quickKeyboardInput.focus();
+      try {
+        quickKeyboardInput.setSelectionRange(quickKeyboardInput.value.length, quickKeyboardInput.value.length);
+      } catch (_) {}
+    });
+  }
+
+  function triggerQuestionTurn(qText, { overrideBackend = "", deepMode = false } = {}) {
+    const clean = (qText || "").trim();
+    if (!clean) return;
+    unlockPlaybackAudio();
+    stopPlayback();
+    const labelPrefix = deepMode ? "[深入解答] " : (overrideBackend ? `[重答:${overrideBackend}] ` : "");
+    beginNewUserTurn(`${labelPrefix}${clean}`);
+    liveTurnMeta.userText = clean;
+    setVisualState("thinking", "curious");
+    const payload = {
+      type: "text_turn",
+      text: deepMode ? `请针对这个问题给出更深入、结构更清晰、细节更扎实的详细解答：${clean}` : clean,
+    };
+    if (overrideBackend) payload.override_backend = overrideBackend;
+    if (deepMode) {
+      payload.force_deep = true;
+      payload.override_depth = "deep";
+      payload.override_output_length = "400";
+    } else if (overrideBackend) {
+      payload.force_deep = true;
+    }
+    sendJson(payload);
+  }
+
+  async function recallTurn(dbTurnId, wrapEl, isLive = false) {
+    if (dbTurnId > 0) {
+      try {
+        await fetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}`, { method: "DELETE" });
+      } catch (_) {}
+    }
+    if (isLive) {
+      stopPlayback();
+      userBubble.classList.add("hidden");
+      userBubble.textContent = "";
+      if (liveUserActions) liveUserActions.classList.add("hidden");
+      if (liveBotActions) liveBotActions.classList.add("hidden");
+      botBubble.textContent = "已撤回上一条提问，想聊什么可以随时再问我哦。";
+      renderCard(null);
+      liveTurnArchived = true;
+      liveTurnMeta = { dbTurnId: 0, userText: "", botText: "", rating: 0 };
+    } else if (wrapEl && wrapEl.parentNode) {
+      wrapEl.parentNode.removeChild(wrapEl);
+    }
+    if (metaLine) metaLine.textContent = "已撤回并删除该轮提问记录";
+  }
 
   function formatShortTime(tsMs) {
     const d = new Date(tsMs || Date.now());
@@ -275,26 +430,109 @@
     });
   }
 
-  function createHistoryTurnNode({ userText = "", botText = "", cardEl = null, tsMs = Date.now(), routeLabel = "" }) {
+  function createHistoryTurnNode({ userText = "", botText = "", cardEl = null, tsMs = Date.now(), routeLabel = "", dbTurnId = 0, rating = 0 }) {
     const wrap = document.createElement("div");
     wrap.className = "history-turn";
+    if (dbTurnId) wrap.dataset.dbTurnId = String(dbTurnId);
+    const cleanUserText = (userText || "").replace(/^我：/, "").trim();
+    const cleanBotText = (botText || "").trim();
     if (tsMs) {
       const stamp = document.createElement("div");
       stamp.className = "turn-timestamp";
       stamp.textContent = routeLabel ? `${formatShortTime(tsMs)} · ${routeLabel}` : formatShortTime(tsMs);
       wrap.appendChild(stamp);
     }
-    if (userText) {
+    if (cleanUserText) {
       const ub = document.createElement("div");
       ub.className = "bubble user-bubble";
-      ub.textContent = userText.startsWith("我：") ? userText : `我：${userText}`;
+      ub.textContent = `我：${cleanUserText}`;
       wrap.appendChild(ub);
+
+      const uActs = document.createElement("div");
+      uActs.className = "msg-actions user-actions";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "act-btn";
+      editBtn.textContent = "✏️ 修改";
+      editBtn.addEventListener("click", () => openQuickKeyboardWithText(cleanUserText));
+      const recallBtn = document.createElement("button");
+      recallBtn.type = "button";
+      recallBtn.className = "act-btn warn";
+      recallBtn.textContent = "↩️ 撤回";
+      recallBtn.addEventListener("click", () => recallTurn(dbTurnId, wrap, false));
+      uActs.appendChild(editBtn);
+      uActs.appendChild(recallBtn);
+      wrap.appendChild(uActs);
     }
-    if (botText) {
+    if (cleanBotText) {
       const bb = document.createElement("div");
       bb.className = "bubble bot-bubble";
-      bb.textContent = botText;
+      bb.textContent = cleanBotText;
       wrap.appendChild(bb);
+
+      let curRating = Number(rating) || 0;
+      const bActs = document.createElement("div");
+      bActs.className = "msg-actions bot-actions";
+
+      const replayBtn = document.createElement("button");
+      replayBtn.type = "button";
+      replayBtn.className = "act-btn";
+      replayBtn.textContent = "🔊 重播";
+      replayBtn.addEventListener("click", () => replayAnswerVoice(cleanBotText));
+
+      const likeBtn = document.createElement("button");
+      likeBtn.type = "button";
+      likeBtn.className = `act-btn${curRating === 1 ? " is-active" : ""}`;
+      likeBtn.textContent = "👍";
+      const dislikeBtn = document.createElement("button");
+      dislikeBtn.type = "button";
+      dislikeBtn.className = `act-btn${curRating === -1 ? " is-active-warn" : ""}`;
+      dislikeBtn.textContent = "👎 需改进";
+      likeBtn.addEventListener("click", () => {
+        curRating = curRating === 1 ? 0 : 1;
+        rateTurnById(dbTurnId, curRating, likeBtn, dislikeBtn);
+      });
+      dislikeBtn.addEventListener("click", () => {
+        curRating = curRating === -1 ? 0 : -1;
+        rateTurnById(dbTurnId, curRating, likeBtn, dislikeBtn);
+      });
+
+      const modelSel = document.createElement("select");
+      modelSel.className = "act-model-select";
+      modelSel.title = "选择重新回答使用的模型";
+      REGEN_MODEL_OPTIONS.forEach(([val, lbl]) => {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = lbl;
+        modelSel.appendChild(opt);
+      });
+
+      const regenBtn = document.createElement("button");
+      regenBtn.type = "button";
+      regenBtn.className = "act-btn";
+      regenBtn.textContent = "🔄 重答";
+      regenBtn.addEventListener("click", () => triggerQuestionTurn(cleanUserText || cleanBotText.slice(0, 60), { overrideBackend: modelSel.value }));
+
+      const deepBtn = document.createElement("button");
+      deepBtn.type = "button";
+      deepBtn.className = "act-btn accent";
+      deepBtn.textContent = "🔎 深入解答";
+      deepBtn.addEventListener("click", () => triggerQuestionTurn(cleanUserText || cleanBotText.slice(0, 60), { deepMode: true }));
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "act-btn";
+      copyBtn.textContent = "📋 复制";
+      copyBtn.addEventListener("click", () => copyTextToClipboard(cleanBotText, copyBtn));
+
+      bActs.appendChild(replayBtn);
+      bActs.appendChild(likeBtn);
+      bActs.appendChild(dislikeBtn);
+      bActs.appendChild(regenBtn);
+      bActs.appendChild(modelSel);
+      bActs.appendChild(deepBtn);
+      bActs.appendChild(copyBtn);
+      wrap.appendChild(bActs);
     }
     if (cardEl) {
       const cloned = cardEl.cloneNode(true);
@@ -317,11 +555,13 @@
     }
     const routeTag = routeBadge && !routeBadge.classList.contains("hidden") ? routeBadge.textContent.trim() : "";
     const node = createHistoryTurnNode({
-      userText: uText,
+      userText: liveTurnMeta.userText || uText,
       botText: bText && bText !== "小树正在认真思考…" ? bText : "",
       cardEl: hasCard ? visualCard : null,
       tsMs: Date.now(),
       routeLabel: routeTag,
+      dbTurnId: liveTurnMeta.dbTurnId || 0,
+      rating: liveTurnMeta.rating || 0,
     });
     chatHistory.appendChild(node);
     while (chatHistory.children.length > 40) {
@@ -332,11 +572,17 @@
 
   function beginNewUserTurn(displayText) {
     archiveCurrentTurnToHistory();
-    userBubble.textContent = displayText.startsWith("我：") ? displayText : `我：${displayText}`;
+    const cleanQ = (displayText || "").replace(/^我：/, "").trim();
+    userBubble.textContent = `我：${cleanQ}`;
     userBubble.classList.remove("hidden");
+    if (liveUserActions) liveUserActions.classList.remove("hidden");
+    if (liveBotActions) liveBotActions.classList.add("hidden");
+    if (liveLikeBtn) liveLikeBtn.classList.remove("is-active");
+    if (liveDislikeBtn) liveDislikeBtn.classList.remove("is-active-warn");
     botBubble.textContent = "小树正在认真思考…";
     renderCard(null);
     liveTurnArchived = false;
+    liveTurnMeta = { dbTurnId: 0, userText: cleanQ, botText: "", rating: 0 };
     scrollFeedToBottom(true);
   }
 
@@ -356,6 +602,9 @@
           userText: t.user_text || "",
           botText: t.assistant_text || "",
           tsMs: (t.created_at || 0) * 1000,
+          routeLabel: t.route || "",
+          dbTurnId: Number(t.id) || 0,
+          rating: Number(t.feedback_rating) || 0,
         });
         chatHistory.appendChild(node);
       });
@@ -884,6 +1133,12 @@
     }
     if (onkyoL1Check) onkyoL1Check.checked = Boolean(c.onkyo_l1_enabled);
     if (homeL1Check) homeL1Check.checked = Boolean(c.home_l1_enabled);
+    if (codexEffortSelect && c.codex_reasoning_effort) codexEffortSelect.value = c.codex_reasoning_effort;
+    if (codexTimeoutSelect && c.codex_timeout_s) codexTimeoutSelect.value = String(c.codex_timeout_s);
+    if (codexEphemeralCheck && typeof c.codex_ephemeral === "boolean") codexEphemeralCheck.checked = c.codex_ephemeral;
+    if (cursorModelSelect && c.cursor_cli_model) cursorModelSelect.value = c.cursor_cli_model;
+    if (cursorModeSelect && c.cursor_cli_mode) cursorModeSelect.value = c.cursor_cli_mode;
+    if (cursorTimeoutSelect && c.cursor_cli_timeout_s) cursorTimeoutSelect.value = String(c.cursor_cli_timeout_s);
     if (cloudLookupCheck && typeof c.cloud_lookup_enabled === "boolean") {
       cloudLookupCheck.checked = c.cloud_lookup_enabled;
     }
@@ -1182,18 +1437,57 @@
     }
   }
 
-  function applyMemberAiPrefs(prefs, memberName = "") {
+  function renderConfigMemberBar() {
+    if (!configMemberBar || !configMemberPills) return;
+    const active = getActiveMemberObj();
+    const isParent = active && active.role === "parent";
+    if (!isParent || membersCache.length <= 1) {
+      configMemberBar.classList.add("hidden");
+      configTargetMemberId = activeMemberId;
+      return;
+    }
+    configMemberBar.classList.remove("hidden");
+    if (!configTargetMemberId || !membersCache.some((m) => m.member_id === configTargetMemberId)) {
+      configTargetMemberId = activeMemberId;
+    }
+    configMemberPills.innerHTML = "";
+    membersCache.forEach((m) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `config-member-pill${m.member_id === configTargetMemberId ? " is-selected" : ""}`;
+      btn.dataset.memberId = m.member_id;
+      btn.textContent = `${m.avatar_emoji || "👤"} ${m.display_name}`;
+      btn.addEventListener("click", () => {
+        configTargetMemberId = m.member_id;
+        renderConfigMemberBar();
+        applyMemberAiPrefs(m.ai_prefs || {}, m.display_name, m.member_id);
+        if (memberUiProfileSelect && m.ui_profile) {
+          memberUiProfileSelect.value = m.ui_profile;
+        }
+      });
+      configMemberPills.appendChild(btn);
+    });
+  }
+
+  function applyMemberAiPrefs(prefs, memberName = "", targetMemberId = "") {
     const p = prefs || {};
+    const effTargetId = targetMemberId || configTargetMemberId || activeMemberId;
+    const isForActiveChat = effTargetId === activeMemberId;
     const maxRecS = Math.max(15, Math.min(90, Number(p.max_record_s) || 20));
     const maxInChars = Math.max(120, Math.min(1500, Number(p.max_input_chars) || 240));
     const depth = DEPTH_SLIDER_VALUES.includes(p.reasoning_depth) ? p.reasoning_depth : "balanced";
     const depthIdx = DEPTH_SLIDER_VALUES.indexOf(depth);
     const outLen = OUTPUT_LENGTH_VALUES.includes(p.output_length_mode) ? p.output_length_mode : "auto";
     const outLenIdx = OUTPUT_LENGTH_VALUES.indexOf(outLen);
-    currentMaxRecordMs = maxRecS * 1000;
-    if (textInput) textInput.maxLength = maxInChars;
+    if (isForActiveChat) {
+      currentMaxRecordMs = maxRecS * 1000;
+      if (textInput) textInput.maxLength = maxInChars;
+      if (quickKeyboardInput) quickKeyboardInput.maxLength = maxInChars;
+    }
     if (aiPrefsHeading && memberName) {
-      aiPrefsHeading.textContent = `🧠 「${memberName}」个人推理与资源偏好`;
+      const activeObj = getActiveMemberObj();
+      const suffix = !isForActiveChat && activeObj ? `（当前对话仍为「${activeObj.display_name}」）` : "";
+      aiPrefsHeading.textContent = `🧠 正在配置「${memberName}」推理与资源偏好${suffix}`;
     }
     if (prefMaxRecordSlider) prefMaxRecordSlider.value = String(maxRecS);
     if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${maxRecS} 秒`;
@@ -1254,23 +1548,25 @@
       child_safe_filter_enabled: childSafe,
       resource_sites: sites,
     };
-    const active = getActiveMemberObj();
-    applyMemberAiPrefs(patch, active ? active.display_name : "");
+    const targetId = configTargetMemberId || activeMemberId;
+    const targetObj = membersCache.find((m) => m.member_id === targetId) || getActiveMemberObj();
+    applyMemberAiPrefs(patch, targetObj ? targetObj.display_name : "", targetId);
     try {
-      const resp = await fetch(`/api/household/members/${encodeURIComponent(activeMemberId)}/ai_prefs`, {
+      const resp = await fetch(`/api/household/members/${encodeURIComponent(targetId)}/ai_prefs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
       const d = await resp.json();
       if (resp.ok && d.ok && Array.isArray(d.members)) {
-        applyMembers(d.members, d.member || null);
+        applyMembers(d.members, targetId === activeMemberId ? (d.member || null) : null);
+        renderConfigMemberBar();
         if (metaLine) {
-          metaLine.textContent = `已保存「${active ? active.display_name : activeMemberId}」配置（${DEPTH_SLIDER_LABELS[depth]} / 输出${OUTPUT_LENGTH_LABELS[outLen]} / ${sites.length}个站点）`;
+          metaLine.textContent = `已保存「${targetObj ? targetObj.display_name : targetId}」配置（${DEPTH_SLIDER_LABELS[depth]} / 输出${OUTPUT_LENGTH_LABELS[outLen]} / ${sites.length}个站点）`;
         }
       }
     } catch (_) {}
-    sendJson({ type: "set_ai_prefs", ai_prefs: patch });
+    sendJson({ type: "set_ai_prefs", member_id: targetId, ai_prefs: patch });
   }
 
   // Apply the active member's saved TTS voice + embodied avatar + UI profile + personal AI prefs.
@@ -1280,10 +1576,12 @@
     const avatar = (msg && msg.avatar_id) || (member && member.avatar_id) || "xiaoshu";
     const uiProfile = (msg && msg.ui_profile) || (member && member.ui_profile) || "parent_pro";
     const aiPrefs = (msg && msg.ai_prefs) || (member && member.ai_prefs) || null;
+    configTargetMemberId = activeMemberId;
     if (voice) syncVoiceSelect(voice);
     applyAvatar(avatar);
     applyUiProfile(uiProfile);
-    if (aiPrefs) applyMemberAiPrefs(aiPrefs, member ? member.display_name : "");
+    renderConfigMemberBar();
+    if (aiPrefs) applyMemberAiPrefs(aiPrefs, member ? member.display_name : "", activeMemberId);
     renderParentWorkspacePanel();
     if (memberPrefHint && member && member.display_name) {
       memberPrefHint.textContent = "音色、形象与界面模式会自动保存到「" + member.display_name + "」";
@@ -1540,6 +1838,13 @@
           // Immediately show full reply text in the scrollable feed so pausing/interrupting voice NEVER loses text.
           if (currentReply.fullText) {
             botBubble.textContent = currentReply.fullText;
+            liveTurnMeta.botText = currentReply.fullText;
+            liveTurnMeta.rating = 0;
+            if (liveLikeBtn) liveLikeBtn.classList.remove("is-active");
+            if (liveDislikeBtn) liveDislikeBtn.classList.remove("is-active-warn");
+            if (liveBotActions && msg.phase !== "bridge") {
+              liveBotActions.classList.remove("hidden");
+            }
             liveTurnArchived = false;
             scrollFeedToBottom(false);
           }
@@ -1572,6 +1877,9 @@
           break;
         }
         case "turn_done": {
+          if (msg.db_turn_id) {
+            liveTurnMeta.dbTurnId = Number(msg.db_turn_id) || 0;
+          }
           if (isPlaybackActive()) {
             deferredState = { state: "idle", emotion: currentReply.emotion || "happy" };
           } else if (!recording && document.body.dataset.state !== "stopped") {
@@ -2475,20 +2783,27 @@
   if (memberUiProfileSelect) {
     memberUiProfileSelect.addEventListener("change", async () => {
       const nextProfile = memberUiProfileSelect.value;
-      applyUiProfile(nextProfile);
+      const targetId = configTargetMemberId || activeMemberId;
+      if (targetId === activeMemberId) {
+        applyUiProfile(nextProfile);
+      }
       try {
-        const resp = await fetch(`/api/household/members/${encodeURIComponent(activeMemberId)}/ui_profile`, {
+        const resp = await fetch(`/api/household/members/${encodeURIComponent(targetId)}/ui_profile`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ui_profile: nextProfile }),
         });
         const d = await resp.json();
         if (resp.ok && d.ok && Array.isArray(d.members)) {
-          applyMembers(d.members, d.member || null);
-          metaLine.textContent = `已保存当前成员的界面模式：${nextProfile}`;
+          applyMembers(d.members, targetId === activeMemberId ? (d.member || null) : null);
+          renderConfigMemberBar();
+          const targetObj = membersCache.find((m) => m.member_id === targetId);
+          metaLine.textContent = `已为「${targetObj ? targetObj.display_name : targetId}」保存界面模式：${UI_PROFILE_LABELS[nextProfile] || nextProfile}`;
         }
       } catch (_) {}
-      sendJson({ type: "set_ui_profile", ui_profile: nextProfile });
+      if (targetId === activeMemberId) {
+        sendJson({ type: "set_ui_profile", ui_profile: nextProfile });
+      }
     });
   }
 
@@ -2590,9 +2905,41 @@
   if (quickPhotoBtn && quickPhotoInput) {
     quickPhotoBtn.addEventListener("click", () => {
       unlockPlaybackAudio();
-      quickPhotoInput.click();
+      if (photoChoiceSheet) {
+        photoChoiceSheet.classList.toggle("hidden");
+      } else {
+        quickPhotoInput.click();
+      }
     });
+    if (photoChoiceCameraBtn) {
+      photoChoiceCameraBtn.addEventListener("click", () => {
+        if (photoChoiceSheet) photoChoiceSheet.classList.add("hidden");
+        quickPhotoInput.click();
+      });
+    }
+    if (photoChoiceAlbumBtn && quickAlbumInput) {
+      photoChoiceAlbumBtn.addEventListener("click", () => {
+        if (photoChoiceSheet) photoChoiceSheet.classList.add("hidden");
+        quickAlbumInput.click();
+      });
+      quickAlbumInput.addEventListener("change", () => {
+        const f = quickAlbumInput.files && quickAlbumInput.files[0];
+        if (f) {
+          const prompt = currentUiProfile === "child_easy"
+            ? "请看看我选的这张图，用小朋友听得懂的话告诉我你看到了什么！"
+            : "请看看这张图，简洁告诉我里面是什么或帮我读一下主要内容。";
+          loadPhotoFile(f, prompt);
+        }
+        quickAlbumInput.value = "";
+      });
+    }
+    if (photoChoiceBackBtn && photoChoiceSheet) {
+      photoChoiceBackBtn.addEventListener("click", () => {
+        photoChoiceSheet.classList.add("hidden");
+      });
+    }
     quickPhotoInput.addEventListener("change", () => {
+      if (photoChoiceSheet) photoChoiceSheet.classList.add("hidden");
       const f = quickPhotoInput.files && quickPhotoInput.files[0];
       if (f) {
         const prompt = currentUiProfile === "child_easy"
@@ -2603,6 +2950,95 @@
       quickPhotoInput.value = "";
     });
   }
+
+  // Live turn user & bot action buttons
+  if (liveEditQBtn) {
+    liveEditQBtn.addEventListener("click", () => {
+      const q = liveTurnMeta.userText || (userBubble ? userBubble.textContent.replace(/^我：/, "").trim() : "");
+      if (q) openQuickKeyboardWithText(q);
+    });
+  }
+  if (liveRecallQBtn) {
+    liveRecallQBtn.addEventListener("click", () => recallTurn(liveTurnMeta.dbTurnId, null, true));
+  }
+  if (liveReplayBtn) {
+    liveReplayBtn.addEventListener("click", () => {
+      const txt = liveTurnMeta.botText || (botBubble ? botBubble.textContent.trim() : "");
+      if (txt) replayAnswerVoice(txt, currentReply.emotion || "happy");
+    });
+  }
+  if (liveLikeBtn) {
+    liveLikeBtn.addEventListener("click", () => {
+      liveTurnMeta.rating = liveTurnMeta.rating === 1 ? 0 : 1;
+      rateTurnById(liveTurnMeta.dbTurnId, liveTurnMeta.rating, liveLikeBtn, liveDislikeBtn);
+    });
+  }
+  if (liveDislikeBtn) {
+    liveDislikeBtn.addEventListener("click", () => {
+      liveTurnMeta.rating = liveTurnMeta.rating === -1 ? 0 : -1;
+      rateTurnById(liveTurnMeta.dbTurnId, liveTurnMeta.rating, liveLikeBtn, liveDislikeBtn);
+    });
+  }
+  if (liveRegenBtn) {
+    liveRegenBtn.addEventListener("click", () => {
+      const q = liveTurnMeta.userText || (userBubble ? userBubble.textContent.replace(/^我：/, "").trim() : "");
+      const modelVal = liveRegenModelSelect ? liveRegenModelSelect.value : "";
+      if (q) triggerQuestionTurn(q, { overrideBackend: modelVal });
+    });
+  }
+  if (liveDeepBtn) {
+    liveDeepBtn.addEventListener("click", () => {
+      const q = liveTurnMeta.userText || (userBubble ? userBubble.textContent.replace(/^我：/, "").trim() : "");
+      if (q) triggerQuestionTurn(q, { deepMode: true });
+    });
+  }
+  if (liveCopyBtn) {
+    liveCopyBtn.addEventListener("click", () => {
+      const txt = liveTurnMeta.botText || (botBubble ? botBubble.textContent.trim() : "");
+      if (txt) copyTextToClipboard(txt, liveCopyBtn);
+    });
+  }
+
+  // Compact keyboard toggle button & inline composer bar
+  if (keyboardToggleBtn && quickKeyboardBar) {
+    keyboardToggleBtn.addEventListener("click", () => {
+      const willOpen = quickKeyboardBar.classList.contains("hidden");
+      quickKeyboardBar.classList.toggle("hidden", !willOpen);
+      if (willOpen && quickKeyboardInput) {
+        requestAnimationFrame(() => quickKeyboardInput.focus());
+      }
+    });
+  }
+  if (quickKeyboardCloseBtn && quickKeyboardBar) {
+    quickKeyboardCloseBtn.addEventListener("click", () => {
+      quickKeyboardBar.classList.add("hidden");
+    });
+  }
+  if (quickKeyboardBar && quickKeyboardInput) {
+    quickKeyboardBar.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const val = quickKeyboardInput.value.trim();
+      if (!val) return;
+      quickKeyboardInput.value = "";
+      triggerQuestionTurn(val);
+    });
+  }
+
+  // Codex Exec / Cursor CLI runtime parameter switches
+  function sendCliParamControls() {
+    sendJson({
+      type: "set_controls",
+      codex_reasoning_effort: codexEffortSelect ? codexEffortSelect.value : "low",
+      codex_timeout_s: codexTimeoutSelect ? Number(codexTimeoutSelect.value) : 60,
+      codex_ephemeral: codexEphemeralCheck ? codexEphemeralCheck.checked : true,
+      cursor_cli_model: cursorModelSelect ? cursorModelSelect.value : "auto",
+      cursor_cli_mode: cursorModeSelect ? cursorModeSelect.value : "ask",
+      cursor_cli_timeout_s: cursorTimeoutSelect ? Number(cursorTimeoutSelect.value) : 60,
+    });
+  }
+  [codexEffortSelect, codexTimeoutSelect, codexEphemeralCheck, cursorModelSelect, cursorModeSelect, cursorTimeoutSelect].forEach((el) => {
+    if (el) el.addEventListener("change", sendCliParamControls);
+  });
 
   if (childQuickChips) {
     childQuickChips.addEventListener("click", (ev) => {

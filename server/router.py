@@ -326,13 +326,37 @@ def _build_card(
     return CardPayload(title=title or "小树小笔记", points=points, kind=kind, links=links)
 
 
+def _extract_partial_json_reply(raw: str) -> str:
+    """Recover the spoken `reply` text if a small model hit max_tokens and emitted truncated JSON."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    m = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)', text, re.S)
+    if m:
+        snippet = m.group(1)
+        try:
+            return json.loads(f'"{snippet}"')
+        except Exception:
+            return snippet.replace('\\"', '"').replace("\\n", " ").strip()
+    # Never leak raw JSON structural keys like {"route": "local", "tier": ...}
+    if text.startswith("{") and ('"route"' in text or '"tier"' in text or '"emotion"' in text):
+        return ""
+    return text
+
+
 def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
+        recovered = _extract_partial_json_reply(raw)
+        fallback_reply = (
+            sanitize_spoken_reply(recovered, max_chars=120)
+            if recovered
+            else "小树刚才有点走神了，能再跟我说一遍吗？"
+        )
         return RouteDecision(
             route="local",
             emotion="happy",
-            reply=sanitize_spoken_reply(raw, max_chars=120),
+            reply=fallback_reply,
             card=None,
             cloud_reason="",
             elapsed_ms=elapsed_ms,
@@ -491,10 +515,11 @@ def parse_cloud_decision(
 ) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
+        recovered = _extract_partial_json_reply(raw)
         return RouteDecision(
             route="cloud",
             emotion="happy",
-            reply=sanitize_spoken_reply(raw, max_chars=max_reply_chars),
+            reply=sanitize_spoken_reply(recovered or "小树刚才整理回答时有点卡顿，我们再试一次吧！", max_chars=max_reply_chars),
             card=None,
             cloud_reason="",
             elapsed_ms=elapsed_ms,
@@ -588,20 +613,24 @@ def build_codex_exec_command(
     model: str = SETTINGS.codex_model,
     image_paths: list[str] | None = None,
     reasoning_effort: str = SETTINGS.codex_reasoning_effort,
+    ephemeral: bool = True,
 ) -> list[str]:
-    """Build a read-only, ephemeral `codex exec` invocation."""
+    """Build a read-only `codex exec` invocation."""
     cmd = [
         codex_bin,
         "exec",
         "--sandbox",
         "read-only",
-        "--ephemeral",
+    ]
+    if ephemeral:
+        cmd.append("--ephemeral")
+    cmd.extend([
         "--skip-git-repo-check",
         "--color",
         "never",
         "-o",
         str(out_file),
-    ]
+    ])
     if model:
         cmd.extend(["-m", model])
     if reasoning_effort:
@@ -617,14 +646,16 @@ def build_cursor_cli_command(
     *,
     cursor_bin: str = SETTINGS.cursor_cli_bin,
     model: str = SETTINGS.cursor_cli_model,
+    mode: str = "ask",
 ) -> list[str]:
-    """Build a read-only headless `cursor-agent` invocation (`-p --mode ask`)."""
+    """Build a read-only headless `cursor-agent` invocation (`-p --mode ask|plan`)."""
+    safe_mode = "plan" if str(mode or "").strip().lower() == "plan" else "ask"
     cmd = [
         cursor_bin,
         "-p",
         "--trust",
         "--mode",
-        "ask",
+        safe_mode,
         "--output-format",
         "text",
     ]
@@ -688,7 +719,9 @@ class CognitiveRouter:
             "model": SETTINGS.fast_llm_model,
             "messages": messages,
             "temperature": 0.35,
-            "max_tokens": 260 if turn.vision_frames else 220,
+            "max_tokens": 360 if not turn.vision_frames else 400,
+            "repeat_penalty": 1.15,
+            "frequency_penalty": 0.25,
             "chat_template_kwargs": {"enable_thinking": False},
         }
         timeout_s = max(SETTINGS.fast_llm_timeout_s, 25.0) if turn.vision_frames else SETTINGS.fast_llm_timeout_s
@@ -735,6 +768,7 @@ class CognitiveRouter:
         codex_model: str | None = None,
         allow_cloud_fallback: bool = True,
         tool_executor: HostToolExecutor | None = None,
+        cli_params: dict[str, Any] | None = None,
     ) -> RouteDecision:
         selected = normalize_cloud_backend(backend or SETTINGS.cloud_backend)
         if selected == "kilo_autofree":
@@ -742,7 +776,7 @@ class CognitiveRouter:
         if selected == "grok_http":
             return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
         if selected == "cursor_cli":
-            return await self._slow_reason_cursor_cli(session_id, turn, reason)
+            return await self._slow_reason_cursor_cli(session_id, turn, reason, cli_params=cli_params)
         if selected == "local_qwen4":
             decision = await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
             if decision.source == "fallback" and allow_cloud_fallback and Path(SETTINGS.codex_bin).exists():
@@ -752,6 +786,7 @@ class CognitiveRouter:
                     turn,
                     reason,
                     codex_model=codex_model,
+                    cli_params=cli_params,
                 )
             return decision
         return await self._slow_reason_codex_exec(
@@ -759,6 +794,7 @@ class CognitiveRouter:
             turn,
             reason,
             codex_model=codex_model,
+            cli_params=cli_params,
         )
 
     async def _slow_reason_codex_exec(
@@ -768,6 +804,7 @@ class CognitiveRouter:
         reason: str,
         *,
         codex_model: str | None = None,
+        cli_params: dict[str, Any] | None = None,
     ) -> RouteDecision:
         t0 = time.perf_counter()
         history_lines = []
@@ -847,13 +884,20 @@ class CognitiveRouter:
             out_path = Path(tf.name)
 
         selected_model = normalize_codex_model(codex_model)
-        eff = "medium" if turn.reasoning_depth == "deep" else SETTINGS.codex_reasoning_effort
+        cp = cli_params or {}
+        cfg_effort = str(cp.get("codex_reasoning_effort") or SETTINGS.codex_reasoning_effort).strip().lower()
+        if cfg_effort not in ("low", "medium", "high"):
+            cfg_effort = SETTINGS.codex_reasoning_effort
+        eff = "medium" if (turn.reasoning_depth == "deep" and cfg_effort == "low") else cfg_effort
+        codex_ephemeral = bool(cp.get("codex_ephemeral", True))
+        codex_timeout = max(15.0, min(180.0, float(cp.get("codex_timeout_s") or SETTINGS.codex_timeout_s)))
         cmd = build_codex_exec_command(
             out_file=out_path,
             codex_bin=SETTINGS.codex_bin,
             model=selected_model,
             image_paths=cloud_image_paths,
             reasoning_effort=eff,
+            ephemeral=codex_ephemeral,
         )
 
         proc: asyncio.subprocess.Process | None = None
@@ -869,7 +913,7 @@ class CognitiveRouter:
             self._active_procs[session_id] = proc
             _, stderr = await asyncio.wait_for(
                 proc.communicate(prompt.encode("utf-8")),
-                timeout=SETTINGS.codex_timeout_s,
+                timeout=codex_timeout,
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
@@ -1096,6 +1140,8 @@ class CognitiveRouter:
         session_id: str,
         turn: TurnInput,
         reason: str,
+        *,
+        cli_params: dict[str, Any] | None = None,
     ) -> RouteDecision:
         """Headless read-only `cursor-agent -p --mode ask` cloud backend."""
         t0 = time.perf_counter()
@@ -1139,10 +1185,16 @@ class CognitiveRouter:
         if api_key:
             child_env["CURSOR_API_KEY"] = api_key
 
+        cp = cli_params or {}
+        cursor_model = str(cp.get("cursor_cli_model") or SETTINGS.cursor_cli_model or "auto").strip()
+        cursor_mode = str(cp.get("cursor_cli_mode") or "ask").strip().lower()
+        cursor_timeout = max(15.0, min(180.0, float(cp.get("cursor_cli_timeout_s") or SETTINGS.cursor_cli_timeout_s)))
+
         cmd = build_cursor_cli_command(
             prompt,
             cursor_bin=SETTINGS.cursor_cli_bin,
-            model=SETTINGS.cursor_cli_model,
+            model=cursor_model,
+            mode=cursor_mode,
         )
         proc: asyncio.subprocess.Process | None = None
         try:
@@ -1156,7 +1208,7 @@ class CognitiveRouter:
             self._active_procs[session_id] = proc
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(),
-                timeout=SETTINGS.cursor_cli_timeout_s,
+                timeout=cursor_timeout,
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             raw = stdout.decode("utf-8", errors="replace").strip()

@@ -310,3 +310,70 @@ def test_output_length_mode_overseas_child_safe_and_site_filters(tmp_path: Path)
     assert "https://www.zhihu.com/question/555" not in safe_urls
     assert "https://www.bilibili.com/video/BV1stock99" not in safe_urls
 
+
+def test_truncated_json_recovery_turn_feedback_recall_and_cli_params(tmp_path: Path, monkeypatch):
+    from server.router import build_codex_exec_command, build_cursor_cli_command, parse_fast_decision
+
+    # 1) Truncated 2B JSON never leaks raw JSON keys to user/TTS
+    broken = '{ "route": "local", "tier": "fast2b", "emotion": "happy", "reply": "好呀，我们开始数数吧！'
+    dec = parse_fast_decision(broken, 120)
+    assert dec.reply == "好呀，我们开始数数吧！"
+    assert '"route"' not in dec.reply
+
+    # 2) Codex & Cursor CLI parameter builders respect ephemeral/mode/effort
+    cmd_codex_non_eph = build_codex_exec_command(
+        tmp_path / "out.txt", model="gpt-6.3-astra", reasoning_effort="high", ephemeral=False
+    )
+    assert "--ephemeral" not in cmd_codex_non_eph
+    assert 'model_reasoning_effort="high"' in cmd_codex_non_eph
+
+    cmd_cursor_plan = build_cursor_cli_command("hi", model="claude-4.5-sonnet", mode="plan")
+    assert "--mode" in cmd_cursor_plan and "plan" in cmd_cursor_plan
+
+    # 3) Turn rating & recall/delete REST endpoints + CLI param controls persistence
+    tmp_store = HouseholdStore(tmp_path / "turn_ops.db")
+    monkeypatch.setattr(RUNTIME, "store", tmp_store)
+    tid = tmp_store.record_turn(
+        member_id="mom",
+        session_id="s1",
+        device_name="pad",
+        user_text="维生素D什么时候吃？",
+        assistant_text="建议随餐服用。",
+        route="cloud:codex_exec",
+    )
+    client = TestClient(app)
+
+    r_rate = client.post(f"/api/household/turns/{tid}/feedback", json={"rating": -1, "note": "需要更详细"})
+    assert r_rate.status_code == 200 and r_rate.json()["rating"] == -1
+    turns = tmp_store.list_turns(member_id="mom", limit=5)
+    assert turns[0]["feedback_rating"] == -1
+
+    r_del = client.delete(f"/api/household/turns/{tid}")
+    assert r_del.status_code == 200 and r_del.json()["deleted_turn_id"] == tid
+    assert tmp_store.list_turns(member_id="mom", limit=5) == []
+
+    # 4) WS set_controls persists Codex/Cursor CLI params
+    with client.websocket_connect("/ws/companion") as ws:
+        ws.receive_json()  # ready
+        ws.send_json(
+            {
+                "type": "set_controls",
+                "codex_reasoning_effort": "high",
+                "codex_timeout_s": 90,
+                "codex_ephemeral": False,
+                "cursor_cli_model": "claude-4.5-sonnet",
+                "cursor_cli_mode": "plan",
+                "cursor_cli_timeout_s": 45,
+            }
+        )
+        ev = ws.receive_json()
+        assert ev["type"] == "controls_updated"
+        c = ev["controls"]
+        assert c["codex_reasoning_effort"] == "high"
+        assert c["codex_timeout_s"] == 90
+        assert c["codex_ephemeral"] is False
+        assert c["cursor_cli_model"] == "claude-4.5-sonnet"
+        assert c["cursor_cli_mode"] == "plan"
+        assert c["cursor_cli_timeout_s"] == 45
+
+

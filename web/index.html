@@ -112,7 +112,7 @@
               <button class="mini-btn" id="snapFrameBtn" type="button">📸 拍给小树看</button>
               <label class="mini-btn" for="photoFileInput">🖼️ 选照片</label>
               <input id="photoFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
-              <button class="mini-btn warn" id="closeCameraBtn" type="button">关闭镜头</button>
+              <button class="mini-btn warn" id="closeCameraBtn" type="button">⬅️ 返回对话</button>
             </div>
           </div>
           <video id="cameraPreview" class="camera-preview" autoplay playsinline muted></video>
@@ -134,7 +134,27 @@
           <div class="chat-history" id="chatHistory" role="log" aria-live="polite"></div>
           <div class="live-turn" id="liveTurn">
             <div class="bubble user-bubble hidden" id="userBubble"></div>
+            <div class="msg-actions user-actions hidden" id="liveUserActions" aria-label="提问操作">
+              <button class="act-btn" id="liveEditQBtn" type="button" title="修改问题并重新发送">✏️ 修改</button>
+              <button class="act-btn warn" id="liveRecallQBtn" type="button" title="撤回并删除这条提问">↩️ 撤回</button>
+            </div>
             <div class="bubble bot-bubble" id="botBubble">你好呀！我是小树，有什么想问的或者想聊的，都可以告诉我哦。</div>
+            <div class="msg-actions bot-actions hidden" id="liveBotActions" aria-label="回答操作">
+              <button class="act-btn" id="liveReplayBtn" type="button" title="重新播放这条回答的语音">🔊 重播</button>
+              <button class="act-btn" id="liveLikeBtn" type="button" title="回答很棒（点赞）">👍</button>
+              <button class="act-btn" id="liveDislikeBtn" type="button" title="标记此回答值得改进">👎 需改进</button>
+              <button class="act-btn" id="liveRegenBtn" type="button" title="重新生成回答">🔄 重答</button>
+              <select class="act-model-select" id="liveRegenModelSelect" aria-label="指定重答模型" title="选择重新回答使用的模型">
+                <option value="">自动模型</option>
+                <option value="local_qwen4">本地 Qwen4</option>
+                <option value="codex_exec">Codex/GPT</option>
+                <option value="cursor_cli">Cursor CLI</option>
+                <option value="kilo_autofree">Kilo Free</option>
+                <option value="grok_http">Grok</option>
+              </select>
+              <button class="act-btn accent" id="liveDeepBtn" type="button" title="深入详细解答这个问题">🔎 深入解答</button>
+              <button class="act-btn" id="liveCopyBtn" type="button" title="复制当前回答文字">📋 复制</button>
+            </div>
             <article class="visual-card hidden" id="visualCard" data-kind="summary">
               <h2 id="cardTitle"></h2>
               <ul id="cardPoints"></ul>
@@ -163,6 +183,10 @@
             <span class="meta-line" id="memberPrefHint">音色、形象与界面模式会自动保存到当前成员</span>
           </div>
           <div class="ai-prefs-box" id="memberAiPrefsBox">
+            <div class="config-member-bar hidden" id="configMemberBar">
+              <span class="config-member-label">👥 直接配置家庭成员（无需切换当前对话人）：</span>
+              <div class="config-member-pills" id="configMemberPills" role="tablist" aria-label="选择要配置的家庭成员"></div>
+            </div>
             <div class="ai-prefs-header">
               <strong id="aiPrefsHeading">🧠 当前成员个人推理与资源偏好</strong>
               <span class="meta-line" id="aiPrefsSaveHint">按成员独立保存，切换角色或声纹识别后自动切换</span>
@@ -290,6 +314,62 @@
               <option value="gpt-5.6-luna">gpt-5.6-luna</option>
             </select>
           </div>
+          <div class="cli-params-box" id="cliParamsBox">
+            <div class="ai-prefs-header">
+              <strong>⚙️ Codex Exec / Cursor CLI 运行参数开关</strong>
+              <span class="meta-line">调整思考深度、超时与会话隔离，实时生效并自动保存</span>
+            </div>
+            <div class="cli-params-grid">
+              <label class="cli-param-field">
+                <span>Codex 思考深度 <em class="param-desc">（越深越详尽，耗时略增）</em></span>
+                <select id="codexEffortSelect">
+                  <option value="low">低 · 快速响应</option>
+                  <option value="medium">中 · 均衡推荐</option>
+                  <option value="high">高 · 深度推理</option>
+                </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Codex 超时保护 <em class="param-desc">（单轮最长等待）</em></span>
+                <select id="codexTimeoutSelect">
+                  <option value="30">30 秒</option>
+                  <option value="45">45 秒</option>
+                  <option value="60" selected>60 秒（推荐）</option>
+                  <option value="90">90 秒</option>
+                  <option value="120">120 秒</option>
+                </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Cursor CLI 首选模型 <em class="param-desc">（自动或指定）</em></span>
+                <select id="cursorModelSelect">
+                  <option value="auto">自动分配（auto）</option>
+                  <option value="claude-4.5-sonnet">Claude 4.5 Sonnet</option>
+                  <option value="gpt-5">GPT-5</option>
+                  <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+                </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Cursor CLI 运行模式 <em class="param-desc">（均保持只读安全）</em></span>
+                <select id="cursorModeSelect">
+                  <option value="ask">只读问答（默认）</option>
+                  <option value="plan">深度规划分析</option>
+                </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Cursor CLI 超时保护 <em class="param-desc">（单轮最长等待）</em></span>
+                <select id="cursorTimeoutSelect">
+                  <option value="30">30 秒</option>
+                  <option value="45">45 秒</option>
+                  <option value="60" selected>60 秒（推荐）</option>
+                  <option value="90">90 秒</option>
+                  <option value="120">120 秒</option>
+                </select>
+              </label>
+              <label class="toggle-pill cli-ephemeral-pill">
+                <input type="checkbox" id="codexEphemeralCheck" checked />
+                <span>🔒 Codex 独立临时会话（每轮隔离、保护隐私）</span>
+              </label>
+            </div>
+          </div>
           <form class="member-add-form" id="homeLocationForm">
             <input id="homeCityInput" type="text" placeholder="天气城市（如：上海 / 北京 / 深圳，仅本机保存）" maxlength="32" autocomplete="off" />
             <button type="submit">保存城市</button>
@@ -412,8 +492,27 @@
       </div>
     </div>
 
+    <div class="photo-choice-sheet hidden" id="photoChoiceSheet" role="dialog" aria-label="拍图问选择">
+      <div class="photo-choice-header">
+        <strong>📸 拍图问小树</strong>
+        <span class="meta-line">拍照或选照片发给小树看，误触可直接返回</span>
+      </div>
+      <div class="photo-choice-actions">
+        <button class="mini-btn primary" id="photoChoiceCameraBtn" type="button">📸 立即拍照</button>
+        <button class="mini-btn" id="photoChoiceAlbumBtn" type="button">🖼️ 从相册选图</button>
+        <button class="mini-btn warn" id="photoChoiceBackBtn" type="button">⬅️ 返回对话</button>
+      </div>
+    </div>
+
+    <form class="quick-keyboard-bar hidden" id="quickKeyboardBar">
+      <input id="quickKeyboardInput" type="text" placeholder="打字问小树（回车或点发送）…" autocomplete="off" />
+      <button class="kb-send-btn" id="quickKeyboardSendBtn" type="submit">发送</button>
+      <button class="kb-close-btn" id="quickKeyboardCloseBtn" type="button" title="收起键盘输入">✕</button>
+    </form>
+
     <footer class="controls">
       <input id="quickPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
+      <input id="quickAlbumInput" type="file" accept="image/*" class="hidden" />
       <button class="talk-btn" id="talkBtn" type="button">
         <span class="btn-icon" id="talkIcon">🎤</span>
         <span class="btn-text" id="talkText">点击说话</span>
@@ -422,7 +521,8 @@
         <span class="btn-icon" id="holdTalkIcon">🎙️</span>
         <span class="btn-text" id="holdTalkText">按住说话，松开发送</span>
       </button>
-      <button class="quick-photo-btn" id="quickPhotoBtn" type="button" title="一键拍照并直接发给小树看">
+      <button class="kb-toggle-btn" id="keyboardToggleBtn" type="button" title="切换到键盘打字输入" aria-label="键盘输入">⌨️</button>
+      <button class="quick-photo-btn" id="quickPhotoBtn" type="button" title="拍照或选图发给小树看">
         <span class="btn-icon">📸</span>
         <span class="btn-text" id="quickPhotoText">一键拍图问</span>
       </button>

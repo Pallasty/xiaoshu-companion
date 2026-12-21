@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
+import re
 import time
 import uuid
 from collections import deque
@@ -70,6 +72,23 @@ class ParentControls:
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
+    # Codex Exec & Cursor CLI runtime parameters (human-friendly parent controls)
+    codex_reasoning_effort: str = SETTINGS.codex_reasoning_effort  # "low" | "medium" | "high"
+    codex_timeout_s: int = int(SETTINGS.codex_timeout_s)  # 30..180s
+    codex_ephemeral: bool = True  # isolated ephemeral session per turn
+    cursor_cli_model: str = SETTINGS.cursor_cli_model or "auto"
+    cursor_cli_timeout_s: int = int(SETTINGS.cursor_cli_timeout_s)  # 30..180s
+    cursor_cli_mode: str = "ask"  # "ask" | "plan"
+
+    def cli_params_dict(self) -> dict[str, Any]:
+        return {
+            "codex_reasoning_effort": self.codex_reasoning_effort,
+            "codex_timeout_s": self.codex_timeout_s,
+            "codex_ephemeral": self.codex_ephemeral,
+            "cursor_cli_model": self.cursor_cli_model,
+            "cursor_cli_timeout_s": self.cursor_cli_timeout_s,
+            "cursor_cli_mode": self.cursor_cli_mode,
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +102,7 @@ class ParentControls:
             "cloud_lookup_enabled": self.cloud_lookup_enabled,
             "voiceprint_enabled": self.voiceprint_enabled,
             "cloud_turn_budget": self.cloud_turn_budget,
+            **self.cli_params_dict(),
         }
 
 
@@ -165,6 +185,26 @@ class CompanionRuntime:
         elif self.store.voiceprint_counts():
             # Restore enabled state automatically if parent already enrolled local voiceprints
             self.controls.voiceprint_enabled = True
+        # Restore persisted Codex Exec / Cursor CLI runtime parameters if present
+        raw_cli = self.store.get_setting("cli_params_json", "").strip()
+        if raw_cli:
+            try:
+                cp = json.loads(raw_cli)
+                if isinstance(cp, dict):
+                    if cp.get("codex_reasoning_effort") in ("low", "medium", "high"):
+                        self.controls.codex_reasoning_effort = cp["codex_reasoning_effort"]
+                    if "codex_timeout_s" in cp:
+                        self.controls.codex_timeout_s = max(15, min(180, int(cp["codex_timeout_s"])))
+                    if "codex_ephemeral" in cp:
+                        self.controls.codex_ephemeral = bool(cp["codex_ephemeral"])
+                    if isinstance(cp.get("cursor_cli_model"), str) and cp["cursor_cli_model"].strip():
+                        self.controls.cursor_cli_model = cp["cursor_cli_model"].strip()[:64]
+                    if "cursor_cli_timeout_s" in cp:
+                        self.controls.cursor_cli_timeout_s = max(15, min(180, int(cp["cursor_cli_timeout_s"])))
+                    if cp.get("cursor_cli_mode") in ("ask", "plan"):
+                        self.controls.cursor_cli_mode = cp["cursor_cli_mode"]
+            except Exception:
+                pass
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=30)
@@ -609,6 +649,45 @@ async def clear_household_history(member_id: str | None = None):
     )
 
 
+@app.post("/api/household/turns/{turn_id}/feedback")
+async def rate_household_turn(turn_id: int, payload: dict[str, Any] = Body(...)):
+    """Save user thumbs-up (+1) or needs-improvement (-1) rating for a specific turn."""
+    try:
+        rating = int(payload.get("rating", 0))
+    except (TypeError, ValueError):
+        rating = 0
+    note = str(payload.get("note") or "")
+    ok = RUNTIME.store.rate_turn(turn_id, rating, note)
+    if not ok:
+        return JSONResponse({"ok": False, "error": "未找到对应的历史回复"}, status_code=404)
+    return JSONResponse({"ok": True, "turn_id": turn_id, "rating": 1 if rating > 0 else (-1 if rating < 0 else 0)})
+
+
+@app.delete("/api/household/turns/{turn_id}")
+async def delete_household_turn(turn_id: int):
+    """Recall / delete a single user+assistant turn from local history and active session context."""
+    removed = RUNTIME.store.delete_turn(turn_id)
+    if removed is None:
+        return JSONResponse({"ok": False, "error": "未找到对应的提问记录"}, status_code=404)
+    mid = str(removed.get("member_id") or "")
+    u_txt = str(removed.get("user_text") or "")
+    for s in RUNTIME.sessions.values():
+        if s.member_id == mid and s.history:
+            new_hist: list[dict[str, str]] = []
+            skip_next = False
+            for idx, item in enumerate(s.history):
+                if skip_next:
+                    skip_next = False
+                    continue
+                if item.get("role") == "user" and item.get("content") == u_txt:
+                    if idx + 1 < len(s.history) and s.history[idx + 1].get("role") == "assistant":
+                        skip_next = True
+                    continue
+                new_hist.append(item)
+            s.history = new_hist
+    return JSONResponse({"ok": True, "deleted_turn_id": turn_id})
+
+
 @app.post("/api/household/purge")
 async def purge_household_history():
     """Manually trigger 30-day expiration purge."""
@@ -897,6 +976,36 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
             RUNTIME.controls.cloud_turn_budget = max(0, min(500, budget))
         except (TypeError, ValueError):
             pass
+    cli_changed = False
+    if payload.get("codex_reasoning_effort") in ("low", "medium", "high"):
+        RUNTIME.controls.codex_reasoning_effort = str(payload["codex_reasoning_effort"])
+        cli_changed = True
+    if "codex_timeout_s" in payload:
+        try:
+            RUNTIME.controls.codex_timeout_s = max(15, min(180, int(payload["codex_timeout_s"])))
+            cli_changed = True
+        except (TypeError, ValueError):
+            pass
+    if "codex_ephemeral" in payload:
+        RUNTIME.controls.codex_ephemeral = bool(payload["codex_ephemeral"])
+        cli_changed = True
+    if isinstance(payload.get("cursor_cli_model"), str) and payload["cursor_cli_model"].strip():
+        RUNTIME.controls.cursor_cli_model = payload["cursor_cli_model"].strip()[:64]
+        cli_changed = True
+    if "cursor_cli_timeout_s" in payload:
+        try:
+            RUNTIME.controls.cursor_cli_timeout_s = max(15, min(180, int(payload["cursor_cli_timeout_s"])))
+            cli_changed = True
+        except (TypeError, ValueError):
+            pass
+    if payload.get("cursor_cli_mode") in ("ask", "plan"):
+        RUNTIME.controls.cursor_cli_mode = str(payload["cursor_cli_mode"])
+        cli_changed = True
+    if cli_changed:
+        RUNTIME.store.set_setting(
+            "cli_params_json",
+            json.dumps(RUNTIME.controls.cli_params_dict(), ensure_ascii=False),
+        )
     return RUNTIME.controls.to_dict()
 
 
@@ -1074,6 +1183,10 @@ async def _handle_turn(
     audio_bytes: bytes | None = None,
     mime_type: str = "audio/wav",
     vision_frames: list[VisionFrame] | None = None,
+    override_backend: str = "",
+    override_depth: str = "",
+    override_output_length: str = "",
+    force_deep: bool = False,
 ) -> None:
     t_turn_start = time.perf_counter()
     asr_ms = 0
@@ -1157,6 +1270,10 @@ async def _handle_turn(
                     "turn_id": turn_id,
                 },
             )
+
+        # Ignore punctuation-only ASR artifacts like "。" / "？" / "..." so they never trigger hallucinated LLM replies
+        if not frames and not re.sub(r"[\s。，？！,.?!…·、;；:：\"'“”‘’()（）]+", "", child_text):
+            child_text = ""
 
         if not child_text and frames:
             child_text = "请看看这张画面，告诉我你看到了什么！"
@@ -1335,8 +1452,8 @@ async def _handle_turn(
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
             game_context=session.game_context,
-            reasoning_depth=str(active_ai_prefs.get("reasoning_depth") or "balanced"),
-            output_length_mode=str(active_ai_prefs.get("output_length_mode") or "auto"),
+            reasoning_depth=str(override_depth or active_ai_prefs.get("reasoning_depth") or "balanced"),
+            output_length_mode=str(override_output_length or active_ai_prefs.get("output_length_mode") or "auto"),
             web_search_enabled=bool(active_ai_prefs.get("web_search_enabled")),
             recommend_links_enabled=bool(active_ai_prefs.get("recommend_links_enabled")),
             cn_resources_enabled=bool(active_ai_prefs.get("cn_resources_enabled", True)),
@@ -1374,29 +1491,44 @@ async def _handle_turn(
         if session.turn_seq != turn_id:
             return
 
-        # Respect per-member deep reasoning or 400-char detailed output preference for substantive/long questions
+        # Respect per-member deep reasoning / explicit force_deep / storytelling & knowledge escalation
+        _story_or_knowledge_cue = any(
+            kw in child_text
+            for kw in ("讲个故事", "讲一个", "睡前故事", "冷笑话", "笑话", "成语", "为什么", "原理", "怎么回事", "区别", "解释一下")
+        )
         if (
-            (turn_in.reasoning_depth == "deep" or turn_in.output_length_mode == "400")
+            (
+                force_deep
+                or bool(override_backend)
+                or turn_in.reasoning_depth == "deep"
+                or turn_in.output_length_mode == "400"
+                or _story_or_knowledge_cue
+            )
             and fast_decision.route == "local"
-            and len(child_text) >= 18
+            and (force_deep or bool(override_backend) or len(child_text) >= 10)
             and not frames
         ):
             fast_decision = RouteDecision(
                 route="cloud",
                 emotion="thinking",
-                reply="这个问题很有深度，小树帮你认真查一下再详细讲哦！",
+                reply="好的，小树认真整理一下，马上详细告诉你哦！",
                 card=None,
-                cloud_reason="member_deep_reasoning",
+                cloud_reason="force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"),
                 elapsed_ms=fast_decision.elapsed_ms,
                 source=fast_decision.source,
-                target_tier="cloud_flagship" if turn_in.web_search_enabled else "local_qwen4",
+                target_tier="cloud_flagship" if (force_deep or turn_in.web_search_enabled) else "local_qwen4",
                 handoff_brief=fast_decision.handoff_brief or child_text[:120],
             )
 
         cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
+        effective_backend = (
+            normalize_cloud_backend(override_backend)
+            if override_backend
+            else RUNTIME.controls.cloud_backend
+        )
         plan = resolve_dispatch_target(
             fast_decision,
-            configured_backend=RUNTIME.controls.cloud_backend,
+            configured_backend=effective_backend,
             flagship_codex_model=RUNTIME.controls.codex_model,
             fast_codex_model=SETTINGS.codex_fast_model,
             cloud_mode=RUNTIME.controls.cloud_mode,
@@ -1444,7 +1576,7 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
             _append_history(session, child_text, reply_text)
-            _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
+            db_turn_id = _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
             try:
                 log_id = RUNTIME.store.record_routing_log(
                     session_id=session.session_id,
@@ -1471,7 +1603,7 @@ async def _handle_turn(
             session.state = "idle"
             await _send_json(
                 ws,
-                {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id},
+                {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
             )
             return
 
@@ -1532,6 +1664,7 @@ async def _handle_turn(
                 codex_model=plan.codex_model or RUNTIME.controls.codex_model,
                 allow_cloud_fallback=plan.allow_cloud_fallback,
                 tool_executor=tool_executor,
+                cli_params=RUNTIME.controls.cli_params_dict(),
             )
         )
         try:
@@ -1600,7 +1733,7 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
             _append_history(session, child_text, deep_decision.reply)
-            _record_turn_summary(
+            db_turn_id = _record_turn_summary(
                 session,
                 child_text,
                 deep_decision.reply,
@@ -1670,7 +1803,10 @@ async def _handle_turn(
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await _send_json(
+                ws,
+                {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
+            )
         finally:
             if not slow_task.done():
                 slow_task.cancel()
@@ -1778,10 +1914,11 @@ def _record_turn_summary(
     asr_ms: int,
     llm_ms: int,
     t_start: float,
-) -> None:
+) -> int:
     total_ms = int((time.perf_counter() - t_start) * 1000)
+    db_turn_id = 0
     try:
-        RUNTIME.store.record_turn(
+        db_turn_id = RUNTIME.store.record_turn(
             member_id=session.member_id,
             session_id=session.session_id,
             device_name=session.device_name,
@@ -1811,6 +1948,7 @@ def _record_turn_summary(
             "reply_preview": reply_text[:80],
         }
     )
+    return db_turn_id
 
 
 async def _cancel_active_turn(session: SessionRecord) -> None:
@@ -1995,17 +2133,36 @@ async def companion_ws(ws: WebSocket):
 
             elif mtype == "set_ai_prefs":
                 patch = msg.get("ai_prefs") if isinstance(msg.get("ai_prefs"), dict) else msg
-                updated = RUNTIME.store.set_member_ai_prefs(session.member_id, patch)
+                target_mid = str(msg.get("member_id") or session.member_id).strip() or session.member_id
+                updated = RUNTIME.store.set_member_ai_prefs(target_mid, patch)
                 if updated is not None:
                     await _send_json(
                         ws,
                         {
                             "type": "ai_prefs_updated",
-                            "member_id": session.member_id,
+                            "member_id": target_mid,
                             "ai_prefs": updated.effective_ai_prefs(),
                             "members": _members_payload(),
                         },
                     )
+
+            elif mtype == "replay_tts":
+                replay_text = str(msg.get("text") or "").strip()[:1200]
+                replay_emotion = str(msg.get("emotion") or "happy").strip().lower()
+                if replay_text:
+                    await _cancel_active_turn(session)
+                    tid = session.turn_seq
+
+                    async def _do_replay(t_id: int, txt: str, emo: str) -> None:
+                        try:
+                            await _stream_tts_reply(ws, session, t_id, txt, emo)
+                            if session.turn_seq == t_id:
+                                session.state = "idle"
+                                await _send_json(ws, {"type": "state", "state": "idle", "emotion": emo, "turn_id": t_id})
+                        except asyncio.CancelledError:
+                            pass
+
+                    session.active_task = asyncio.create_task(_do_replay(tid, replay_text, replay_emotion))
 
             elif mtype == "set_controls":
                 updated = _apply_parent_controls(msg)
@@ -2031,10 +2188,24 @@ async def companion_ws(ws: WebSocket):
                     continue
                 if "game_context" in msg:
                     session.game_context = normalize_game_context(msg.get("game_context"))
+                override_backend = str(msg.get("override_backend") or "").strip()
+                override_depth = str(msg.get("override_depth") or "").strip()
+                override_output_length = str(msg.get("override_output_length") or "").strip()
+                force_deep = bool(msg.get("force_deep", False))
                 await _cancel_active_turn(session)
                 tid = session.turn_seq
                 session.active_task = asyncio.create_task(
-                    _handle_turn(ws, session, tid, raw_text=text, vision_frames=frames)
+                    _handle_turn(
+                        ws,
+                        session,
+                        tid,
+                        raw_text=text,
+                        vision_frames=frames,
+                        override_backend=override_backend,
+                        override_depth=override_depth,
+                        override_output_length=override_output_length,
+                        force_deep=force_deep,
+                    )
                 )
 
             elif mtype == "audio_partial":
