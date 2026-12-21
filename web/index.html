@@ -97,7 +97,8 @@
           </svg>
         </div>
         <div class="state-label" id="stateLabel">点下面按钮和我说话吧！</div>
-        <div class="vu-bar"><div class="vu-fill" id="vuFill"></div></div>
+        <div class="stage-meta hidden" id="stageMeta" aria-live="polite"></div>
+        <div class="vu-bar" id="vuBar"><div class="vu-fill" id="vuFill"></div></div>
       </section>
 
       <div class="content-col">
@@ -287,6 +288,12 @@
           <div class="drawer-row avatar-picker-row">
             <span id="avatarPickerLabel">小树形象：</span>
             <div class="avatar-picker" id="avatarPicker" role="radiogroup" aria-labelledby="avatarPickerLabel"></div>
+            <label for="thinkingMotionSelect">思考动效：</label>
+            <select id="thinkingMotionSelect" title="配置深脑等待时的形象动作与状态条动效风格">
+              <option value="vivid">灵动丰富（动作+流光+计时）</option>
+              <option value="gentle">柔和舒缓（呼吸光晕+色条）</option>
+              <option value="minimal">极简安静（仅文字与静态条）</option>
+            </select>
             <label for="cloudModeSelect">大脑模式：</label>
             <select id="cloudModeSelect">
               <option value="hybrid">本地+云端</option>

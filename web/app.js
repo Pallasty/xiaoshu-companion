@@ -5,7 +5,9 @@
   const connText = document.getElementById("connText");
   const routeBadge = document.getElementById("routeBadge");
   const stateLabel = document.getElementById("stateLabel");
+  const stageMeta = document.getElementById("stageMeta");
   const vuFill = document.getElementById("vuFill");
+  const thinkingMotionSelect = document.getElementById("thinkingMotionSelect");
   const feedbackZone = document.getElementById("feedbackZone");
   const chatHistory = document.getElementById("chatHistory");
   const scrollBottomBtn = document.getElementById("scrollBottomBtn");
@@ -281,10 +283,116 @@
     return STATE_TEXT.idle;
   }
 
-  function setVisualState(state, emotion = "happy") {
+  const STAGE_DEFAULT_TEXT = {
+    hearing: "🎧 正在认真听清你说的话…",
+    routing: "🌱 小树正在动脑筋想一想…",
+    searching: "🔍 正在帮你查阅科普资料与视频…",
+    deep_thinking: "🧠 深脑正在努力思考…",
+    organizing: "📝 正在整理答案并准备朗读…",
+  };
+
+  const THINKING_MOTION_KEY = "xiaoshu_thinking_motion";
+  let thinkingStartedAt = 0;
+  let thinkingTicker = null;
+  let currentThinkingStage = "";
+  let currentThinkingBackend = "";
+
+  function applyThinkingMotionPreset(mode, persist = false) {
+    const valid = mode === "gentle" || mode === "minimal" ? mode : "vivid";
+    document.body.dataset.thinkingMotion = valid;
+    if (thinkingMotionSelect && thinkingMotionSelect.value !== valid) {
+      thinkingMotionSelect.value = valid;
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(THINKING_MOTION_KEY, valid);
+      } catch (_e) {}
+    }
+  }
+
+  function updateStageMetaDisplay() {
+    if (!stageMeta) return;
+    if (document.body.dataset.state !== "thinking") {
+      stageMeta.classList.add("hidden");
+      stageMeta.textContent = "";
+      return;
+    }
+    const elapsedSec = thinkingStartedAt ? Math.max(0, Math.floor((Date.now() - thinkingStartedAt) / 1000)) : 0;
+    const motion = document.body.dataset.thinkingMotion || "vivid";
+    if (motion === "minimal" && elapsedSec < 2) {
+      stageMeta.classList.add("hidden");
+      return;
+    }
+    let hint = "推理进行中";
+    if (currentThinkingStage === "hearing") {
+      hint = "语音识别中";
+    } else if (currentThinkingStage === "searching") {
+      hint = "检索资料与视频中";
+    } else if (currentThinkingStage === "organizing") {
+      hint = "马上开口回答";
+    } else if (currentThinkingStage === "deep_thinking") {
+      if (elapsedSec >= 12) {
+        hint = "问题很有深度，马上就好";
+      } else if (elapsedSec >= 5) {
+        hint = "正在认真组织答案";
+      } else {
+        hint = currentThinkingBackend === "local_qwen4" ? "本地深脑计算中" : "深度推理进行中";
+      }
+    }
+    stageMeta.textContent = elapsedSec > 0 ? `${hint} · ${elapsedSec}s` : `${hint}…`;
+    stageMeta.classList.remove("hidden");
+  }
+
+  function startThinkingTicker() {
+    if (!thinkingStartedAt) {
+      thinkingStartedAt = Date.now();
+    }
+    updateStageMetaDisplay();
+    if (!thinkingTicker) {
+      thinkingTicker = setInterval(updateStageMetaDisplay, 1000);
+    }
+  }
+
+  function stopThinkingTicker() {
+    if (thinkingTicker) {
+      clearInterval(thinkingTicker);
+      thinkingTicker = null;
+    }
+    thinkingStartedAt = 0;
+    currentThinkingStage = "";
+    currentThinkingBackend = "";
+    if (stageMeta) {
+      stageMeta.classList.add("hidden");
+      stageMeta.textContent = "";
+    }
+  }
+
+  function setVisualState(state, emotion = "happy", opts = null) {
+    const prevState = document.body.dataset.state || "";
     document.body.dataset.state = state;
     document.body.dataset.emotion = emotion || "happy";
-    stateLabel.textContent = state === "idle" ? idleTextForProfile(currentUiProfile) : (STATE_TEXT[state] || STATE_TEXT.idle);
+    if (state === "thinking") {
+      const stage = (opts && opts.stage) || currentThinkingStage || "routing";
+      const backend = (opts && opts.backend) || (stage === currentThinkingStage ? currentThinkingBackend : "");
+      const stageLabel = (opts && opts.stageLabel) || "";
+      currentThinkingStage = stage;
+      currentThinkingBackend = backend;
+      document.body.dataset.stage = stage;
+      document.body.dataset.backend = backend;
+      if (prevState !== "thinking") {
+        thinkingStartedAt = Date.now();
+      }
+      stateLabel.textContent = stageLabel || STAGE_DEFAULT_TEXT[stage] || STATE_TEXT.thinking;
+      startThinkingTicker();
+    } else {
+      delete document.body.dataset.stage;
+      delete document.body.dataset.backend;
+      stopThinkingTicker();
+      if (vuFill && state !== "listening") {
+        vuFill.style.width = "0%";
+      }
+      stateLabel.textContent = state === "idle" ? idleTextForProfile(currentUiProfile) : (STATE_TEXT[state] || STATE_TEXT.idle);
+    }
   }
 
   const CARD_KIND_ICON = {
@@ -955,7 +1063,11 @@
         if (deferredState) {
           const next = deferredState;
           deferredState = null;
-          setVisualState(next.state, next.emotion);
+          setVisualState(next.state, next.emotion, {
+            stage: next.stage || "",
+            stageLabel: next.stageLabel || "",
+            backend: next.backend || "",
+          });
         } else if (document.body.dataset.state === "speaking") {
           setVisualState("idle", currentReply.emotion || "happy");
         }
@@ -1889,11 +2001,16 @@
             break;
           }
           if (!recording) {
+            const stageOpts = {
+              stage: msg.stage || "",
+              stageLabel: msg.stage_label || "",
+              backend: msg.backend || "",
+            };
             if (isPlaybackActive() && (msg.state === "thinking" || msg.state === "idle")) {
-              deferredState = { state: msg.state, emotion: emo };
+              deferredState = { state: msg.state, emotion: emo, ...stageOpts };
             } else {
               deferredState = null;
-              setVisualState(msg.state, emo);
+              setVisualState(msg.state, emo, stageOpts);
             }
           }
           break;
@@ -3497,6 +3614,20 @@
       setVisualState("thinking", "curious");
       sendJson({ type: "text_turn", text: "请看看这张画面，用小朋友听得懂的话告诉我你看到了什么！", images: imgs });
     });
+  }
+
+  if (thinkingMotionSelect) {
+    let savedMotion = "vivid";
+    try {
+      savedMotion = localStorage.getItem(THINKING_MOTION_KEY) || "vivid";
+    } catch (_e) {}
+    applyThinkingMotionPreset(savedMotion, false);
+    thinkingMotionSelect.addEventListener("change", () => {
+      applyThinkingMotionPreset(thinkingMotionSelect.value, true);
+      updateStageMetaDisplay();
+    });
+  } else {
+    applyThinkingMotionPreset("vivid", false);
   }
 
   connectWs();

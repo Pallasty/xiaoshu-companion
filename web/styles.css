@@ -283,6 +283,40 @@ body[data-state="thinking"] .halo {
   background: radial-gradient(circle, rgba(180, 160, 255, 0.62) 0%, rgba(180, 160, 255, 0) 72%);
   animation: pulse 2.2s ease-in-out infinite;
 }
+/* Granular thinking stages: avatar micro-motions + halo color cues + sparkles */
+body[data-state="thinking"][data-stage="hearing"] .halo {
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.64) 0%, rgba(34, 211, 238, 0) 74%);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="searching"] .linglian-avatar {
+  animation: searchPeek 1.5s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="searching"] .halo {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.72) 0%, rgba(99, 102, 241, 0) 74%);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="deep_thinking"] .linglian-avatar {
+  animation: deepThinkBob 2.0s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="deep_thinking"] .halo {
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.72) 0%, rgba(16, 185, 129, 0) 74%);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="deep_thinking"][data-backend="local_qwen4"] .halo {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.58) 0%, rgba(139, 92, 246, 0) 76%);
+}
+body[data-state="thinking"][data-stage="organizing"] .linglian-avatar {
+  animation: organizeLift 0.95s ease-in-out infinite;
+}
+body[data-state="thinking"][data-stage="organizing"] .halo {
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.72) 0%, rgba(52, 211, 153, 0) 74%);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+body[data-state="thinking"] .sparkle {
+  animation: twinkle 1.8s ease-in-out infinite;
+}
+body[data-state="thinking"] .sparkle.s2 { animation-delay: 0.55s; }
+body[data-state="thinking"] .sparkle.s3 { animation-delay: 1.1s; }
 body[data-state="speaking"] .linglian-avatar {
   animation: bounceSpeak 0.65s ease-in-out infinite;
 }
@@ -304,6 +338,35 @@ body[data-state="stopped"] .linglian-avatar {
   text-align: center;
 }
 
+.stage-meta {
+  margin-top: 3px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4c1d95;
+  background: rgba(237, 233, 254, 0.85);
+  border: 1px solid rgba(167, 139, 250, 0.38);
+  z-index: 1;
+  text-align: center;
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+body[data-stage="searching"] .stage-meta {
+  color: #075985;
+  background: rgba(224, 242, 254, 0.9);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+body[data-stage="deep_thinking"][data-backend="local_qwen4"] .stage-meta {
+  color: #065f46;
+  background: rgba(209, 250, 229, 0.88);
+  border-color: rgba(16, 185, 129, 0.42);
+}
+body[data-stage="organizing"] .stage-meta {
+  color: #92400e;
+  background: rgba(254, 243, 199, 0.9);
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
 .vu-bar {
   margin-top: 8px;
   width: 148px;
@@ -312,12 +375,87 @@ body[data-state="stopped"] .linglian-avatar {
   background: rgba(30, 53, 41, 0.10);
   overflow: hidden;
   z-index: 1;
+  transition: width 0.28s ease, box-shadow 0.28s ease;
 }
 .vu-fill {
   height: 100%;
   width: 0%;
   background: linear-gradient(90deg, #34d399, #2563eb);
   transition: width 0.08s linear;
+}
+/* Active thinking status bar: animated color-coded shimmer */
+body[data-state="thinking"] .vu-bar {
+  width: 184px;
+  background: rgba(139, 92, 246, 0.14);
+  box-shadow: 0 0 12px rgba(139, 92, 246, 0.22);
+}
+body[data-state="thinking"] .vu-fill {
+  width: 100% !important;
+  background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 35%, #c084fc 70%, #a78bfa 100%);
+  background-size: 220% 100%;
+  animation: thinkingShimmer 1.6s linear infinite;
+}
+body[data-state="thinking"][data-stage="hearing"] .vu-bar {
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.28);
+}
+body[data-state="thinking"][data-stage="hearing"] .vu-fill {
+  background: linear-gradient(90deg, #34d399 0%, #22d3ee 50%, #34d399 100%);
+  background-size: 220% 100%;
+}
+body[data-state="thinking"][data-stage="searching"] .vu-bar {
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.36);
+}
+body[data-state="thinking"][data-stage="searching"] .vu-fill {
+  background: linear-gradient(90deg, #38bdf8 0%, #0ea5e9 35%, #6366f1 70%, #38bdf8 100%);
+  background-size: 220% 100%;
+  animation-duration: 1.25s;
+}
+body[data-state="thinking"][data-stage="deep_thinking"][data-backend="local_qwen4"] .vu-bar {
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.32);
+}
+body[data-state="thinking"][data-stage="deep_thinking"][data-backend="local_qwen4"] .vu-fill {
+  background: linear-gradient(90deg, #10b981 0%, #8b5cf6 45%, #38bdf8 80%, #10b981 100%);
+  background-size: 240% 100%;
+  animation-duration: 1.9s;
+}
+body[data-state="thinking"][data-stage="deep_thinking"]:not([data-backend="local_qwen4"]) .vu-bar {
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.34);
+}
+body[data-state="thinking"][data-stage="deep_thinking"]:not([data-backend="local_qwen4"]) .vu-fill {
+  background: linear-gradient(90deg, #a855f7 0%, #f59e0b 45%, #ec4899 80%, #a855f7 100%);
+  background-size: 240% 100%;
+  animation-duration: 1.8s;
+}
+body[data-state="thinking"][data-stage="organizing"] .vu-bar {
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.34);
+}
+body[data-state="thinking"][data-stage="organizing"] .vu-fill {
+  background: linear-gradient(90deg, #fbbf24 0%, #34d399 50%, #fbbf24 100%);
+  background-size: 220% 100%;
+  animation-duration: 1.1s;
+}
+
+/* Configurable thinking motion presets: vivid (default) | gentle | minimal */
+body[data-thinking-motion="gentle"][data-state="thinking"] .linglian-avatar,
+body[data-thinking-motion="minimal"][data-state="thinking"] .linglian-avatar {
+  animation: breathe 3.4s ease-in-out infinite;
+}
+body[data-thinking-motion="gentle"][data-state="thinking"] .sparkle,
+body[data-thinking-motion="minimal"][data-state="thinking"] .sparkle {
+  animation: none;
+  opacity: 0.35;
+}
+body[data-thinking-motion="minimal"][data-state="thinking"] .halo,
+body[data-thinking-motion="minimal"][data-state="thinking"] .vu-fill {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-state="thinking"] .linglian-avatar,
+  body[data-state="thinking"] .halo,
+  body[data-state="thinking"] .sparkle,
+  body[data-state="thinking"] .vu-fill {
+    animation: none !important;
+  }
 }
 
 .audio-resume-banner {
@@ -1725,6 +1863,23 @@ body[data-ui-profile="child_easy"] {
 @keyframes twinkle {
   0%, 100% { opacity: 0.15; transform: scale(0.75) rotate(0deg); }
   50% { opacity: 1; transform: scale(1.2) rotate(22deg); }
+}
+@keyframes thinkingShimmer {
+  0% { background-position: 100% 0%; }
+  100% { background-position: -120% 0%; }
+}
+@keyframes searchPeek {
+  0%, 100% { transform: translateX(0) rotate(0deg) scale(1.01); }
+  25% { transform: translateX(-6px) rotate(-3.5deg) scale(1.03); }
+  75% { transform: translateX(6px) rotate(3.5deg) scale(1.03); }
+}
+@keyframes deepThinkBob {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg) scale(1); }
+  50% { transform: translateY(-5px) rotate(2deg) scale(1.03); }
+}
+@keyframes organizeLift {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-6px) scale(1.045); }
 }
 
 /* ===== Cedric / 爸爸 专属高级配置（声纹 / 6 位密码锁保护） ===== */
