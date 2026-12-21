@@ -364,7 +364,15 @@ def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
             target_tier="fast_2b",
         )
 
-    raw_tier = str(data.get("tier") or "").strip().lower()
+    _TIER_ALIASES = {
+        "fast2b": "fast_2b",
+        "localqwen4": "local_qwen4",
+        "qwen4": "local_qwen4",
+        "cloudfast": "cloud_fast",
+        "cloudflagship": "cloud_flagship",
+    }
+    raw_tier_norm = str(data.get("tier") or "").strip().lower().replace("-", "_")
+    raw_tier = _TIER_ALIASES.get(raw_tier_norm, raw_tier_norm)
     raw_route = str(data.get("route") or "").strip().lower()
     if raw_tier in VALID_ROUTE_TIERS:
         target_tier = raw_tier
@@ -488,11 +496,13 @@ def _format_member_ai_prefs_prompt(turn: TurnInput) -> str:
 
     if turn.prefetched_cn_links:
         lines = []
-        for it in turn.prefetched_cn_links[:6]:
+        for it in turn.prefetched_cn_links[:4]:
             tag = "视频" if it.get("kind") == "video" else "阅读"
             reg = "海外·需网络工具" if it.get("region") == "overseas" else "国内直连"
-            meta = f"（{it.get('meta')}）" if it.get("meta") else ""
-            lines.append(f"- [{reg}|{tag}|{it.get('site','网页')}] {it.get('title','')} {meta} -> {it.get('url','')}")
+            title = str(it.get("title", "")).strip()[:44]
+            meta_txt = str(it.get("meta") or "").strip()[:28]
+            meta = f"（{meta_txt}）" if meta_txt else ""
+            lines.append(f"- [{reg}|{tag}|{it.get('site','网页')}] {title}{meta} -> {it.get('url','')}")
         parts.append(
             "主机已按成员策略实时检索到的参考资料与视频（请优先从中挑选最相关的放入 card_links，不要编造不存在的 URL）：\n"
             + "\n".join(lines)
@@ -965,10 +975,17 @@ class CognitiveRouter:
                 pass
 
     @staticmethod
-    def _build_cloud_messages(turn: TurnInput, reason: str) -> list[dict[str, Any]]:
+    def _build_cloud_messages(
+        turn: TurnInput,
+        reason: str,
+        *,
+        compact_local: bool = False,
+        include_tool_hint: bool = True,
+    ) -> list[dict[str, Any]]:
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        mem_cap = 4 if compact_local else 6
         mem_lines = (
-            "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
+            "\n".join(f"- {s[:140] if compact_local else s}" for s in turn.memory_snippets[:mem_cap])
             if turn.memory_snippets
             else "（暂无）"
         )
@@ -976,10 +993,10 @@ class CognitiveRouter:
         tool_hint = (
             f"\n你可以按需调用主机提供的只读工具（ab_memory_search / github_read / home_status / weather_forecast / story_bookmark / kid_encyclopedia）与提案工具（propose_action），"
             f"最多 {max(1, turn.max_lookup_steps)} 轮；若孩子请求开灯或控制家电，必须真正调用 propose_action 工具，严禁未调用工具就口头宣称“已发送请求”；最终回答必须严格输出 JSON 对象。"
-            if turn.allow_external_lookup
-            else "\n当前未开启外部查证工具，请直接输出 JSON 对象回答。"
+            if (turn.allow_external_lookup and include_tool_hint)
+            else "\n请直接基于自身知识与本轮上下文输出 JSON 对象回答。"
         )
-        if reason.startswith("tool_intent:") and turn.allow_external_lookup:
+        if reason.startswith("tool_intent:") and turn.allow_external_lookup and include_tool_hint:
             tool_hint += (
                 "\n本轮问题需要实时信息或家庭记忆：请先调用对应工具（天气用 weather_forecast，回忆用 ab_memory_search，家居状态用 home_status），"
                 "拿到结果后再用孩子能听懂的话回答；工具失败或没有结果时，如实告诉孩子，不要编造。"
@@ -1008,9 +1025,12 @@ class CognitiveRouter:
                 ),
             }
         ]
-        for item in turn.history[-6:]:
+        hist_cap = 4 if compact_local else 6
+        for item in turn.history[-hist_cap:]:
             role = item.get("role", "user")
-            content = item.get("content", "")
+            content = str(item.get("content", "") or "")
+            if compact_local and len(content) > 220:
+                content = content[:220] + "…"
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
         user_text = f"{turn.text}\n（路由原因：{reason or '需要更完整清晰的讲解'}）"
@@ -1092,7 +1112,27 @@ class CognitiveRouter:
     ) -> RouteDecision:
         """Local Qwen4 deep tier on loopback (no key, no internet)."""
         t0 = time.perf_counter()
-        messages = self._build_cloud_messages(turn, reason)
+        # Only attach ~1,150-token OpenAI tool schemas on local_qwen4 when the turn actually has tool/lookup cues;
+        # skipping unused tool schemas on pure stories/jokes/science cuts local prefill from ~14s down to ~2-3s.
+        _tool_cues = (
+            "天气", "下雨", "温度", "带伞", "穿什么", "记忆", "记得", "上次", "书签", "讲到哪",
+            "开灯", "关灯", "音量", "声音", "功放", "电视", "空调", "家电", "设备", "状态",
+            "github", "代码", "仓库", "搜索", "搜一下", "查一下", "网上", "百科", "视频", "链接", "提案", "成员",
+        )
+        text_low = (turn.text or "").lower()
+        needs_tools = bool(
+            turn.allow_external_lookup
+            and (
+                (reason or "").startswith("tool_intent:")
+                or any(k in text_low for k in _tool_cues)
+            )
+        )
+        messages = self._build_cloud_messages(
+            turn,
+            reason,
+            compact_local=True,
+            include_tool_hint=needs_tools,
+        )
         try:
             agent_res = await run_openai_compatible_agent(
                 api_url=SETTINGS.local_qwen4_api_url,
@@ -1100,7 +1140,7 @@ class CognitiveRouter:
                 messages=messages,
                 api_key="",
                 timeout_s=max(SETTINGS.codex_timeout_s, 120.0),
-                enable_tools=turn.allow_external_lookup,
+                enable_tools=needs_tools,
                 max_steps=turn.max_lookup_steps,
                 tool_executor=tool_executor,
                 # Companion replies must not spend time on hidden reasoning.

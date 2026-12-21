@@ -1494,7 +1494,11 @@ async def _handle_turn(
         # Respect per-member deep reasoning / explicit force_deep / storytelling & knowledge escalation
         _story_or_knowledge_cue = any(
             kw in child_text
-            for kw in ("讲个故事", "讲一个", "睡前故事", "冷笑话", "笑话", "成语", "为什么", "原理", "怎么回事", "区别", "解释一下")
+            for kw in (
+                "讲个故事", "讲故事", "讲一个", "睡前故事", "睡前小故事",
+                "冷笑话", "笑话", "成语", "为什么", "原理", "怎么回事",
+                "区别", "解释一下", "科普", "十万个为什么", "百科", "数到",
+            )
         )
         if (
             (
@@ -1505,7 +1509,12 @@ async def _handle_turn(
                 or _story_or_knowledge_cue
             )
             and fast_decision.route == "local"
-            and (force_deep or bool(override_backend) or len(child_text) >= 10)
+            and (
+                force_deep
+                or bool(override_backend)
+                or (_story_or_knowledge_cue and len(child_text) >= 4)
+                or len(child_text) >= 10
+            )
             and not frames
         ):
             fast_decision = RouteDecision(
@@ -1516,7 +1525,9 @@ async def _handle_turn(
                 cloud_reason="force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"),
                 elapsed_ms=fast_decision.elapsed_ms,
                 source=fast_decision.source,
-                target_tier="cloud_flagship" if (force_deep or turn_in.web_search_enabled) else "local_qwen4",
+                # Prefer local_qwen4 by default even when web_search_enabled is on, because
+                # local_qwen4 receives prefetched links and host tools with ~3-5s local latency.
+                target_tier="cloud_flagship" if force_deep else "local_qwen4",
                 handoff_brief=fast_decision.handoff_brief or child_text[:120],
             )
 
@@ -1617,33 +1628,20 @@ async def _handle_turn(
         active_agent_policy = (
             active_member_obj.effective_agent_policy() if active_member_obj is not None else None
         )
-        # Host-controlled resource prefetch respecting domestic/overseas/child-safe/site toggles
-        prefetched_cn_links: list[dict[str, str]] = []
-        if (
+        # Skip scraping web/video sites on pure bedtime-story / joke / counting turns unless the user asked to search/watch.
+        _explicit_search_cue = any(
+            kw in child_text for kw in ("搜索", "搜一下", "查一下", "网上", "视频", "链接", "推荐", "网站", "百科", "资料")
+        )
+        _pure_creative_cue = any(
+            kw in child_text for kw in ("睡前故事", "睡前小故事", "讲个故事", "讲故事", "冷笑话", "笑话", "数数", "数到", "数水珠")
+        ) and not _explicit_search_cue
+        should_prefetch_links = (
             (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
             and (turn_in.cn_resources_enabled or turn_in.overseas_resources_enabled)
             and RUNTIME.controls.cloud_mode != "offline"
             and len(child_text) >= 6
-        ):
-            try:
-                cn_res = await asyncio.wait_for(
-                    search_cn_knowledge_and_videos(
-                        child_text,
-                        include_web=turn_in.web_search_enabled,
-                        include_videos=turn_in.recommend_links_enabled,
-                        resource_sites=turn_in.resource_sites or None,
-                        allow_cn=turn_in.cn_resources_enabled,
-                        allow_overseas=turn_in.overseas_resources_enabled,
-                        child_safe_only=turn_in.child_safe_filter_enabled,
-                        max_videos=2,
-                        max_articles=3,
-                    ),
-                    timeout=7.0,
-                )
-                prefetched_cn_links = list(cn_res.get("links") or [])
-                turn_in.prefetched_cn_links = prefetched_cn_links
-            except Exception as exc:
-                logger.debug("Resource web/video prefetch skipped: %s", exc)
+            and not _pure_creative_cue
+        )
 
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
@@ -1655,18 +1653,47 @@ async def _handle_turn(
             agent_policy=active_agent_policy,
             ai_prefs=active_ai_prefs,
         )
-        slow_task = asyncio.create_task(
-            RUNTIME.router.slow_reason(
-                session.session_id,
-                turn_in,
-                reason=fast_decision.cloud_reason,
-                backend=plan.backend,
-                codex_model=plan.codex_model or RUNTIME.controls.codex_model,
-                allow_cloud_fallback=plan.allow_cloud_fallback,
-                tool_executor=tool_executor,
-                cli_params=RUNTIME.controls.cli_params_dict(),
+
+        def _spawn_slow_task() -> asyncio.Task[RouteDecision]:
+            return asyncio.create_task(
+                RUNTIME.router.slow_reason(
+                    session.session_id,
+                    turn_in,
+                    reason=fast_decision.cloud_reason,
+                    backend=plan.backend,
+                    codex_model=plan.codex_model or RUNTIME.controls.codex_model,
+                    allow_cloud_fallback=plan.allow_cloud_fallback,
+                    tool_executor=tool_executor,
+                    cli_params=RUNTIME.controls.cli_params_dict(),
+                )
             )
-        )
+
+        prefetched_cn_links: list[dict[str, str]] = []
+        prefetch_task: asyncio.Task[dict[str, Any]] | None = None
+        slow_task: asyncio.Task[RouteDecision] | None = None
+
+        if should_prefetch_links:
+            # Run web/video prefetch CONCURRENTLY while speaking the bridge phrase so the user hears
+            # immediate audio feedback instead of 4-7 seconds of dead silence.
+            prefetch_task = asyncio.create_task(
+                asyncio.wait_for(
+                    search_cn_knowledge_and_videos(
+                        child_text,
+                        include_web=turn_in.web_search_enabled,
+                        include_videos=turn_in.recommend_links_enabled,
+                        resource_sites=turn_in.resource_sites or None,
+                        allow_cn=turn_in.cn_resources_enabled,
+                        allow_overseas=turn_in.overseas_resources_enabled,
+                        child_safe_only=turn_in.child_safe_filter_enabled,
+                        max_videos=2,
+                        max_articles=2,
+                    ),
+                    timeout=4.0,
+                )
+            )
+        else:
+            slow_task = _spawn_slow_task()
+
         try:
             await _send_json(
                 ws,
@@ -1683,11 +1710,29 @@ async def _handle_turn(
             )
             await _stream_tts_reply(ws, session, turn_id, fast_decision.reply, "thinking")
             if session.turn_seq != turn_id:
-                slow_task.cancel()
+                if prefetch_task is not None and not prefetch_task.done():
+                    prefetch_task.cancel()
+                if slow_task is not None and not slow_task.done():
+                    slow_task.cancel()
                 return
 
             session.state = "thinking"
             await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "thinking", "turn_id": turn_id})
+
+            if prefetch_task is not None:
+                try:
+                    cn_res = await prefetch_task
+                    prefetched_cn_links = list(cn_res.get("links") or [])
+                    turn_in.prefetched_cn_links = prefetched_cn_links
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("Resource web/video prefetch skipped: %s", exc)
+                if session.turn_seq != turn_id:
+                    return
+                slow_task = _spawn_slow_task()
+
+            assert slow_task is not None
             deep_decision = await slow_task
             RUNTIME.meter.cloud_llm_samples_ms.append(deep_decision.elapsed_ms)
             if session.turn_seq != turn_id:
@@ -1808,7 +1853,9 @@ async def _handle_turn(
                 {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
             )
         finally:
-            if not slow_task.done():
+            if prefetch_task is not None and not prefetch_task.done():
+                prefetch_task.cancel()
+            if slow_task is not None and not slow_task.done():
                 slow_task.cancel()
 
     except asyncio.CancelledError:

@@ -377,3 +377,95 @@ def test_truncated_json_recovery_turn_feedback_recall_and_cli_params(tmp_path: P
         assert c["cursor_cli_timeout_s"] == 45
 
 
+def test_bridge_precedes_prefetch_and_story_escalates_to_local_qwen4(tmp_path: Path, monkeypatch):
+    """Ensure zero dead-silence before bridge voice, and story/joke turns route to local_qwen4."""
+    from server.router import parse_fast_decision
+
+    # 1) Tier alias normalization ("fast2b" -> "fast_2b")
+    d_alias = parse_fast_decision('{"route":"local","tier":"fast2b","emotion":"happy","reply":"你好呀！"}', 50)
+    assert d_alias.target_tier == "fast_2b"
+    assert d_alias.route == "local"
+
+    tmp_store = HouseholdStore(tmp_path / "bridge_order.db")
+    monkeypatch.setattr(RUNTIME, "store", tmp_store)
+    monkeypatch.setattr(RUNTIME.controls, "cloud_backend", "auto")
+    client = TestClient(app)
+
+    # Enable web_search_enabled on child to verify story/joke still prefers local_qwen4 and skips scraping
+    client.post(
+        "/api/household/members/child/ai_prefs",
+        json={"web_search_enabled": True, "recommend_links_enabled": True},
+    )
+
+    events_order: list[str] = []
+    seen_backends: list[str] = []
+
+    async def fake_cn_search(query, **kwargs):
+        events_order.append("search_start")
+        await asyncio.sleep(0.08)
+        events_order.append("search_done")
+        return {
+            "ok": True,
+            "keyword": query[:20],
+            "videos": [],
+            "articles": [],
+            "links": [{"title": "百科科普", "url": "https://baike.baidu.com/item/1", "site": "百度百科", "kind": "article"}],
+        }
+
+    async def fake_fast_decide(turn_in):
+        return RouteDecision(
+            route="local",
+            emotion="happy",
+            reply="简单回答",
+            card=None,
+            cloud_reason="",
+            elapsed_ms=10,
+            source="mi50_fast",
+            target_tier="fast_2b",
+        )
+
+    async def fake_slow_reason(session_id, turn_in, **kwargs):
+        seen_backends.append(str(kwargs.get("backend") or ""))
+        return RouteDecision(
+            route="cloud",
+            emotion="happy",
+            reply="小树用本地深脑给你讲清楚啦！",
+            card=None,
+            cloud_reason="story_knowledge_escalate",
+            elapsed_ms=20,
+            source="local_qwen4",
+            reported_model="qwen4",
+        )
+
+    async def fake_synth(text, *args, **kwargs):
+        if "认真整理" in text:
+            events_order.append("bridge_tts")
+        return b"RIFF0000", 5
+
+    monkeypatch.setattr("server.app.search_cn_knowledge_and_videos", fake_cn_search)
+    monkeypatch.setattr(RUNTIME.router, "fast_decide", fake_fast_decide)
+    monkeypatch.setattr(RUNTIME.router, "slow_reason", fake_slow_reason)
+    monkeypatch.setattr(RUNTIME.tts, "synthesize", fake_synth)
+
+    with client.websocket_connect("/ws/companion") as ws:
+        ws.receive_json()  # ready
+        # Short creative prompt -> escalates to local_qwen4, skips web scrape
+        ws.send_json({"type": "text_turn", "text": "讲个冷笑话"})
+        while True:
+            if ws.receive_json()["type"] == "turn_done":
+                break
+        assert seen_backends[-1] == "local_qwen4"
+        assert "search_start" not in events_order
+
+        # Knowledge prompt with search -> bridge TTS runs BEFORE search completes
+        events_order.clear()
+        ws.send_json({"type": "text_turn", "text": "为什么天空是蓝色的，帮我查一下百科资料？"})
+        while True:
+            if ws.receive_json()["type"] == "turn_done":
+                break
+        assert seen_backends[-1] == "local_qwen4"
+        assert "bridge_tts" in events_order and "search_done" in events_order
+        assert events_order.index("bridge_tts") < events_order.index("search_done")
+
+
+
