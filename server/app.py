@@ -34,6 +34,7 @@ from .cloud_agent import (
     normalize_codex_model,
     record_and_sync_op_logs,
 )
+from .cn_search import filter_card_links, search_cn_knowledge_and_videos
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
@@ -233,7 +234,29 @@ def _asset_version(filename: str) -> str:
 def _card_to_dict(card: CardPayload | None) -> dict[str, Any] | None:
     if card is None:
         return None
-    return {"title": card.title, "points": card.points, "kind": card.kind}
+    return {
+        "title": card.title,
+        "points": card.points,
+        "kind": card.kind,
+        "links": filter_card_links(card.links, max_items=5),
+    }
+
+
+def _merge_card_with_cn_links(
+    card: CardPayload | None,
+    cn_links: list[dict[str, str]],
+    *,
+    fallback_title: str = "延伸阅读与推荐视频",
+) -> CardPayload | None:
+    """Attach verified domestic CN video/article links onto a reply card without losing model links."""
+    clean_extra = filter_card_links(cn_links, max_items=5)
+    if not clean_extra:
+        return card
+    existing = list(card.links) if card is not None else []
+    merged_links = filter_card_links(existing + clean_extra, max_items=5)
+    if card is None:
+        return CardPayload(title=fallback_title, points=[], kind="summary", links=merged_links)
+    return CardPayload(title=card.title, points=card.points, kind=card.kind, links=merged_links)
 
 
 @app.get("/")
@@ -424,6 +447,22 @@ async def update_member_ui_profile(member_id: str, payload: dict[str, Any] = Bod
         {
             "ok": True,
             "member": member.to_dict(),
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.post("/api/household/members/{member_id}/ai_prefs")
+async def update_member_ai_prefs(member_id: str, payload: dict[str, Any] = Body(...)):
+    """Update per-member input-length, reasoning-depth, web-search, and domestic CN video settings."""
+    member = RUNTIME.store.set_member_ai_prefs(member_id, payload)
+    if member is None:
+        return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    return JSONResponse(
+        {
+            "ok": True,
+            "member": member.to_dict(),
+            "ai_prefs": member.effective_ai_prefs(),
             "members": [m.to_dict() for m in RUNTIME.store.list_members()],
         }
     )
@@ -1225,6 +1264,22 @@ async def _handle_turn(
             limit=5,
         )
         memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
+        active_member_obj = RUNTIME.store.get_member(session.member_id)
+        active_ai_prefs = (
+            active_member_obj.effective_ai_prefs()
+            if active_member_obj is not None
+            else {
+                "max_record_s": 20,
+                "max_input_chars": 240,
+                "reasoning_depth": "balanced",
+                "web_search_enabled": False,
+                "recommend_links_enabled": False,
+                "cn_video_sites": ["bilibili", "cctv"],
+            }
+        )
+        max_in_chars = int(active_ai_prefs.get("max_input_chars") or 240)
+        if len(child_text) > max_in_chars:
+            child_text = child_text[:max_in_chars]
         active_av = AVATARS_BY_ID.get(session.avatar_id)
         turn_in = TurnInput(
             text=child_text,
@@ -1243,6 +1298,10 @@ async def _handle_turn(
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
             game_context=session.game_context,
+            reasoning_depth=str(active_ai_prefs.get("reasoning_depth") or "balanced"),
+            web_search_enabled=bool(active_ai_prefs.get("web_search_enabled")),
+            recommend_links_enabled=bool(active_ai_prefs.get("recommend_links_enabled")),
+            cn_video_sites=list(active_ai_prefs.get("cn_video_sites") or []),
         )
         intent = classify_tool_intent(child_text)
         if intent is not None and not frames:
@@ -1272,6 +1331,25 @@ async def _handle_turn(
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if session.turn_seq != turn_id:
             return
+
+        # Respect per-member deep reasoning preference for substantive/long questions
+        if (
+            turn_in.reasoning_depth == "deep"
+            and fast_decision.route == "local"
+            and len(child_text) >= 20
+            and not frames
+        ):
+            fast_decision = RouteDecision(
+                route="cloud",
+                emotion="thinking",
+                reply="这个问题很有深度，小树帮你认真查一下再详细讲哦！",
+                card=None,
+                cloud_reason="member_deep_reasoning",
+                elapsed_ms=fast_decision.elapsed_ms,
+                source=fast_decision.source,
+                target_tier="cloud_flagship" if turn_in.web_search_enabled else "local_qwen4",
+                handoff_brief=fast_decision.handoff_brief or child_text[:120],
+            )
 
         cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
         plan = resolve_dispatch_target(
@@ -1356,10 +1434,33 @@ async def _handle_turn(
             RUNTIME.meter.cloud_calls_used += 1
         if fast_decision.handoff_brief:
             turn_in.handoff_brief = fast_decision.handoff_brief
-        active_member_obj = RUNTIME.store.get_member(session.member_id)
         active_agent_policy = (
             active_member_obj.effective_agent_policy() if active_member_obj is not None else None
         )
+        # Host-controlled domestic CN web & video prefetch (runs for ALL deep backends: Qwen4/Codex/Cursor/Kilo/Grok)
+        prefetched_cn_links: list[dict[str, str]] = []
+        if (
+            (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
+            and RUNTIME.controls.cloud_mode != "offline"
+            and len(child_text) >= 6
+        ):
+            try:
+                cn_res = await asyncio.wait_for(
+                    search_cn_knowledge_and_videos(
+                        child_text,
+                        include_web=turn_in.web_search_enabled,
+                        include_videos=turn_in.recommend_links_enabled,
+                        preferred_sites=turn_in.cn_video_sites or None,
+                        max_videos=2,
+                        max_articles=3,
+                    ),
+                    timeout=7.0,
+                )
+                prefetched_cn_links = list(cn_res.get("links") or [])
+                turn_in.prefetched_cn_links = prefetched_cn_links
+            except Exception as exc:
+                logger.debug("CN web/video prefetch skipped: %s", exc)
+
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
             store=RUNTIME.store,
@@ -1368,6 +1469,7 @@ async def _handle_turn(
             member_role=session.member_role,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             agent_policy=active_agent_policy,
+            ai_prefs=active_ai_prefs,
         )
         slow_task = asyncio.create_task(
             RUNTIME.router.slow_reason(
@@ -1406,6 +1508,11 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
 
+            deep_card = (
+                _merge_card_with_cn_links(deep_decision.card, prefetched_cn_links)
+                if turn_in.recommend_links_enabled and prefetched_cn_links
+                else deep_decision.card
+            )
             session.last_reply = deep_decision.reply
             session.last_emotion = deep_decision.emotion
             await _send_json(
@@ -1419,7 +1526,7 @@ async def _handle_turn(
                     "reported_model": deep_decision.reported_model,
                     "agent_tool_steps": len(deep_decision.op_steps),
                     "emotion": deep_decision.emotion,
-                    "card": _card_to_dict(deep_decision.card),
+                    "card": _card_to_dict(deep_card),
                     "elapsed_ms": deep_decision.elapsed_ms,
                     "turn_id": turn_id,
                 },
@@ -1587,6 +1694,7 @@ def _session_member_sync(session: SessionRecord) -> dict[str, Any]:
         "tts_voice": session.voice,
         "avatar_id": session.avatar_id,
         "ui_profile": member.effective_ui_profile(),
+        "ai_prefs": member.effective_ai_prefs(),
     }
 
 
@@ -1816,6 +1924,20 @@ async def companion_ws(ws: WebSocket):
                             "type": "ui_profile_updated",
                             "ui_profile": ui_profile,
                             "member_id": session.member_id,
+                            "members": _members_payload(),
+                        },
+                    )
+
+            elif mtype == "set_ai_prefs":
+                patch = msg.get("ai_prefs") if isinstance(msg.get("ai_prefs"), dict) else msg
+                updated = RUNTIME.store.set_member_ai_prefs(session.member_id, patch)
+                if updated is not None:
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "ai_prefs_updated",
+                            "member_id": session.member_id,
+                            "ai_prefs": updated.effective_ai_prefs(),
                             "members": _members_payload(),
                         },
                     )

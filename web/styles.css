@@ -748,6 +748,101 @@ body[data-state="stopped"] .linglian-avatar {
   100% { transform: scale(1); opacity: 1; }
 }
 
+/* Per-member AI preferences sliders & clickable CN video/article links */
+.ai-prefs-box {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(240, 253, 244, 0.92);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-prefs-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .ai-prefs-sliders {
+    grid-template-columns: 1fr;
+  }
+}
+.slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.slider-field strong {
+  color: var(--ink);
+}
+.slider-field input[type="range"] {
+  width: 100%;
+  accent-color: #16a34a;
+  cursor: pointer;
+}
+
+.card-links {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(100, 116, 139, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card-link-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+.card-link-item:active {
+  transform: scale(0.98);
+  background: #eef2ff;
+}
+.card-link-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.card-link-badge.video {
+  background: #fce7f3;
+  color: #be185d;
+}
+.card-link-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.card-link-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-link-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Voiceprint target selector & Parent Workspace Policy / Node Tasks */
 .voiceprint-box,
 .parent-workspace-box {

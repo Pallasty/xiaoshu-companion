@@ -12,6 +12,16 @@
   const visualCard = document.getElementById("visualCard");
   const cardTitle = document.getElementById("cardTitle");
   const cardPoints = document.getElementById("cardPoints");
+  const cardLinks = document.getElementById("cardLinks");
+  const aiPrefsHeading = document.getElementById("aiPrefsHeading");
+  const prefMaxRecordSlider = document.getElementById("prefMaxRecordSlider");
+  const prefMaxRecordVal = document.getElementById("prefMaxRecordVal");
+  const prefMaxInputSlider = document.getElementById("prefMaxInputSlider");
+  const prefMaxInputVal = document.getElementById("prefMaxInputVal");
+  const prefReasoningDepthSlider = document.getElementById("prefReasoningDepthSlider");
+  const prefReasoningDepthVal = document.getElementById("prefReasoningDepthVal");
+  const prefWebSearchCheck = document.getElementById("prefWebSearchCheck");
+  const prefRecommendLinksCheck = document.getElementById("prefRecommendLinksCheck");
   const talkBtn = document.getElementById("talkBtn");
   const talkIcon = document.getElementById("talkIcon");
   const talkText = document.getElementById("talkText");
@@ -167,7 +177,9 @@
 
   const SILENCE_THRESHOLD = 0.016;
   const SILENCE_LIMIT_MS = 1150;
-  const MAX_RECORD_MS = 18000;
+  let currentMaxRecordMs = 20000;
+  const DEPTH_SLIDER_VALUES = ["fast", "balanced", "deep"];
+  const DEPTH_SLIDER_LABELS = { fast: "极速简答", balanced: "智能均衡", deep: "深度知识推理" };
 
   const STATE_TEXT = {
     idle: "点下面按钮和我说话吧！",
@@ -218,8 +230,14 @@
   };
 
   function renderCard(card) {
-    if (!card || (!card.title && (!card.points || card.points.length === 0))) {
+    const hasLinks = card && Array.isArray(card.links) && card.links.length > 0;
+    const hasPoints = card && Array.isArray(card.points) && card.points.length > 0;
+    if (!card || (!card.title && !hasPoints && !hasLinks)) {
       visualCard.classList.add("hidden");
+      if (cardLinks) {
+        cardLinks.innerHTML = "";
+        cardLinks.classList.add("hidden");
+      }
       return;
     }
     const kind = CARD_KIND_ICON[card.kind] ? card.kind : "summary";
@@ -231,6 +249,43 @@
       li.textContent = pt;
       cardPoints.appendChild(li);
     });
+    if (cardLinks) {
+      cardLinks.innerHTML = "";
+      const validLinks = (card.links || []).filter(
+        (lk) => lk && typeof lk.url === "string" && (lk.url.startsWith("https://") || lk.url.startsWith("http://"))
+      );
+      if (validLinks.length > 0) {
+        validLinks.forEach((lk) => {
+          const a = document.createElement("a");
+          a.className = "card-link-item";
+          a.href = lk.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          const isVideo = lk.kind === "video";
+          const badge = document.createElement("span");
+          badge.className = `card-link-badge${isVideo ? " video" : ""}`;
+          badge.textContent = `${isVideo ? "📺" : "🔗"} ${lk.site || (isVideo ? "国内视频" : "推荐阅读")}`;
+          const body = document.createElement("span");
+          body.className = "card-link-body";
+          const titleEl = document.createElement("span");
+          titleEl.className = "card-link-title";
+          titleEl.textContent = lk.title || lk.url;
+          body.appendChild(titleEl);
+          if (lk.meta) {
+            const metaEl = document.createElement("span");
+            metaEl.className = "card-link-meta";
+            metaEl.textContent = lk.meta;
+            body.appendChild(metaEl);
+          }
+          a.appendChild(badge);
+          a.appendChild(body);
+          cardLinks.appendChild(a);
+        });
+        cardLinks.classList.remove("hidden");
+      } else {
+        cardLinks.classList.add("hidden");
+      }
+    }
     visualCard.classList.remove("hidden");
   }
 
@@ -937,15 +992,71 @@
     }
   }
 
-  // Apply the active member's saved TTS voice + embodied avatar + UI profile.
+  function applyMemberAiPrefs(prefs, memberName = "") {
+    const p = prefs || {};
+    const maxRecS = Math.max(15, Math.min(90, Number(p.max_record_s) || 20));
+    const maxInChars = Math.max(120, Math.min(1500, Number(p.max_input_chars) || 240));
+    const depth = DEPTH_SLIDER_VALUES.includes(p.reasoning_depth) ? p.reasoning_depth : "balanced";
+    const depthIdx = DEPTH_SLIDER_VALUES.indexOf(depth);
+    currentMaxRecordMs = maxRecS * 1000;
+    if (textInput) textInput.maxLength = maxInChars;
+    if (aiPrefsHeading && memberName) {
+      aiPrefsHeading.textContent = `🧠 「${memberName}」个人推理与联网偏好`;
+    }
+    if (prefMaxRecordSlider) prefMaxRecordSlider.value = String(maxRecS);
+    if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${maxRecS} 秒`;
+    if (prefMaxInputSlider) prefMaxInputSlider.value = String(maxInChars);
+    if (prefMaxInputVal) prefMaxInputVal.textContent = `${maxInChars} 字`;
+    if (prefReasoningDepthSlider) prefReasoningDepthSlider.value = String(depthIdx);
+    if (prefReasoningDepthVal) prefReasoningDepthVal.textContent = DEPTH_SLIDER_LABELS[depth] || depth;
+    if (prefWebSearchCheck) prefWebSearchCheck.checked = Boolean(p.web_search_enabled);
+    if (prefRecommendLinksCheck) prefRecommendLinksCheck.checked = Boolean(p.recommend_links_enabled);
+  }
+
+  async function saveCurrentMemberAiPrefs() {
+    const maxRecS = prefMaxRecordSlider ? Number(prefMaxRecordSlider.value) : 20;
+    const maxInChars = prefMaxInputSlider ? Number(prefMaxInputSlider.value) : 240;
+    const depthIdx = prefReasoningDepthSlider ? Number(prefReasoningDepthSlider.value) : 1;
+    const depth = DEPTH_SLIDER_VALUES[depthIdx] || "balanced";
+    const webSearch = prefWebSearchCheck ? prefWebSearchCheck.checked : false;
+    const recLinks = prefRecommendLinksCheck ? prefRecommendLinksCheck.checked : false;
+    const patch = {
+      max_record_s: maxRecS,
+      max_input_chars: maxInChars,
+      reasoning_depth: depth,
+      web_search_enabled: webSearch,
+      recommend_links_enabled: recLinks,
+    };
+    const active = getActiveMemberObj();
+    applyMemberAiPrefs(patch, active ? active.display_name : "");
+    try {
+      const resp = await fetch(`/api/household/members/${encodeURIComponent(activeMemberId)}/ai_prefs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const d = await resp.json();
+      if (resp.ok && d.ok && Array.isArray(d.members)) {
+        applyMembers(d.members, d.member || null);
+        if (metaLine) {
+          metaLine.textContent = `已保存「${active ? active.display_name : activeMemberId}」的推理与联网偏好（录音${maxRecS}秒 / ${DEPTH_SLIDER_LABELS[depth]}）`;
+        }
+      }
+    } catch (_) {}
+    sendJson({ type: "set_ai_prefs", ai_prefs: patch });
+  }
+
+  // Apply the active member's saved TTS voice + embodied avatar + UI profile + personal AI prefs.
   function applyMemberPrefs(msg) {
     const member = (msg && msg.active_member) || getActiveMemberObj();
     const voice = (msg && (msg.tts_voice || msg.voice)) || (member && (member.tts_voice || member.voice_pref)) || "";
     const avatar = (msg && msg.avatar_id) || (member && member.avatar_id) || "xiaoshu";
     const uiProfile = (msg && msg.ui_profile) || (member && member.ui_profile) || "parent_pro";
+    const aiPrefs = (msg && msg.ai_prefs) || (member && member.ai_prefs) || null;
     if (voice) syncVoiceSelect(voice);
     applyAvatar(avatar);
     applyUiProfile(uiProfile);
+    if (aiPrefs) applyMemberAiPrefs(aiPrefs, member ? member.display_name : "");
     renderParentWorkspacePanel();
     if (memberPrefHint && member && member.display_name) {
       memberPrefHint.textContent = "音色、形象与界面模式会自动保存到「" + member.display_name + "」";
@@ -1076,6 +1187,14 @@
           if (Array.isArray(msg.members)) applyMembers(msg.members, null);
           if (!msg.member_id || msg.member_id === activeMemberId) {
             applyUiProfile(msg.ui_profile);
+          }
+          break;
+        }
+        case "ai_prefs_updated": {
+          if (Array.isArray(msg.members)) applyMembers(msg.members, null);
+          if (!msg.member_id || msg.member_id === activeMemberId) {
+            const cur = getActiveMemberObj();
+            applyMemberAiPrefs(msg.ai_prefs, cur ? cur.display_name : "");
           }
           break;
         }
@@ -1464,7 +1583,7 @@
         silenceMs += frameMs;
       }
 
-      if ((!recordingHoldMode && autoStopVad.checked && speechDetected && silenceMs >= SILENCE_LIMIT_MS) || recordMs >= MAX_RECORD_MS) {
+      if ((!recordingHoldMode && autoStopVad.checked && speechDetected && silenceMs >= SILENCE_LIMIT_MS) || recordMs >= currentMaxRecordMs) {
         stopRecording(true);
       }
     };
@@ -2142,6 +2261,32 @@
 
   if (saveAgentPolicyBtn) {
     saveAgentPolicyBtn.addEventListener("click", saveAgentPolicy);
+  }
+
+  if (prefMaxRecordSlider) {
+    prefMaxRecordSlider.addEventListener("input", () => {
+      if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${prefMaxRecordSlider.value} 秒`;
+    });
+    prefMaxRecordSlider.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
+  if (prefMaxInputSlider) {
+    prefMaxInputSlider.addEventListener("input", () => {
+      if (prefMaxInputVal) prefMaxInputVal.textContent = `${prefMaxInputSlider.value} 字`;
+    });
+    prefMaxInputSlider.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
+  if (prefReasoningDepthSlider) {
+    prefReasoningDepthSlider.addEventListener("input", () => {
+      const d = DEPTH_SLIDER_VALUES[Number(prefReasoningDepthSlider.value)] || "balanced";
+      if (prefReasoningDepthVal) prefReasoningDepthVal.textContent = DEPTH_SLIDER_LABELS[d] || d;
+    });
+    prefReasoningDepthSlider.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
+  if (prefWebSearchCheck) {
+    prefWebSearchCheck.addEventListener("change", saveCurrentMemberAiPrefs);
+  }
+  if (prefRecommendLinksCheck) {
+    prefRecommendLinksCheck.addEventListener("change", saveCurrentMemberAiPrefs);
   }
 
   if (holdTalkBtn) {

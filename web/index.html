@@ -136,6 +136,7 @@
           <article class="visual-card hidden" id="visualCard" data-kind="summary">
             <h2 id="cardTitle"></h2>
             <ul id="cardPoints"></ul>
+            <div class="card-links hidden" id="cardLinks" aria-label="推荐国内链接与视频"></div>
           </article>
         </section>
 
@@ -156,6 +157,36 @@
               <option value="hold_to_talk">按住说话极简模式（微信风格）</option>
             </select>
             <span class="meta-line" id="memberPrefHint">音色、形象与界面模式会自动保存到当前成员</span>
+          </div>
+          <div class="ai-prefs-box" id="memberAiPrefsBox">
+            <div class="drawer-row">
+              <strong id="aiPrefsHeading">🧠 当前成员个人推理与联网偏好</strong>
+              <span class="meta-line" id="aiPrefsSaveHint">按成员独立保存，切换角色或声纹识别后自动切换</span>
+            </div>
+            <div class="ai-prefs-sliders">
+              <label class="slider-field">
+                <span>语音最长录音：<strong id="prefMaxRecordVal">60 秒</strong></span>
+                <input type="range" id="prefMaxRecordSlider" min="15" max="90" step="5" value="20" />
+              </label>
+              <label class="slider-field">
+                <span>单轮输入上限：<strong id="prefMaxInputVal">800 字</strong></span>
+                <input type="range" id="prefMaxInputSlider" min="120" max="1500" step="60" value="240" />
+              </label>
+              <label class="slider-field">
+                <span>推理深度：<strong id="prefReasoningDepthVal">智能均衡</strong></span>
+                <input type="range" id="prefReasoningDepthSlider" min="0" max="2" step="1" value="1" />
+              </label>
+            </div>
+            <div class="drawer-row">
+              <label class="mode-check">
+                <input type="checkbox" id="prefWebSearchCheck" />
+                🌐 启用国内联网知识查询
+              </label>
+              <label class="mode-check">
+                <input type="checkbox" id="prefRecommendLinksCheck" />
+                📺 附带推荐链接与国内视频（B站/央视/知乎/西瓜，屏蔽YouTube/X）
+              </label>
+            </div>
           </div>
           <div class="drawer-row avatar-picker-row">
             <span id="avatarPickerLabel">小树形象：</span>

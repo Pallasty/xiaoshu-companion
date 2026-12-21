@@ -25,6 +25,7 @@ from .cloud_agent import (
     run_openai_compatible_agent,
     verify_kilo_free_model,
 )
+from .cn_search import filter_card_links
 from .config import SETTINGS
 from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
@@ -104,6 +105,12 @@ class TurnInput:
     game_context: GameContext | None = None
     # Phase-1 2B policy router compressed handoff summary for downstream deep brain
     handoff_brief: str = ""
+    # Per-member reasoning & domestic web/video recommendation preferences
+    reasoning_depth: str = "balanced"  # "fast" | "balanced" | "deep"
+    web_search_enabled: bool = False
+    recommend_links_enabled: bool = False
+    cn_video_sites: list[str] = field(default_factory=list)
+    prefetched_cn_links: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,7 @@ class CardPayload:
     title: str
     points: list[str]
     kind: str = "summary"
+    links: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -289,13 +297,14 @@ def _build_card(data: dict[str, Any]) -> CardPayload | None:
     raw_points = data.get("card_points")
     points: list[str] = []
     if isinstance(raw_points, list):
-        for item in raw_points[:4]:
-            s = sanitize_spoken_reply(str(item), max_chars=48)
+        for item in raw_points[:5]:
+            s = sanitize_spoken_reply(str(item), max_chars=56)
             if s:
                 points.append(s)
-    if not title and not points:
+    links = filter_card_links(data.get("card_links") or data.get("links") or [], max_items=5)
+    if not title and not points and not links:
         return None
-    return CardPayload(title=title or "小树小笔记", points=points, kind=kind)
+    return CardPayload(title=title or "小树小笔记", points=points, kind=kind, links=links)
 
 
 def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
@@ -367,6 +376,45 @@ def _parse_proposal(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _reply_max_chars_for_depth(depth: str) -> int:
+    if depth == "deep":
+        return 400
+    if depth == "fast":
+        return 180
+    return 260
+
+
+def _format_member_ai_prefs_prompt(turn: TurnInput) -> str:
+    """Build per-member reasoning-depth and domestic CN link/video recommendation guidance."""
+    parts: list[str] = []
+    depth = (turn.reasoning_depth or "balanced").strip().lower()
+    if depth == "deep":
+        parts.append(
+            "推理与讲解深度偏好：深度模式（请给出结构清晰、细节扎实、有条理的知识讲解，口语回答可放宽至 280-360 字，卡片要点 3-5 条）。"
+        )
+    elif depth == "fast":
+        parts.append("推理与讲解深度偏好：极速简答模式（直奔重点，口语回答控制在 120 字以内）。")
+
+    if turn.recommend_links_enabled:
+        sites_str = "、".join(turn.cn_video_sites) if turn.cn_video_sites else "B站、央视网、知乎、西瓜视频"
+        parts.append(
+            f"推荐链接与视频偏好（已开启）：在 JSON 中可增加 \"card_links\": "
+            "[{\"title\": \"标题\", \"url\": \"https://...\", \"site\": \"B站/知乎/央视网/百度百科\", \"kind\": \"video\"或\"article\", \"meta\": \"可选简介或时长\"}]。"
+            f"严格限定国内 Pad 可直连访问的站点（优先：{sites_str}、百度百科、科普中国等），严禁推荐 YouTube、X(Twitter)、Instagram、TikTok、Reddit、Wikipedia 等海外无法直连的链接！"
+        )
+    if turn.prefetched_cn_links:
+        lines = []
+        for it in turn.prefetched_cn_links[:5]:
+            tag = "国内视频" if it.get("kind") == "video" else "国内阅读"
+            meta = f"（{it.get('meta')}）" if it.get("meta") else ""
+            lines.append(f"- [{tag}|{it.get('site','网页')}] {it.get('title','')} {meta} -> {it.get('url','')}")
+        parts.append(
+            "主机已实时检索到的国内可直连参考资料与视频（请优先从中挑选最相关的放入 card_links，不要编造不存在的 URL）：\n"
+            + "\n".join(lines)
+        )
+    return ("\n" + "\n".join(parts) + "\n") if parts else ""
+
+
 def parse_cloud_decision(
     raw: str,
     elapsed_ms: int,
@@ -374,13 +422,14 @@ def parse_cloud_decision(
     *,
     reported_model: str = "",
     op_steps: tuple[AgentOpStep, ...] = (),
+    max_reply_chars: int = 240,
 ) -> RouteDecision:
     data = extract_json_object(raw)
     if not data:
         return RouteDecision(
             route="cloud",
             emotion="happy",
-            reply=sanitize_spoken_reply(raw, max_chars=220),
+            reply=sanitize_spoken_reply(raw, max_chars=max_reply_chars),
             card=None,
             cloud_reason="",
             elapsed_ms=elapsed_ms,
@@ -391,7 +440,7 @@ def parse_cloud_decision(
     emotion = str(data.get("emotion", "happy")).strip().lower()
     if emotion not in VALID_EMOTIONS:
         emotion = "happy"
-    reply = sanitize_spoken_reply(str(data.get("reply") or ""), max_chars=240)
+    reply = sanitize_spoken_reply(str(data.get("reply") or ""), max_chars=max_reply_chars)
     card = _build_card(data)
     memory_note = str(data.get("memory_note") or "").strip()[:120]
     proposal = _parse_proposal(data.get("proposal"))
@@ -679,11 +728,13 @@ class CognitiveRouter:
             if turn.handoff_brief
             else ""
         )
+        ai_prefs_block = _format_member_ai_prefs_prompt(turn)
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
             f"{lookup_note}\n"
-            f"{vision_privacy_note}\n"
+            f"{vision_privacy_note}"
+            f"{ai_prefs_block}\n"
             f"{brief_block}"
             f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n"
             f"{game_block}\n"
@@ -725,12 +776,13 @@ class CognitiveRouter:
             out_path = Path(tf.name)
 
         selected_model = normalize_codex_model(codex_model)
+        eff = "medium" if turn.reasoning_depth == "deep" else SETTINGS.codex_reasoning_effort
         cmd = build_codex_exec_command(
             out_file=out_path,
             codex_bin=SETTINGS.codex_bin,
             model=selected_model,
             image_paths=cloud_image_paths,
-            reasoning_effort=SETTINGS.codex_reasoning_effort,
+            reasoning_effort=eff,
         )
 
         proc: asyncio.subprocess.Process | None = None
@@ -768,6 +820,7 @@ class CognitiveRouter:
                 elapsed_ms,
                 source="codex_exec",
                 reported_model=selected_model or "codex-default",
+                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
             )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
@@ -822,13 +875,15 @@ class CognitiveRouter:
             if turn.handoff_brief
             else ""
         )
+        ai_prefs_block = _format_member_ai_prefs_prompt(turn)
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
                     f"{CLOUD_SYSTEM_PROMPT}\n\n"
                     f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
-                    f"{brief_note}\n"
+                    f"{brief_note}"
+                    f"{ai_prefs_block}\n"
                     f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
                     f"{game_block}{tool_hint}{vision_privacy_note}"
                 ),
@@ -890,6 +945,7 @@ class CognitiveRouter:
                 source="kilo_autofree",
                 reported_model=agent_res.reported_model or SETTINGS.kilo_model,
                 op_steps=tuple(agent_res.op_steps),
+                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
             )
         except Exception as exc:
             logger.warning("Kilo AutoFree cloud call failed: %s", exc)
@@ -937,6 +993,7 @@ class CognitiveRouter:
                 source="local_qwen4",
                 reported_model=agent_res.reported_model or SETTINGS.local_qwen4_model,
                 op_steps=tuple(agent_res.op_steps),
+                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
             )
         except Exception as exc:
             logger.warning("Local Qwen4 call failed: %s", exc)
@@ -979,9 +1036,11 @@ class CognitiveRouter:
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
         mem_block = "\n".join(f"- {s}" for s in turn.memory_snippets[:6]) if turn.memory_snippets else "（暂无）"
         brief_block = f"本地 2B 整理的上下文交接摘要：{turn.handoff_brief}\n" if turn.handoff_brief else ""
+        ai_prefs_block = _format_member_ai_prefs_prompt(turn)
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
+            f"{ai_prefs_block}"
             f"{brief_block}"
             f"相关长期记忆：\n{mem_block}\n"
             f"近期对话：\n{history_block}\n\n"
@@ -1041,6 +1100,7 @@ class CognitiveRouter:
                 elapsed_ms,
                 source="cursor_cli",
                 reported_model=SETTINGS.cursor_cli_model or "cursor-auto",
+                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
             )
         except asyncio.CancelledError:
             await self.cancel_session_slow_path(session_id)
@@ -1100,6 +1160,7 @@ class CognitiveRouter:
                 source="grok_http",
                 reported_model=agent_res.reported_model or SETTINGS.grok_model,
                 op_steps=tuple(agent_res.op_steps),
+                max_reply_chars=_reply_max_chars_for_depth(turn.reasoning_depth),
             )
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code if exc.response is not None else 0

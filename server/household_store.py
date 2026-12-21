@@ -11,11 +11,95 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .cn_search import VALID_CN_VIDEO_SITES
 from .parent_workspace import normalize_policy_paths
 
 VALID_ROLES = ("child", "parent", "guest")
 VALID_PROPOSAL_KINDS = ("new_member", "member_pref", "family_memory")
 VALID_UI_PROFILES = ("parent_pro", "child_easy", "hold_to_talk")
+VALID_REASONING_DEPTHS = ("fast", "balanced", "deep")
+
+
+def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "") -> dict[str, Any]:
+    """Choose sensible per-member inference, input-length, web-search, and CN-video defaults."""
+    low_id = (member_id or "").strip().lower()
+    is_mom = low_id == "mom" or "妈" in (display_name or "")
+    if role == "child":
+        return {
+            "max_record_s": 20,
+            "max_input_chars": 240,
+            "reasoning_depth": "balanced",
+            "web_search_enabled": False,
+            "recommend_links_enabled": False,
+            "cn_video_sites": ["bilibili", "cctv"],
+        }
+    if role == "parent":
+        return {
+            "max_record_s": 60 if is_mom else 45,
+            "max_input_chars": 900 if is_mom else 800,
+            "reasoning_depth": "deep" if is_mom else "balanced",
+            "web_search_enabled": True,
+            "recommend_links_enabled": True,
+            "cn_video_sites": ["bilibili", "cctv", "zhihu", "xigua"],
+        }
+    return {
+        "max_record_s": 30,
+        "max_input_chars": 400,
+        "reasoning_depth": "fast",
+        "web_search_enabled": False,
+        "recommend_links_enabled": False,
+        "cn_video_sites": ["bilibili", "cctv"],
+    }
+
+
+def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str = "") -> dict[str, Any]:
+    """Validate and clamp per-member AI reasoning/input/web-search preferences."""
+    base = default_ai_prefs_for_member(member_id, role, display_name)
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {}
+    elif isinstance(raw, dict):
+        data = raw
+    else:
+        data = {}
+
+    try:
+        max_record_s = int(data.get("max_record_s", base["max_record_s"]))
+    except (TypeError, ValueError):
+        max_record_s = base["max_record_s"]
+    max_record_s = max(15, min(90, max_record_s))
+
+    try:
+        max_input_chars = int(data.get("max_input_chars", base["max_input_chars"]))
+    except (TypeError, ValueError):
+        max_input_chars = base["max_input_chars"]
+    max_input_chars = max(120, min(1500, max_input_chars))
+
+    depth = str(data.get("reasoning_depth", base["reasoning_depth"])).strip().lower()
+    if depth not in VALID_REASONING_DEPTHS:
+        depth = base["reasoning_depth"]
+
+    web_search = bool(data.get("web_search_enabled", base["web_search_enabled"]))
+    rec_links = bool(data.get("recommend_links_enabled", base["recommend_links_enabled"]))
+
+    raw_sites = data.get("cn_video_sites", base["cn_video_sites"])
+    if isinstance(raw_sites, list):
+        sites = [s for s in (str(x).strip().lower() for x in raw_sites) if s in VALID_CN_VIDEO_SITES]
+    else:
+        sites = list(base["cn_video_sites"])
+    if not sites:
+        sites = list(base["cn_video_sites"])
+
+    return {
+        "max_record_s": max_record_s,
+        "max_input_chars": max_input_chars,
+        "reasoning_depth": depth,
+        "web_search_enabled": web_search,
+        "recommend_links_enabled": rec_links,
+        "cn_video_sites": sites,
+    }
 
 
 def default_ui_profile_for_member(member_id: str, role: str, display_name: str = "") -> str:
@@ -89,6 +173,7 @@ class MemberProfile:
     avatar_id: str = ""
     ui_profile: str = ""
     agent_policy: dict[str, Any] | None = None
+    ai_prefs: dict[str, Any] | None = None
 
     def effective_ui_profile(self) -> str:
         if self.ui_profile in VALID_UI_PROFILES:
@@ -97,6 +182,14 @@ class MemberProfile:
 
     def effective_agent_policy(self) -> dict[str, Any]:
         return sanitize_agent_policy(self.agent_policy, role=self.role)
+
+    def effective_ai_prefs(self) -> dict[str, Any]:
+        return sanitize_ai_prefs(
+            self.ai_prefs,
+            member_id=self.member_id,
+            role=self.role,
+            display_name=self.display_name,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -112,6 +205,7 @@ class MemberProfile:
             "avatar_id": self.avatar_id,
             "ui_profile": self.effective_ui_profile(),
             "agent_policy": self.effective_agent_policy(),
+            "ai_prefs": self.effective_ai_prefs(),
         }
 
 
@@ -285,6 +379,8 @@ class HouseholdStore:
                 conn.execute("ALTER TABLE members ADD COLUMN ui_profile TEXT NOT NULL DEFAULT ''")
             if "agent_policy_json" not in member_cols:
                 conn.execute("ALTER TABLE members ADD COLUMN agent_policy_json TEXT NOT NULL DEFAULT ''")
+            if "ai_prefs_json" not in member_cols:
+                conn.execute("ALTER TABLE members ADD COLUMN ai_prefs_json TEXT NOT NULL DEFAULT ''")
             # Idempotent migration: add outcome/verifier feedback columns on routing_logs.
             rl_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(routing_logs)").fetchall()}
             if "feedback_label" not in rl_cols:
@@ -313,10 +409,13 @@ class HouseholdStore:
     @staticmethod
     def _row_to_member(row: sqlite3.Row) -> MemberProfile:
         role = str(row["role"])
+        mid = str(row["member_id"])
+        dname = str(row["display_name"])
         raw_policy = str(row["agent_policy_json"] or "") if "agent_policy_json" in row.keys() else ""
+        raw_ai = str(row["ai_prefs_json"] or "") if "ai_prefs_json" in row.keys() else ""
         return MemberProfile(
-            member_id=str(row["member_id"]),
-            display_name=str(row["display_name"]),
+            member_id=mid,
+            display_name=dname,
             role=role,
             avatar_emoji=str(row["avatar_emoji"]),
             memory_scope=str(row["memory_scope"]),
@@ -327,6 +426,7 @@ class HouseholdStore:
             avatar_id=str(row["avatar_id"] or "") if "avatar_id" in row.keys() else "",
             ui_profile=str(row["ui_profile"] or "") if "ui_profile" in row.keys() else "",
             agent_policy=sanitize_agent_policy(raw_policy, role=role),
+            ai_prefs=sanitize_ai_prefs(raw_ai, member_id=mid, role=role, display_name=dname),
         )
 
     def list_members(self) -> list[MemberProfile]:
@@ -476,6 +576,38 @@ class HouseholdStore:
             conn.execute(
                 "UPDATE members SET agent_policy_json = ?, updated_at = ? WHERE member_id = ?",
                 (json.dumps(next_policy, ensure_ascii=False), now, member_id),
+            )
+            row = conn.execute("SELECT * FROM members WHERE member_id = ?", (member_id,)).fetchone()
+            return self._row_to_member(row) if row else None
+
+    def set_member_ai_prefs(self, member_id: str, patch: dict[str, Any]) -> MemberProfile | None:
+        """Persist per-member input-length, reasoning-depth, web-search, and CN-video preferences."""
+        member = self.get_member(member_id)
+        if member is None:
+            return None
+        cur = member.effective_ai_prefs()
+        merged = dict(cur)
+        for key in (
+            "max_record_s",
+            "max_input_chars",
+            "reasoning_depth",
+            "web_search_enabled",
+            "recommend_links_enabled",
+            "cn_video_sites",
+        ):
+            if key in patch and patch[key] is not None:
+                merged[key] = patch[key]
+        clean = sanitize_ai_prefs(
+            merged,
+            member_id=member.member_id,
+            role=member.role,
+            display_name=member.display_name,
+        )
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE members SET ai_prefs_json = ?, updated_at = ? WHERE member_id = ?",
+                (json.dumps(clean, ensure_ascii=False), now, member_id),
             )
             row = conn.execute("SELECT * FROM members WHERE member_id = ?", (member_id,)).fetchone()
             return self._row_to_member(row) if row else None

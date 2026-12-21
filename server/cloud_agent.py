@@ -26,6 +26,7 @@ from typing import Any
 import httpx
 
 from .ab_bridge import FAMILY_SHARED_SCOPE, AgentBridgeAdapter, allowed_scopes_for
+from .cn_search import search_cn_knowledge_and_videos
 from .config import SETTINGS
 from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, memory_scope_for_member, sanitize_agent_policy
@@ -447,6 +448,22 @@ PARENT_FS_WRITE_TOOL: dict[str, Any] = {
     },
 }
 
+CN_WEB_VIDEO_SEARCH_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "cn_web_video_search",
+        "description": "只读检索国内可直连的知识链接与视频（B站/知乎/央视网/百度百科等，自动屏蔽 YouTube/X 等海外不可访问站点），适合推荐阅读链接和视频。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "中文搜索关键词"},
+                "include_videos": {"type": "boolean", "default": True},
+            },
+            "required": ["query"],
+        },
+    },
+}
+
 
 class HostToolExecutor:
     """Executes whitelisted cloud-agent tools locally under member & safety constraints."""
@@ -464,6 +481,7 @@ class HostToolExecutor:
         http_client: httpx.AsyncClient | None = None,
         agent_policy: dict[str, Any] | None = None,
         ab_db_path: Path | None = None,
+        ai_prefs: dict[str, Any] | None = None,
     ) -> None:
         self.ab = ab
         self.store = store
@@ -475,10 +493,13 @@ class HostToolExecutor:
         self.http_client = http_client
         self.agent_policy = sanitize_agent_policy(agent_policy, role=member_role)
         self.ab_db_path = ab_db_path
+        self.ai_prefs = ai_prefs if isinstance(ai_prefs, dict) else {}
 
     def available_tools(self) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas visible to this member (least-privilege per role & policy)."""
         tools = list(CLOUD_AGENT_TOOLS)
+        if self.ai_prefs.get("web_search_enabled") or self.ai_prefs.get("recommend_links_enabled"):
+            tools.append(CN_WEB_VIDEO_SEARCH_TOOL)
         if self.member_role == "parent":
             if self.agent_policy.get("allow_node_tasks"):
                 tools.append(PARENT_NODE_TASKS_TOOL)
@@ -521,6 +542,8 @@ class HostToolExecutor:
             result, status = await self._tool_parent_fs_read(args)
         elif name == "parent_fs_write":
             result, status = await self._tool_parent_fs_write(args)
+        elif name == "cn_web_video_search":
+            result, status = await self._tool_cn_web_video_search(args)
         else:
             result = {"ok": False, "error": f"工具未在白名单内：{name}"}
             status = "rejected"
@@ -725,6 +748,23 @@ class HostToolExecutor:
         if mode not in ("overwrite", "append"):
             mode = "overwrite"
         return parent_fs_write(path, content, write_paths, mode=mode)
+
+    async def _tool_cn_web_video_search(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if not (self.ai_prefs.get("web_search_enabled") or self.ai_prefs.get("recommend_links_enabled")):
+            return {"ok": False, "error": "当前成员未开启国内联网搜索或推荐视频开关"}, "rejected"
+        query = str(args.get("query") or "").strip()[:120]
+        if not query:
+            return {"ok": False, "error": "搜索关键词不能为空"}, "rejected"
+        include_videos = bool(args.get("include_videos", True))
+        sites = list(self.ai_prefs.get("cn_video_sites") or [])
+        res = await search_cn_knowledge_and_videos(
+            query,
+            include_web=bool(self.ai_prefs.get("web_search_enabled", True)),
+            include_videos=include_videos and bool(self.ai_prefs.get("recommend_links_enabled", True)),
+            preferred_sites=sites or None,
+            http_client=self.http_client,
+        )
+        return res, ("ok" if res.get("ok") else "error")
 
     async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if self.store is None:
