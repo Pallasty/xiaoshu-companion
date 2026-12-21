@@ -126,7 +126,7 @@ def test_websocket_dual_path_and_stop():
         with client.websocket_connect("/ws/companion") as ws:
             ready = ws.receive_json()
             assert ready["type"] == "ready"
-                assert ready["cloud_backend"] == "local_qwen4"
+            assert ready["cloud_backend"] == "local_qwen4"
 
             ws.send_json({"type": "text_turn", "text": "为什么天空是蓝色的，请详细给我讲讲"})
             events = []
