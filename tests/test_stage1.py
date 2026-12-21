@@ -158,7 +158,10 @@ def test_instant_commands_skip_llm():
     assert match_instant_command("为什么天空是蓝色的？") is None
 
 
-def test_websocket_instant_commands_offline_mode_and_meter():
+def test_websocket_instant_commands_offline_mode_and_meter(tmp_path, monkeypatch):
+    from server.household_store import HouseholdStore
+
+    monkeypatch.setattr(RUNTIME, "store", HouseholdStore(tmp_path / "household.db"))
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     fast_mock = AsyncMock(
         return_value=RouteDecision(

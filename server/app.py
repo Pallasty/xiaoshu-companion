@@ -1499,6 +1499,48 @@ async def _stream_tts_reply(
             next_task.cancel()
 
 
+_THINKING_STAGE_LABELS: dict[str, str] = {
+    "hearing": "🎧 正在认真听清你说的话…",
+    "routing": "🌱 小树正在动脑筋想一想…",
+    "searching": "🔍 正在帮你查阅科普资料与视频…",
+    "deep_thinking": "🧠 深脑正在努力思考…",
+    "organizing": "📝 正在整理答案并准备朗读…",
+}
+
+
+def _build_thinking_state_payload(
+    turn_id: int,
+    *,
+    stage: str,
+    emotion: str = "thinking",
+    backend: str = "",
+    stage_label: str = "",
+) -> dict[str, Any]:
+    """Build a backward-compatible `state` WS payload with granular thinking stage metadata."""
+    label = stage_label
+    if not label:
+        if stage == "deep_thinking":
+            if backend == "local_qwen4":
+                label = "🧠 本地深脑正在努力思考…"
+            elif backend:
+                label = "✨ 云端大脑正在深度思考…"
+            else:
+                label = _THINKING_STAGE_LABELS["deep_thinking"]
+        else:
+            label = _THINKING_STAGE_LABELS.get(stage, "🌱 小树正在动脑筋想一想…")
+    payload: dict[str, Any] = {
+        "type": "state",
+        "state": "thinking",
+        "emotion": emotion,
+        "stage": stage,
+        "stage_label": label,
+        "turn_id": turn_id,
+    }
+    if backend:
+        payload["backend"] = backend
+    return payload
+
+
 async def _handle_turn(
     ws: WebSocket,
     session: SessionRecord,
@@ -1524,7 +1566,10 @@ async def _handle_turn(
             ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
         if audio_bytes is not None:
             session.state = "thinking"
-            await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
+            await _send_json(
+                ws,
+                _build_thinking_state_payload(turn_id, stage="hearing", emotion="curious"),
+            )
             enrolled_vps = (
                 RUNTIME.store.list_voiceprints() if RUNTIME.controls.voiceprint_enabled else {}
             )
@@ -1729,7 +1774,10 @@ async def _handle_turn(
 
         # 2. Local MI50 fast path decision (with host-assembled scoped `family:*` long-term memory).
         session.state = "thinking"
-        await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "curious", "turn_id": turn_id})
+        await _send_json(
+            ws,
+            _build_thinking_state_payload(turn_id, stage="routing", emotion="curious"),
+        )
         scopes = allowed_scopes_for(session.member_id, session.member_role)
         mem_query = f"{session.game_context.game_name} {child_text}" if session.game_context else child_text
         mem_items = await RUNTIME.ab.search_family_memories(
@@ -1825,6 +1873,18 @@ async def _handle_turn(
                 "区别", "解释一下", "科普", "十万个为什么", "百科", "数到",
             )
         )
+        _admin_desktop_cli_cue = _is_admin_member(
+            session.member_id,
+            session.member_name,
+            session.member_role,
+        ) and any(
+            kw in child_text.lower()
+            for kw in (
+                "访问哪些目录", "可访问的目录", "检查目录", "查看目录", "工作目录", "目录权限",
+                "哪些文件夹", "电脑端", "执行命令", "运行命令", "终端", "仓库", "git ",
+                "cli", "mcp", "服务状态", "查看日志", "ls ", "pwd",
+            )
+        )
         if (
             (
                 force_deep
@@ -1832,11 +1892,13 @@ async def _handle_turn(
                 or turn_in.reasoning_depth == "deep"
                 or turn_in.output_length_mode == "400"
                 or _story_or_knowledge_cue
+                or _admin_desktop_cli_cue
             )
             and fast_decision.route == "local"
             and (
                 force_deep
                 or bool(override_backend)
+                or _admin_desktop_cli_cue
                 or (_story_or_knowledge_cue and len(child_text) >= 4)
                 or len(child_text) >= 10
             )
@@ -1845,14 +1907,17 @@ async def _handle_turn(
             fast_decision = RouteDecision(
                 route="cloud",
                 emotion="thinking",
-                reply="好的，小树认真整理一下，马上详细告诉你哦！",
+                reply="好的，我来帮你检查电脑端工作目录和权限，稍等一下！" if _admin_desktop_cli_cue else "好的，小树认真整理一下，马上详细告诉你哦！",
                 card=None,
-                cloud_reason="force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"),
+                cloud_reason=(
+                    "admin_desktop_cli_escalate"
+                    if _admin_desktop_cli_cue
+                    else ("force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"))
+                ),
                 elapsed_ms=fast_decision.elapsed_ms,
                 source=fast_decision.source,
-                # Prefer local_qwen4 by default even when web_search_enabled is on, because
-                # local_qwen4 receives prefetched links and host tools with ~3-5s local latency.
-                target_tier="cloud_flagship" if force_deep else "local_qwen4",
+                # Admin desktop/CLI/directory/MCP queries route straight to flagship CLI agent (Codex/Cursor).
+                target_tier="cloud_flagship" if (force_deep or _admin_desktop_cli_cue) else "local_qwen4",
                 handoff_brief=fast_decision.handoff_brief or child_text[:120],
             )
 
@@ -2048,9 +2113,17 @@ async def _handle_turn(
                 return
 
             session.state = "thinking"
-            await _send_json(ws, {"type": "state", "state": "thinking", "emotion": "thinking", "turn_id": turn_id})
-
             if prefetch_task is not None:
+                if not prefetch_task.done():
+                    await _send_json(
+                        ws,
+                        _build_thinking_state_payload(
+                            turn_id,
+                            stage="searching",
+                            emotion="curious",
+                            backend=plan.backend,
+                        ),
+                    )
                 try:
                     cn_res = await prefetch_task
                     prefetched_cn_links = list(cn_res.get("links") or [])
@@ -2061,13 +2134,42 @@ async def _handle_turn(
                     logger.debug("Resource web/video prefetch skipped: %s", exc)
                 if session.turn_seq != turn_id:
                     return
+                await _send_json(
+                    ws,
+                    _build_thinking_state_payload(
+                        turn_id,
+                        stage="deep_thinking",
+                        emotion="thinking",
+                        backend=plan.backend,
+                    ),
+                )
                 slow_task = _spawn_slow_task()
+            else:
+                await _send_json(
+                    ws,
+                    _build_thinking_state_payload(
+                        turn_id,
+                        stage="deep_thinking",
+                        emotion="thinking",
+                        backend=plan.backend,
+                    ),
+                )
 
             assert slow_task is not None
             deep_decision = await slow_task
             RUNTIME.meter.cloud_llm_samples_ms.append(deep_decision.elapsed_ms)
             if session.turn_seq != turn_id:
                 return
+
+            await _send_json(
+                ws,
+                _build_thinking_state_payload(
+                    turn_id,
+                    stage="organizing",
+                    emotion=deep_decision.emotion or "happy",
+                    backend=deep_decision.source,
+                ),
+            )
 
             deep_card = (
                 _merge_card_with_cn_links(

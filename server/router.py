@@ -934,12 +934,19 @@ class CognitiveRouter:
             sandbox_mode = "read-only"
         trust_mcp = bool(cp.get("codex_trust_mcp", False))
         ws_dir_str = str(cp.get("agent_workspace_dir") or "").strip()
-        effective_cwd = Path(ws_dir_str) if (ws_dir_str and Path(ws_dir_str).is_dir() and (sandbox_mode != "read-only" or trust_mcp)) else work_dir
+        effective_cwd = Path(ws_dir_str) if (ws_dir_str and Path(ws_dir_str).is_dir()) else work_dir
         if sandbox_mode != "read-only" or trust_mcp:
             prompt = (
                 f"[管理员桌面节点权限已开启] 当前工作目录: {effective_cwd}；"
                 f"沙箱模式: {sandbox_mode}；MCP信任: {'开启' if trust_mcp else '关闭'}。"
                 "如果管理员明确要求在电脑端执行命令、检查仓库、修改文件或调用MCP，可直接执行并简洁汇报结果。\n\n"
+                + prompt
+            )
+        elif ws_dir_str:
+            prompt = (
+                f"[桌面节点只读状态] 当前工作目录: {effective_cwd}；"
+                "沙箱模式: read-only（只读）；MCP信任: 关闭。"
+                "你可以只读检查该工作目录内的文件和目录结构，并在回答中明确告知管理员当前可访问目录与权限状态。\n\n"
                 + prompt
             )
         cmd = build_codex_exec_command(
@@ -951,7 +958,7 @@ class CognitiveRouter:
             ephemeral=codex_ephemeral,
             sandbox_mode=sandbox_mode,
             trust_mcp=trust_mcp,
-            workspace_dir=str(effective_cwd) if (sandbox_mode != "read-only" or trust_mcp) else "",
+            workspace_dir=str(effective_cwd) if ws_dir_str else "",
         )
 
         proc: asyncio.subprocess.Process | None = None
