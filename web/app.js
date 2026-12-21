@@ -1142,6 +1142,9 @@
             }
             break;
           }
+          if (msg.state === "listening" && !recording) {
+            break;
+          }
           if (!recording) {
             if (isPlaybackActive() && (msg.state === "thinking" || msg.state === "idle")) {
               deferredState = { state: msg.state, emotion: emo };
@@ -1394,6 +1397,22 @@
       recordingHoldMode = false;
       setVisualState("idle", "gentle");
       if (metaLine) metaLine.textContent = `录音初始化失败：${(err && err.message) || err || "未知错误"}`;
+      return;
+    }
+
+    if (holdMode && !holdPointerActive) {
+      try { procNode && procNode.disconnect(); } catch (_) {}
+      try { sourceNode && sourceNode.disconnect(); } catch (_) {}
+      try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      try { audioCtx && audioCtx.close(); } catch (_) {}
+      procNode = null;
+      sourceNode = null;
+      mediaStream = null;
+      audioCtx = null;
+      startingRecording = false;
+      recordingHoldMode = false;
+      setVisualState("idle", "happy");
+      stateLabel.textContent = "请按住绿色按钮说话，说完再松手哦！";
       return;
     }
 
