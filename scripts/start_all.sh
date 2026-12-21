@@ -55,7 +55,50 @@ else
   echo "[start_all] MI50 llama-server already running on 127.0.0.1:18081"
 fi
 
-# 2. Start HTTPS FastAPI + WebSocket companion server.
+# 2. Start MI50 Vulkan Qwen4 deep-brain llama-server (127.0.0.1:18082) if model is present.
+QWEN4_BIN="${XIAOSHU_QWEN4_BIN:-$RUNTIME_DIR/src/llama.cpp/build-vulkan/bin/llama-server}"
+QWEN4_MODEL_PATH="${XIAOSHU_QWEN4_MODEL_PATH:-$RUNTIME_DIR/models/qwen4-gsq-rco/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf}"
+QWEN4_MMPROJ_PATH="${XIAOSHU_QWEN4_MMPROJ_PATH:-$RUNTIME_DIR/models/qwen4-gsq-rco/mmproj-Qwen4-35B-A3B-BF16.gguf}"
+QWEN4_N_CPU_MOE="${XIAOSHU_QWEN4_N_CPU_MOE:-14}"
+QWEN4_THREADS="${XIAOSHU_QWEN4_THREADS:-16}"
+
+if [ "${XIAOSHU_SKIP_QWEN4:-0}" = "1" ]; then
+  echo "[start_all] Skipping Qwen4 deep-brain server (XIAOSHU_SKIP_QWEN4=1)"
+elif curl -sS -m 1 http://127.0.0.1:18082/health 2>/dev/null | grep -q '"ok"'; then
+  echo "[start_all] Qwen4 deep-brain server already running on 127.0.0.1:18082"
+elif [ -x "$QWEN4_BIN" ] && [ -f "$QWEN4_MODEL_PATH" ]; then
+  echo "[start_all] Starting Qwen4 GSQ-RCO Q3_K deep-brain on Vulkan${VK_IDX} (127.0.0.1:18082, n-cpu-moe=${QWEN4_N_CPU_MOE}, t=${QWEN4_THREADS})..."
+  QWEN4_EXTRA=()
+  if [ -n "$QWEN4_MMPROJ_PATH" ] && [ -f "$QWEN4_MMPROJ_PATH" ]; then
+    QWEN4_EXTRA+=(--mmproj "$QWEN4_MMPROJ_PATH")
+  fi
+  nohup "$QWEN4_BIN" \
+    -m "$QWEN4_MODEL_PATH" \
+    "${QWEN4_EXTRA[@]}" \
+    --device "Vulkan${VK_IDX}" -ngl 99 \
+    --n-cpu-moe "$QWEN4_N_CPU_MOE" -ot per_layer_token_embd=CPU \
+    --load-mode none -t "$QWEN4_THREADS" --poll 0 \
+    -c 8192 -np 1 --image-max-tokens 768 -fa on --jinja --reasoning-format none \
+    --host 127.0.0.1 --port 18082 --alias qwen4 \
+    > "$LOG_DIR/qwen4-server.log" 2>&1 &
+  echo $! > "$PID_DIR/qwen4-server.pid"
+
+  for i in $(seq 1 120); do
+    if curl -sS -m 1 http://127.0.0.1:18082/health 2>/dev/null | grep -q '"ok"'; then
+      echo "[start_all] Qwen4 deep-brain server ready in ${i}s"
+      break
+    fi
+    sleep 1
+  done
+  curl -sS -m 2 http://127.0.0.1:18082/health | grep -q '"ok"' || {
+    echo "[start_all] ERROR: Qwen4 server failed to start. See $LOG_DIR/qwen4-server.log"
+    exit 1
+  }
+else
+  echo "[start_all] WARN: Qwen4 binary or model not found; skipping 127.0.0.1:18082"
+fi
+
+# 3. Start HTTPS FastAPI + WebSocket companion server.
 if ! curl -skS -m 1 "https://127.0.0.1:${PORT}/healthz" 2>/dev/null | grep -q '"ok":true'; then
   echo "[start_all] Starting Xiaoshu Companion HTTPS server on 0.0.0.0:${PORT}..."
   cd "$REPO_DIR"

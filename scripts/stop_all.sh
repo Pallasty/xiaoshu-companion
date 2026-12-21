@@ -4,7 +4,7 @@ set -euo pipefail
 RUNTIME_DIR="${XIAOSHU_RUNTIME_DIR:-/4TNVMe3/xiaoshu-companion-runtime}"
 PID_DIR="$RUNTIME_DIR/pids"
 
-for name in companion llama-server; do
+for name in companion qwen4-server llama-server; do
   pf="$PID_DIR/${name}.pid"
   if [ -f "$pf" ]; then
     pid="$(cat "$pf")"
