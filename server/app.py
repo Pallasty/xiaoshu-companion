@@ -2018,19 +2018,36 @@ async def _handle_turn(
         active_agent_policy = (
             active_member_obj.effective_agent_policy() if active_member_obj is not None else None
         )
-        # Skip scraping web/video sites on pure bedtime-story / joke / counting turns unless the user asked to search/watch.
+        # Skip scraping web/video sites on pure bedtime-story / joke / counting turns OR
+        # desktop/CLI/code/file-system tasks unless the user explicitly asked for videos/web links.
         _explicit_search_cue = any(
-            kw in child_text for kw in ("搜索", "搜一下", "查一下", "网上", "视频", "链接", "推荐", "网站", "百科", "资料")
+            kw in child_text for kw in ("搜索", "搜一下", "网上", "视频", "B站", "b站", "链接", "推荐视频", "推荐网站", "推荐链接", "百科", "资料")
         )
         _pure_creative_cue = any(
             kw in child_text for kw in ("睡前故事", "睡前小故事", "讲个故事", "讲故事", "冷笑话", "笑话", "数数", "数到", "数水珠")
         ) and not _explicit_search_cue
+        _code_or_desktop_op_cue = (
+            _admin_desktop_cli_cue
+            or any(
+                kw in child_text.lower()
+                for kw in (
+                    "目录", "文件夹", "路径", "代码", "脚本", "报错", "debug", "bug",
+                    "函数", "终端", "命令", "仓库", "git", "服务状态", "日志", "端口",
+                    "配置文件", "python", "rust", "javascript", "typescript", "sql",
+                    "docker", "systemd", "mcp", "cli", "codex", "cursor",
+                )
+            )
+        ) and not _explicit_search_cue
+        if _code_or_desktop_op_cue:
+            turn_in.recommend_links_enabled = False
+            turn_in.web_search_enabled = False
         should_prefetch_links = (
             (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
             and (turn_in.cn_resources_enabled or turn_in.overseas_resources_enabled)
             and RUNTIME.controls.cloud_mode != "offline"
             and len(child_text) >= 6
             and not _pure_creative_cue
+            and not _code_or_desktop_op_cue
         )
 
         tool_executor = HostToolExecutor(
@@ -2183,6 +2200,13 @@ async def _handle_turn(
                 if turn_in.recommend_links_enabled and prefetched_cn_links
                 else deep_decision.card
             )
+            if _code_or_desktop_op_cue and deep_card is not None:
+                deep_card = CardPayload(
+                    title=deep_card.title,
+                    points=deep_card.points,
+                    kind=deep_card.kind,
+                    links=[],
+                )
             session.last_reply = deep_decision.reply
             session.last_emotion = deep_decision.emotion
             await _send_json(
