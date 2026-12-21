@@ -1641,6 +1641,85 @@
     });
   }
 
+  const viewRoutingLogsBtn = document.getElementById("viewRoutingLogsBtn");
+  const routingLogsList = document.getElementById("routingLogsList");
+  const FEEDBACK_CHOICES = [
+    ["good", "👍好"],
+    ["too_slow", "🐢太慢"],
+    ["wrong_tier", "🔀路由错"],
+    ["bad_reply", "👎答偏"],
+  ];
+
+  async function renderRoutingLogs() {
+    if (!routingLogsList) return;
+    routingLogsList.textContent = "正在加载路由决策与反馈日志…";
+    try {
+      const res = await fetch("/api/household/routing_logs?limit=20");
+      const data = await res.json();
+      const logs = data.logs || [];
+      if (!logs.length) {
+        routingLogsList.textContent = "暂无路由日志（多聊几轮后这里会出现每次分档记录，家长可一键标注）";
+        return;
+      }
+      routingLogsList.innerHTML = "";
+      for (const item of logs) {
+        const row = document.createElement("div");
+        row.className = "history-item";
+        const head = document.createElement("div");
+        const intTag = item.interrupted ? " · ⚠中途打断" : "";
+        const grTag = item.guardrail_reason ? ` · 护栏:${item.guardrail_reason}` : "";
+        const totalMs = (item.fast_elapsed_ms || 0) + (item.deep_elapsed_ms || 0);
+        head.textContent = `[${item.proposed_tier}→${item.resolved_backend}${item.resolved_model ? "/" + item.resolved_model : ""}] ${totalMs}ms${intTag}${grTag} · ${item.user_text}`;
+        row.appendChild(head);
+        if (item.handoff_brief) {
+          const brief = document.createElement("div");
+          brief.className = "meta-line";
+          brief.textContent = `摘要：${item.handoff_brief}`;
+          row.appendChild(brief);
+        }
+        const actions = document.createElement("div");
+        actions.className = "drawer-row";
+        for (const [code, label] of FEEDBACK_CHOICES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mini-btn" + (item.feedback_label === code ? " active" : "");
+          btn.textContent = item.feedback_label === code ? `${label} ✓` : label;
+          btn.addEventListener("click", async () => {
+            const nextLabel = item.feedback_label === code ? "" : code;
+            try {
+              const resp = await fetch(`/api/household/routing_logs/${item.id}/feedback`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ label: nextLabel }),
+              });
+              if (resp.ok) {
+                item.feedback_label = nextLabel;
+                renderRoutingLogs();
+              }
+            } catch (_) {}
+          });
+          actions.appendChild(btn);
+        }
+        row.appendChild(actions);
+        routingLogsList.appendChild(row);
+      }
+    } catch (err) {
+      routingLogsList.textContent = "加载路由日志失败";
+    }
+  }
+
+  if (viewRoutingLogsBtn && routingLogsList) {
+    viewRoutingLogsBtn.addEventListener("click", async () => {
+      const showing = !routingLogsList.classList.contains("hidden");
+      if (showing) {
+        routingLogsList.classList.add("hidden");
+        return;
+      }
+      routingLogsList.classList.remove("hidden");
+      await renderRoutingLogs();
+    });
+  }
+
   visionConsentCheck.addEventListener("change", () => {
     sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked });
   });

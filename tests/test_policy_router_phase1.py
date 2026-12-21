@@ -163,3 +163,77 @@ def test_routing_logs_store_and_api(tmp_path: Path) -> None:
         resp = client.get("/api/household/routing_logs?limit=5")
         assert resp.status_code == 200
         assert "logs" in resp.json()
+
+
+def test_routing_feedback_interruption_and_rsi_reflection(tmp_path: Path) -> None:
+    from scripts.rsi_reflect_routing import run_reflection
+
+    db_path = tmp_path / "rsi.db"
+    store = HouseholdStore(db_path)
+    id1 = store.record_routing_log(
+        session_id="s-1",
+        member_id="child",
+        member_role="child",
+        user_text="为什么天空是蓝色的？",
+        policy_mode="auto",
+        proposed_tier="local_qwen4",
+        resolved_backend="local_qwen4",
+        resolved_model="qwen4",
+        handoff_brief="给5岁小朋友科普天空为什么是蓝色",
+        fast_elapsed_ms=220,
+        deep_elapsed_ms=3100,
+        final_source="local_qwen4",
+    )
+    id2 = store.record_routing_log(
+        session_id="s-1",
+        member_id="child",
+        member_role="child",
+        user_text="鸡兔同笼35个头94只脚怎么算？",
+        policy_mode="auto",
+        proposed_tier="cloud_fast",
+        resolved_backend="codex_exec",
+        resolved_model="gpt-6.2-sol",
+        handoff_brief="鸡兔同笼奥数题分步拆解",
+        fast_elapsed_ms=400,
+        deep_elapsed_ms=9200,
+        final_source="codex_exec",
+    )
+
+    assert store.set_routing_feedback(id1, label="good", note="讲得很生动") is True
+    assert store.set_routing_feedback(id2, label="wrong_tier", note="应该用旗舰模型") is True
+    assert store.mark_routing_interrupted(id2) is True
+
+    summary = store.routing_feedback_summary()
+    assert summary["total"] == 2
+    assert summary["interrupted"] == 1
+    assert summary["labels"]["good"] == 1
+    assert summary["labels"]["wrong_tier"] == 1
+
+    out_dir = tmp_path / "reflect_out"
+    report = run_reflection(db_path=db_path, out_dir=out_dir, teacher="none")
+    assert report["metrics"]["total_logs"] == 2
+    assert report["metrics"]["interrupted"] == 1
+    assert report["flagged_count"] == 1
+    assert report["sft_draft_count"] == 1
+    sft_lines = (out_dir / "sft_draft.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(sft_lines) == 1
+    assert json.loads(sft_lines[0])["target_json"]["tier"] == "local_qwen4"
+
+    # Also test REST feedback endpoint validation on live RUNTIME store
+    live_id = RUNTIME.store.record_routing_log(
+        session_id="api-test",
+        member_id="child",
+        member_role="child",
+        user_text="测试反馈接口",
+        policy_mode="auto",
+        proposed_tier="fast_2b",
+        resolved_backend="fast_2b",
+    )
+    with TestClient(app) as client:
+        bad = client.post(f"/api/household/routing_logs/{live_id}/feedback", json={"label": "invalid_xyz"})
+        assert bad.status_code == 400
+        ok = client.post(f"/api/household/routing_logs/{live_id}/feedback", json={"label": "good"})
+        assert ok.status_code == 200
+        assert ok.json()["ok"] is True
+        listing = client.get("/api/household/routing_logs?limit=5").json()
+        assert "summary" in listing

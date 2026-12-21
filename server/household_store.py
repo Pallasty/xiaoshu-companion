@@ -227,6 +227,16 @@ class HouseholdStore:
                 )
             if "avatar_id" not in member_cols:
                 conn.execute("ALTER TABLE members ADD COLUMN avatar_id TEXT NOT NULL DEFAULT ''")
+            # Idempotent migration: add outcome/verifier feedback columns on routing_logs.
+            rl_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(routing_logs)").fetchall()}
+            if "feedback_label" not in rl_cols:
+                conn.execute("ALTER TABLE routing_logs ADD COLUMN feedback_label TEXT NOT NULL DEFAULT ''")
+            if "feedback_note" not in rl_cols:
+                conn.execute("ALTER TABLE routing_logs ADD COLUMN feedback_note TEXT NOT NULL DEFAULT ''")
+            if "interrupted" not in rl_cols:
+                conn.execute("ALTER TABLE routing_logs ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0")
+            if "feedback_at" not in rl_cols:
+                conn.execute("ALTER TABLE routing_logs ADD COLUMN feedback_at INTEGER NOT NULL DEFAULT 0")
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
             if count == 0:
                 now = int(time.time())
@@ -898,7 +908,58 @@ class HouseholdStore:
                 "fast_elapsed_ms": int(r["fast_elapsed_ms"]),
                 "deep_elapsed_ms": int(r["deep_elapsed_ms"]),
                 "final_source": str(r["final_source"]),
+                "feedback_label": str(r["feedback_label"] or ""),
+                "feedback_note": str(r["feedback_note"] or ""),
+                "interrupted": bool(r["interrupted"]),
+                "feedback_at": int(r["feedback_at"] or 0),
                 "created_at": int(r["created_at"]),
             }
             for r in rows
         ]
+
+    VALID_ROUTING_FEEDBACK_LABELS = ("good", "too_slow", "wrong_tier", "bad_reply", "")
+
+    def set_routing_feedback(self, log_id: int, *, label: str, note: str = "") -> bool:
+        norm_label = (label or "").strip().lower()
+        if norm_label not in self.VALID_ROUTING_FEEDBACK_LABELS:
+            raise ValueError(f"Unsupported feedback label: {label}")
+        now = int(time.time()) if norm_label else 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE routing_logs
+                SET feedback_label = ?, feedback_note = ?, feedback_at = ?
+                WHERE id = ?
+                """,
+                (norm_label, (note or "").strip()[:200], now, int(log_id)),
+            )
+            return cur.rowcount > 0
+
+    def mark_routing_interrupted(self, log_id: int) -> bool:
+        if not log_id:
+            return False
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE routing_logs SET interrupted = 1 WHERE id = ?",
+                (int(log_id),),
+            )
+            return cur.rowcount > 0
+
+    def routing_feedback_summary(self) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            total = int(conn.execute("SELECT COUNT(*) FROM routing_logs").fetchone()[0])
+            interrupted = int(
+                conn.execute("SELECT COUNT(*) FROM routing_logs WHERE interrupted = 1").fetchone()[0]
+            )
+            label_rows = conn.execute(
+                "SELECT feedback_label, COUNT(*) AS cnt FROM routing_logs WHERE feedback_label != '' GROUP BY feedback_label"
+            ).fetchall()
+            tier_rows = conn.execute(
+                "SELECT resolved_backend, COUNT(*) AS cnt FROM routing_logs GROUP BY resolved_backend"
+            ).fetchall()
+        return {
+            "total": total,
+            "interrupted": interrupted,
+            "labels": {str(r["feedback_label"]): int(r["cnt"]) for r in label_rows},
+            "backends": {str(r["resolved_backend"]): int(r["cnt"]) for r in tier_rows},
+        }

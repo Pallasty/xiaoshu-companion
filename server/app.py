@@ -131,6 +131,7 @@ class SessionRecord:
     game_context: GameContext | None = None
     avatar_id: str = "xiaoshu"
     active_task: asyncio.Task[None] | None = None
+    last_routing_log_id: int = 0
 
 
 class CompanionRuntime:
@@ -714,9 +715,31 @@ async def list_agent_ops(member_id: str | None = None, limit: int = 40):
 
 @app.get("/api/household/routing_logs")
 async def list_routing_logs(member_id: str | None = None, limit: int = 50):
-    """Return recent 2B policy-router decisions + handoff briefs for inspection & Phase-2 LoRA training."""
+    """Return recent 2B policy-router decisions + outcome feedback for inspection & Phase-2 LoRA training."""
     logs = RUNTIME.store.list_routing_logs(member_id=(member_id or "").strip() or None, limit=limit)
-    return JSONResponse({"logs": logs})
+    summary = RUNTIME.store.routing_feedback_summary()
+    return JSONResponse({"logs": logs, "summary": summary})
+
+
+@app.post("/api/household/routing_logs/{log_id}/feedback")
+async def submit_routing_feedback(log_id: int, payload: dict[str, Any] = Body(...)):
+    """Parent lightweight outcome signal (good | too_slow | wrong_tier | bad_reply | '') for RSI reflection."""
+    label = str(payload.get("label") or "").strip().lower()
+    note = str(payload.get("note") or "").strip()
+    try:
+        ok = RUNTIME.store.set_routing_feedback(log_id, label=label, note=note)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if not ok:
+        return JSONResponse({"ok": False, "error": "routing_log_not_found"}, status_code=404)
+    return JSONResponse(
+        {
+            "ok": True,
+            "log_id": log_id,
+            "label": label,
+            "summary": RUNTIME.store.routing_feedback_summary(),
+        }
+    )
 
 
 def _home_location_payload() -> dict[str, Any]:
@@ -1149,7 +1172,7 @@ async def _handle_turn(
             _append_history(session, child_text, reply_text)
             _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
             try:
-                RUNTIME.store.record_routing_log(
+                log_id = RUNTIME.store.record_routing_log(
                     session_id=session.session_id,
                     member_id=session.member_id,
                     member_role=session.member_role,
@@ -1164,6 +1187,7 @@ async def _handle_turn(
                     deep_elapsed_ms=0,
                     final_source=fast_decision.source,
                 )
+                session.last_routing_log_id = log_id
             except Exception as exc:
                 logger.warning("Failed to record fast routing log: %s", exc)
             await _send_json(
@@ -1171,7 +1195,10 @@ async def _handle_turn(
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await _send_json(
+                ws,
+                {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id},
+            )
             return
 
         # 3. Deep path (L1 local_qwen4 / L2 cloud_fast / L3 cloud_flagship):
@@ -1258,7 +1285,7 @@ async def _handle_turn(
                 t_turn_start,
             )
             try:
-                RUNTIME.store.record_routing_log(
+                log_id = RUNTIME.store.record_routing_log(
                     session_id=session.session_id,
                     member_id=session.member_id,
                     member_role=session.member_role,
@@ -1273,6 +1300,7 @@ async def _handle_turn(
                     deep_elapsed_ms=deep_decision.elapsed_ms,
                     final_source=deep_decision.source,
                 )
+                session.last_routing_log_id = log_id
             except Exception as exc:
                 logger.warning("Failed to record deep routing log: %s", exc)
             # Record every cloud-agent tool step + turn summary locally and sync back to AB (`companion_op_log`)
@@ -1459,6 +1487,12 @@ def _record_turn_summary(
 
 
 async def _cancel_active_turn(session: SessionRecord) -> None:
+    was_active = session.active_task is not None and not session.active_task.done()
+    if (was_active or session.state in ("speaking", "thinking")) and session.last_routing_log_id:
+        try:
+            RUNTIME.store.mark_routing_interrupted(session.last_routing_log_id)
+        except Exception:
+            pass
     session.turn_seq += 1
     if session.active_task is not None and not session.active_task.done():
         session.active_task.cancel()
