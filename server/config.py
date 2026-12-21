@@ -37,11 +37,12 @@ class Settings:
     fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "edgeinstant")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
-    # Deep reasoning (4 selectable backends: local_qwen4 | codex_exec | kilo_autofree | grok_http)
-    # Tiered default: L0 EdgeIn-2B (fast) -> L1 local_qwen4 (local deep) -> L2/L3 codex_exec (GPT/Astra cloud)
-    cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "local_qwen4")
+    # Deep reasoning (5 selectable modes: auto | local_qwen4 | codex_exec | kilo_autofree | grok_http)
+    # Tiered default: L0 EdgeIn-2B (policy router + fast) -> L1 local_qwen4 -> L2 gpt-6.2-sol -> L3 gpt-6.3-astra
+    cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "auto")
     codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
     codex_model: str = os.environ.get("XIAOSHU_CODEX_MODEL", "gpt-6.3-astra")
+    codex_fast_model: str = os.environ.get("XIAOSHU_CODEX_FAST_MODEL", "gpt-6.2-sol")
     codex_reasoning_effort: str = os.environ.get("XIAOSHU_CODEX_REASONING_EFFORT", "low")
     codex_timeout_s: float = float(os.environ.get("XIAOSHU_CODEX_TIMEOUT", "60.0"))
     codex_isolated_home: Path = Path(

@@ -32,7 +32,7 @@ from .household_store import HouseholdStore, memory_scope_for_member
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
-VALID_CLOUD_BACKENDS = ("codex_exec", "kilo_autofree", "grok_http", "local_qwen4")
+VALID_CLOUD_BACKENDS = ("auto", "local_qwen4", "codex_exec", "kilo_autofree", "grok_http")
 DEFAULT_CODEX_MODELS: tuple[str, ...] = (
     "gpt-6.3-astra",
     "gpt-6.2-astra",
@@ -142,6 +142,15 @@ def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, 
     codex_models = list_available_codex_models()
     chosen_codex = normalize_codex_model(active_codex_model)
     return {
+        "auto": {
+            "id": "auto",
+            "label": f"自动分级路由（2B策略→Qwen4 / {SETTINGS.codex_fast_model} / {chosen_codex}）",
+            "ready": True,
+            "model": f"edgeinstant -> qwen4 | {SETTINGS.codex_fast_model} | {chosen_codex}",
+            "fast_cloud_model": SETTINGS.codex_fast_model,
+            "flagship_cloud_model": chosen_codex,
+            "note": "阶段1策略路由：2B输出分档与上下文摘要(handoff_brief)，程序硬护栏执行安全/离线/预算约束并采集 routing_logs",
+        },
         "local_qwen4": {
             "id": "local_qwen4",
             "label": "本地 Qwen4 深脑（L1 主力 · MI50 不出门）",

@@ -192,6 +192,29 @@ class HouseholdStore:
                     value TEXT NOT NULL,
                     updated_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS routing_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    member_id TEXT NOT NULL,
+                    member_role TEXT NOT NULL DEFAULT 'child',
+                    user_text TEXT NOT NULL,
+                    policy_mode TEXT NOT NULL DEFAULT 'auto',
+                    proposed_tier TEXT NOT NULL DEFAULT 'fast_2b',
+                    resolved_backend TEXT NOT NULL DEFAULT 'fast_2b',
+                    resolved_model TEXT NOT NULL DEFAULT '',
+                    guardrail_reason TEXT NOT NULL DEFAULT '',
+                    handoff_brief TEXT NOT NULL DEFAULT '',
+                    fast_elapsed_ms INTEGER NOT NULL DEFAULT 0,
+                    deep_elapsed_ms INTEGER NOT NULL DEFAULT 0,
+                    final_source TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_routing_logs_created
+                    ON routing_logs (created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_routing_logs_member_created
+                    ON routing_logs (member_id, created_at DESC);
                 """
             )
             # Idempotent migration: add per-member TTS voice + embodied avatar columns if missing.
@@ -782,3 +805,100 @@ class HouseholdStore:
         self.set_setting("home_city", city.strip()[:40])
         self.set_setting("home_lat", f"{float(lat):.4f}")
         self.set_setting("home_lon", f"{float(lon):.4f}")
+
+    def record_routing_log(
+        self,
+        *,
+        session_id: str,
+        member_id: str,
+        member_role: str,
+        user_text: str,
+        policy_mode: str,
+        proposed_tier: str,
+        resolved_backend: str,
+        resolved_model: str = "",
+        guardrail_reason: str = "",
+        handoff_brief: str = "",
+        fast_elapsed_ms: int = 0,
+        deep_elapsed_ms: int = 0,
+        final_source: str = "",
+    ) -> int:
+        """Persist one routing decision row for Phase-2 2B policy-router LoRA training."""
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO routing_logs (
+                    session_id, member_id, member_role, user_text,
+                    policy_mode, proposed_tier, resolved_backend, resolved_model,
+                    guardrail_reason, handoff_brief, fast_elapsed_ms, deep_elapsed_ms,
+                    final_source, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (session_id or "")[:64],
+                    (member_id or "child")[:64],
+                    (member_role or "child")[:32],
+                    (user_text or "")[:500],
+                    (policy_mode or "auto")[:32],
+                    (proposed_tier or "fast_2b")[:32],
+                    (resolved_backend or "fast_2b")[:32],
+                    (resolved_model or "")[:120],
+                    (guardrail_reason or "")[:120],
+                    (handoff_brief or "")[:300],
+                    int(fast_elapsed_ms),
+                    int(deep_elapsed_ms),
+                    (final_source or "")[:64],
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_routing_logs(
+        self,
+        *,
+        member_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(500, int(limit)))
+        with self._lock, self._connect() as conn:
+            if member_id:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM routing_logs
+                    WHERE member_id = ?
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (member_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM routing_logs
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "session_id": str(r["session_id"]),
+                "member_id": str(r["member_id"]),
+                "member_role": str(r["member_role"]),
+                "user_text": str(r["user_text"]),
+                "policy_mode": str(r["policy_mode"]),
+                "proposed_tier": str(r["proposed_tier"]),
+                "resolved_backend": str(r["resolved_backend"]),
+                "resolved_model": str(r["resolved_model"]),
+                "guardrail_reason": str(r["guardrail_reason"]),
+                "handoff_brief": str(r["handoff_brief"]),
+                "fast_elapsed_ms": int(r["fast_elapsed_ms"]),
+                "deep_elapsed_ms": int(r["deep_elapsed_ms"]),
+                "final_source": str(r["final_source"]),
+                "created_at": int(r["created_at"]),
+            }
+            for r in rows
+        ]

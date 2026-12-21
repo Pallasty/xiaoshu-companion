@@ -34,23 +34,29 @@ logger = logging.getLogger("xiaoshu.router")
 
 VALID_EMOTIONS = ("happy", "curious", "thinking", "gentle", "excited")
 VALID_CARD_KINDS = ("summary", "vision", "steps", "quiz", "safety")
+VALID_ROUTE_TIERS = ("fast_2b", "local_qwen4", "cloud_fast", "cloud_flagship")
 
-FAST_SYSTEM_PROMPT = """你是“小树”，一个温暖、耐心、聪明的具身小伙伴，正在和一位 7 到 12 岁的小朋友实时语音聊天。
-你的任务是快速判断怎么回应，并严格输出一个 JSON 对象，不要输出任何额外解释或代码块标记：
+FAST_SYSTEM_PROMPT = """你是“小树”，既是温暖聪明的具身小伙伴，也是家庭多档大脑的快速策略路由器（正在和家庭成员实时语音聊天，默认面向 7 到 12 岁小朋友）。
+你的任务是快速判断由哪一档大脑回应，并在需要转交深脑时整理好精炼的上下文交接摘要，严格输出一个 JSON 对象，不要输出任何额外解释或代码块标记：
 {
   "route": "local" 或 "cloud",
+  "tier": "fast_2b" | "local_qwen4" | "cloud_fast" | "cloud_flagship",
   "emotion": "happy" | "curious" | "thinking" | "gentle" | "excited",
   "reply": "给小朋友听的简短自然中文口语（1到3句话，不超过70字，不要用Markdown或符号）",
   "card_kind": "summary" | "vision" | "steps" | "quiz",
   "card_title": "可选短标题（不超过12字，没有就留空字符串）",
   "card_points": ["可选要点1", "可选要点2"],
-  "cloud_reason": "仅当 route 为 cloud 时填写原因，否则留空"
+  "cloud_reason": "仅当 tier 不是 fast_2b 时填写转交原因，否则留空",
+  "handoff_brief": "仅当 tier 不是 fast_2b 时填写：用1到2句精炼中文补全指代、提炼本轮真实问题与最相关的历史/记忆要点（不超过120字），直接回答时留空"
 }
 
-路由规则：
-1. 日常问候、情绪安慰、简单常识、趣味互动、简单算术、简短提问、直接能看清的物体/绘本/画作描述 -> route 选 "local"，在 reply 里直接给出温暖、通俗、适合 7-12 岁孩子的回答；若附带了画面，请先基于画面内容回答并给出 card_kind="vision" 的小卡片。
-2. 需要多步推理、复杂科学原理深入讲解、编长故事、做学习计划、复杂作业题目拆解、或孩子明确要求“详细讲讲/帮我仔细想一想/算一道复杂应用题” -> route 选 "cloud"。此时 reply 必须是一句简短友好的过渡语（例如：“这个问题真棒，小树认真想一下，马上告诉你哦！”），emotion 选 "thinking"。
-3. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
+四档策略路由规则：
+1. fast_2b（route="local"）：日常问候、情绪安慰、简单常识、趣味短互动、简单算术、直接能看清的物体/绘本/画作描述 -> 直接在 reply 里给出温暖通俗的回答；若附带画面，给出 card_kind="vision" 小卡片。
+2. local_qwen4（route="cloud"）：常规科学原理科普、睡前短故事、多轮故事接龙、常规知识解释 -> 优先交给本地深脑 Qwen4（离线零费用）。
+3. cloud_fast（route="cloud"）：需要更好文风表达、中等复杂度比较分析、或需要外部百科/查证的多步问题 -> 交给轻快云端模型。
+4. cloud_flagship（route="cloud"）：复杂多步数学/作业题拆解、长篇定制创作、系统学习计划、家长专业深度问答、或需要高难度推理 -> 交给云端旗舰模型。
+5. 只要 tier 不是 fast_2b：reply 必须是简短友好的过渡语（不超过20字，例如：“这个问题真棒，小树认真想一下哦！”），emotion 选 "thinking"，并尽量在 handoff_brief 里写清整理后的问题要点。
+6. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
 
 CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴家庭成员（默认面向 7 到 12 岁小朋友，若标注为家长或访客则自然礼貌交流）。
 请直接输出一个严格 JSON 对象（不要 Markdown 代码块，不要多余前后缀）：
@@ -96,6 +102,8 @@ class TurnInput:
     onkyo_volume_cap_enabled: bool = False
     # Optional in-game context when a game client connects to `/ws/companion`.
     game_context: GameContext | None = None
+    # Phase-1 2B policy router compressed handoff summary for downstream deep brain
+    handoff_brief: str = ""
 
 
 @dataclass(frozen=True)
@@ -113,11 +121,138 @@ class RouteDecision:
     card: CardPayload | None
     cloud_reason: str
     elapsed_ms: int
-    source: str  # "mi50_fast" | "codex_exec" | "kilo_autofree" | "grok_http" | "fallback"
+    source: str  # "mi50_fast" | "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http" | "fallback"
     memory_note: str = ""
     proposal: dict[str, Any] | None = None
     reported_model: str = ""
     op_steps: tuple[AgentOpStep, ...] = ()
+    target_tier: str = ""  # "fast_2b" | "local_qwen4" | "cloud_fast" | "cloud_flagship" (empty = infer from route)
+    handoff_brief: str = ""
+
+
+@dataclass(frozen=True)
+class DispatchPlan:
+    """Deterministic host-enforced dispatch plan produced from 2B policy output + guardrails."""
+
+    backend: str  # "fast_2b" | "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http"
+    codex_model: str = ""
+    policy_mode: str = "auto"  # "auto" | "manual" | "intent_rule"
+    proposed_tier: str = "fast_2b"
+    guardrail_reason: str = ""
+    allow_cloud_fallback: bool = True
+    counts_against_cloud_budget: bool = False
+
+
+def resolve_dispatch_target(
+    decision: RouteDecision,
+    *,
+    configured_backend: str,
+    flagship_codex_model: str,
+    fast_codex_model: str,
+    cloud_mode: str,
+    cloud_budget_exhausted: bool,
+) -> DispatchPlan:
+    """Combine 2B's soft tier proposal with hard deterministic host guardrails.
+
+    Safety/privacy/offline/budget rules always live in host code and cannot be bypassed by the model.
+    """
+    if decision.route == "local":
+        return DispatchPlan(
+            backend="fast_2b",
+            policy_mode="auto" if configured_backend == "auto" else "manual",
+            proposed_tier="fast_2b",
+            allow_cloud_fallback=False,
+            counts_against_cloud_budget=False,
+        )
+    proposed = (
+        decision.target_tier
+        if decision.target_tier in ("local_qwen4", "cloud_fast", "cloud_flagship")
+        else "local_qwen4"
+    )
+
+    # Hard guardrail 1: Offline mode never escalates past fast local path (preserves existing contract).
+    if cloud_mode == "offline":
+        return DispatchPlan(
+            backend="fast_2b",
+            policy_mode="intent_rule" if decision.source == "intent_rule" else ("auto" if configured_backend == "auto" else "manual"),
+            proposed_tier=proposed,
+            guardrail_reason="offline_mode",
+            allow_cloud_fallback=False,
+            counts_against_cloud_budget=False,
+        )
+
+    norm_cfg = normalize_cloud_backend(configured_backend)
+    # Manual lock mode: parent explicitly picked a single backend.
+    if norm_cfg != "auto":
+        if norm_cfg == "local_qwen4":
+            return DispatchPlan(
+                backend="local_qwen4",
+                codex_model=flagship_codex_model,
+                policy_mode="intent_rule" if decision.source == "intent_rule" else "manual",
+                proposed_tier=proposed,
+                allow_cloud_fallback=not cloud_budget_exhausted,
+                counts_against_cloud_budget=False,
+            )
+        if cloud_budget_exhausted:
+            return DispatchPlan(
+                backend="fast_2b",
+                policy_mode="manual",
+                proposed_tier=proposed,
+                guardrail_reason="cloud_budget_exhausted",
+                allow_cloud_fallback=False,
+                counts_against_cloud_budget=False,
+            )
+        return DispatchPlan(
+            backend=norm_cfg,
+            codex_model=flagship_codex_model if norm_cfg == "codex_exec" else "",
+            policy_mode="intent_rule" if decision.source == "intent_rule" else "manual",
+            proposed_tier=proposed,
+            allow_cloud_fallback=False,
+            counts_against_cloud_budget=True,
+        )
+
+    # Auto policy-router mode (Phase 1): dispatch by 2B's tier with budget downgrade guardrail.
+    if decision.source == "intent_rule":
+        return DispatchPlan(
+            backend="local_qwen4",
+            codex_model=fast_codex_model,
+            policy_mode="intent_rule",
+            proposed_tier="local_qwen4",
+            allow_cloud_fallback=not cloud_budget_exhausted,
+            counts_against_cloud_budget=False,
+        )
+
+    if proposed == "local_qwen4":
+        return DispatchPlan(
+            backend="local_qwen4",
+            codex_model=fast_codex_model,
+            policy_mode="auto",
+            proposed_tier="local_qwen4",
+            allow_cloud_fallback=not cloud_budget_exhausted,
+            counts_against_cloud_budget=False,
+        )
+
+    # cloud_fast or cloud_flagship: enforce daily cloud budget by gracefully downgrading to local_qwen4.
+    if cloud_budget_exhausted:
+        return DispatchPlan(
+            backend="local_qwen4",
+            codex_model="",
+            policy_mode="auto",
+            proposed_tier=proposed,
+            guardrail_reason="budget_downgrade_to_local_qwen4",
+            allow_cloud_fallback=False,
+            counts_against_cloud_budget=False,
+        )
+
+    chosen_model = fast_codex_model if proposed == "cloud_fast" else flagship_codex_model
+    return DispatchPlan(
+        backend="codex_exec",
+        codex_model=chosen_model,
+        policy_mode="auto",
+        proposed_tier=proposed,
+        allow_cloud_fallback=False,
+        counts_against_cloud_budget=True,
+    )
 
 
 def extract_json_object(raw: str) -> dict[str, Any] | None:
@@ -174,9 +309,18 @@ def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
             cloud_reason="",
             elapsed_ms=elapsed_ms,
             source="mi50_fast",
+            target_tier="fast_2b",
         )
 
-    route = "cloud" if str(data.get("route", "")).strip().lower() == "cloud" else "local"
+    raw_tier = str(data.get("tier") or "").strip().lower()
+    raw_route = str(data.get("route") or "").strip().lower()
+    if raw_tier in VALID_ROUTE_TIERS:
+        target_tier = raw_tier
+        route = "local" if target_tier == "fast_2b" else "cloud"
+    else:
+        route = "cloud" if raw_route == "cloud" else "local"
+        target_tier = "local_qwen4" if route == "cloud" else "fast_2b"
+
     emotion = str(data.get("emotion", "happy")).strip().lower()
     if emotion not in VALID_EMOTIONS:
         emotion = "thinking" if route == "cloud" else "happy"
@@ -184,12 +328,13 @@ def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
     reply_raw = str(data.get("reply") or "").strip()
     if route == "cloud":
         # Keep the fast bridge phrase crisp so the child hears feedback immediately
-        # while the deep cloud model runs in parallel.
+        # while the deep local/cloud model runs in parallel.
         if not reply_raw or len(reply_raw) > 26:
             reply_raw = "这个问题真有意思，小树认真想一下，马上告诉你哦！"
     reply = sanitize_spoken_reply(reply_raw, max_chars=160)
     card = _build_card(data)
     reason = str(data.get("cloud_reason") or "").strip()[:120]
+    handoff_brief = str(data.get("handoff_brief") or "").strip()[:240] if route == "cloud" else ""
 
     return RouteDecision(
         route=route,
@@ -199,6 +344,8 @@ def parse_fast_decision(raw: str, elapsed_ms: int) -> RouteDecision:
         cloud_reason=reason,
         elapsed_ms=elapsed_ms,
         source="mi50_fast",
+        target_tier=target_tier,
+        handoff_brief=handoff_brief,
     )
 
 
@@ -502,11 +649,17 @@ class CognitiveRouter:
                 "画面隐私保护说明：本轮有现场图片，但家长尚未开启“允许阶段2画面发云端”开关，因此图片仅留在本地 MI50，未传给云端。"
                 "请仅基于文字问题友善回答，如有需要可提醒让爸爸妈妈开启画面上云开关或用文字补充画面内容。\n"
             )
+        brief_block = (
+            f"本地 2B 策略路由器整理的本轮上下文交接摘要：\n{turn.handoff_brief}\n\n"
+            if turn.handoff_brief
+            else ""
+        )
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
             f"{lookup_note}\n"
             f"{vision_privacy_note}\n"
+            f"{brief_block}"
             f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n"
             f"{game_block}\n"
             f"近期对话：\n{history_block}\n\n"
@@ -639,12 +792,18 @@ class CognitiveRouter:
             vision_privacy_note = (
                 "\n画面隐私保护说明：本轮有现场图片，但家长尚未开启画面上云开关，图片仅留在本地 MI50。"
             )
+        brief_note = (
+            f"\n本地 2B 策略路由器整理的本轮上下文交接摘要：{turn.handoff_brief}"
+            if turn.handoff_brief
+            else ""
+        )
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
                     f"{CLOUD_SYSTEM_PROMPT}\n\n"
-                    f"当前对话成员：{turn.member_name}（角色：{role_label}）。\n"
+                    f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
+                    f"{brief_note}\n"
                     f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
                     f"{game_block}{tool_hint}{vision_privacy_note}"
                 ),

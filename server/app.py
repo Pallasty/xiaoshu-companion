@@ -40,7 +40,7 @@ from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, MemberProfile
 from .intent import classify_tool_intent, intent_bridge_reply
 from .onkyo_eiscp import OnkyoEiscpClient
-from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput
+from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
@@ -712,6 +712,13 @@ async def list_agent_ops(member_id: str | None = None, limit: int = 40):
     return JSONResponse({"ops": ops})
 
 
+@app.get("/api/household/routing_logs")
+async def list_routing_logs(member_id: str | None = None, limit: int = 50):
+    """Return recent 2B policy-router decisions + handoff briefs for inspection & Phase-2 LoRA training."""
+    logs = RUNTIME.store.list_routing_logs(member_id=(member_id or "").strip() or None, limit=limit)
+    return JSONResponse({"logs": logs})
+
+
 def _home_location_payload() -> dict[str, Any]:
     city, lat, lon = RUNTIME.store.get_home_location()
     if lat is None or lon is None:
@@ -1095,14 +1102,23 @@ async def _handle_turn(
         if session.turn_seq != turn_id:
             return
 
-        cloud_blocked = (
-            RUNTIME.controls.cloud_mode == "offline"
-            or RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
+        cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
+        plan = resolve_dispatch_target(
+            fast_decision,
+            configured_backend=RUNTIME.controls.cloud_backend,
+            flagship_codex_model=RUNTIME.controls.codex_model,
+            fast_codex_model=SETTINGS.codex_fast_model,
+            cloud_mode=RUNTIME.controls.cloud_mode,
+            cloud_budget_exhausted=cloud_budget_exhausted,
         )
-        if fast_decision.route == "local" or cloud_blocked:
+        if plan.backend == "fast_2b":
             RUNTIME.stats["local_routes"] += 1
-            if fast_decision.route == "cloud" and cloud_blocked:
-                reason_hint = "当前是纯本地离线模式" if RUNTIME.controls.cloud_mode == "offline" else "今天的云端深度问答次数已用完"
+            if fast_decision.route == "cloud" and plan.guardrail_reason:
+                reason_hint = (
+                    "当前是纯本地离线模式"
+                    if plan.guardrail_reason == "offline_mode"
+                    else "今天的云端深度问答次数已用完"
+                )
                 reply_text = f"{reason_hint}，小树先用本地大脑简单回答你：你可以把问题拆短一点再问我哦！"
                 phase = "offline_cap"
                 route_tag = "local:offline_cap"
@@ -1120,6 +1136,7 @@ async def _handle_turn(
                     "text": reply_text,
                     "route": "local",
                     "phase": phase,
+                    "target_tier": plan.proposed_tier,
                     "emotion": fast_decision.emotion,
                     "card": _card_to_dict(fast_decision.card) if phase == "direct" else None,
                     "elapsed_ms": fast_decision.elapsed_ms,
@@ -1131,6 +1148,24 @@ async def _handle_turn(
                 return
             _append_history(session, child_text, reply_text)
             _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
+            try:
+                RUNTIME.store.record_routing_log(
+                    session_id=session.session_id,
+                    member_id=session.member_id,
+                    member_role=session.member_role,
+                    user_text=child_text,
+                    policy_mode=plan.policy_mode,
+                    proposed_tier=plan.proposed_tier,
+                    resolved_backend=plan.backend,
+                    resolved_model=SETTINGS.fast_llm_model,
+                    guardrail_reason=plan.guardrail_reason,
+                    handoff_brief=fast_decision.handoff_brief,
+                    fast_elapsed_ms=fast_decision.elapsed_ms,
+                    deep_elapsed_ms=0,
+                    final_source=fast_decision.source,
+                )
+            except Exception as exc:
+                logger.warning("Failed to record fast routing log: %s", exc)
             await _send_json(
                 ws,
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
@@ -1139,10 +1174,13 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        # 3. Cloud slow path: immediately speak bridge phrase while codex exec / Kilo / Grok runs in parallel!
+        # 3. Deep path (L1 local_qwen4 / L2 cloud_fast / L3 cloud_flagship):
+        # speak bridge phrase immediately while deep brain runs in parallel.
         RUNTIME.stats["cloud_routes"] += 1
-        RUNTIME.meter.cloud_calls_used += 1
-        active_backend = RUNTIME.controls.cloud_backend
+        if plan.counts_against_cloud_budget:
+            RUNTIME.meter.cloud_calls_used += 1
+        if fast_decision.handoff_brief:
+            turn_in.handoff_brief = fast_decision.handoff_brief
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
             store=RUNTIME.store,
@@ -1156,9 +1194,9 @@ async def _handle_turn(
                 session.session_id,
                 turn_in,
                 reason=fast_decision.cloud_reason,
-                backend=active_backend,
-                codex_model=RUNTIME.controls.codex_model,
-                allow_cloud_fallback=(RUNTIME.controls.cloud_mode == "hybrid"),
+                backend=plan.backend,
+                codex_model=plan.codex_model or RUNTIME.controls.codex_model,
+                allow_cloud_fallback=plan.allow_cloud_fallback,
                 tool_executor=tool_executor,
             )
         )
@@ -1219,6 +1257,24 @@ async def _handle_turn(
                 deep_decision.elapsed_ms,
                 t_turn_start,
             )
+            try:
+                RUNTIME.store.record_routing_log(
+                    session_id=session.session_id,
+                    member_id=session.member_id,
+                    member_role=session.member_role,
+                    user_text=child_text,
+                    policy_mode=plan.policy_mode,
+                    proposed_tier=plan.proposed_tier,
+                    resolved_backend=plan.backend,
+                    resolved_model=deep_decision.reported_model or plan.codex_model,
+                    guardrail_reason=plan.guardrail_reason,
+                    handoff_brief=fast_decision.handoff_brief,
+                    fast_elapsed_ms=fast_decision.elapsed_ms,
+                    deep_elapsed_ms=deep_decision.elapsed_ms,
+                    final_source=deep_decision.source,
+                )
+            except Exception as exc:
+                logger.warning("Failed to record deep routing log: %s", exc)
             # Record every cloud-agent tool step + turn summary locally and sync back to AB (`companion_op_log`)
             try:
                 await record_and_sync_op_logs(

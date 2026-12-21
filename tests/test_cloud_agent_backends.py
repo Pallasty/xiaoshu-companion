@@ -360,10 +360,11 @@ def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
             assert r1.status_code == 200
             assert r1.json()["controls"]["cloud_backend"] == "kilo_autofree"
             assert set(r1.json()["cloud_backends"].keys()) == {
+                "auto",
+                "local_qwen4",
                 "codex_exec",
                 "kilo_autofree",
                 "grok_http",
-                "local_qwen4",
             }
 
             r2 = client.post("/api/parent/controls", json={"cloud_backend": "grok_http"})
