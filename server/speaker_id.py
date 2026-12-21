@@ -21,7 +21,7 @@ from .config import SETTINGS
 
 logger = logging.getLogger("xiaoshu.speaker_id")
 
-MIN_SPEECH_DURATION_S = 0.7
+MIN_SPEECH_DURATION_S = 0.55
 
 
 @dataclass(frozen=True)
@@ -32,16 +32,51 @@ class SpeakerMatchResult:
     second_best_score: float
     reason: str  # "matched" | "no_enrolled" | "audio_too_short" | "low_confidence" | "ambiguous" | "unavailable"
     elapsed_ms: int = 0
+    candidate_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "matched": self.matched,
             "member_id": self.member_id,
+            "candidate_id": self.candidate_id or self.member_id,
             "score": round(self.score, 4),
             "second_best_score": round(self.second_best_score, 4),
             "reason": self.reason,
             "elapsed_ms": self.elapsed_ms,
         }
+
+
+def trim_leading_trailing_silence(
+    samples: np.ndarray,
+    *,
+    sample_rate: int = 16000,
+    frame_ms: int = 20,
+    pad_ms: int = 120,
+) -> np.ndarray:
+    """Trim leading/trailing silence so press-and-hold padding does not dilute speaker embeddings."""
+    if samples.size == 0:
+        return samples
+    frame_len = max(1, int(sample_rate * frame_ms / 1000))
+    n_frames = samples.size // frame_len
+    if n_frames < 5:
+        return samples
+    framed = samples[: n_frames * frame_len].reshape(n_frames, frame_len)
+    rms = np.sqrt(np.mean(framed * framed, axis=1) + 1e-12)
+    peak = float(np.max(rms))
+    if peak < 0.008:
+        return samples
+    thresh = max(0.010, peak * 0.12)
+    active = np.where(rms >= thresh)[0]
+    if active.size == 0:
+        return samples
+    pad_frames = max(1, int(pad_ms / frame_ms))
+    start_f = max(0, int(active[0]) - pad_frames)
+    end_f = min(n_frames, int(active[-1]) + 1 + pad_frames)
+    trimmed = samples[start_f * frame_len : end_f * frame_len]
+    # Fall back to original waveform if trimmed segment is too short for a stable embedding.
+    if trimmed.size < int(sample_rate * MIN_SPEECH_DURATION_S):
+        return samples
+    return trimmed
 
 
 def l2_normalize(vec: np.ndarray) -> np.ndarray:
@@ -74,7 +109,11 @@ def match_embedding(
         centroid = l2_normalize(np.mean(mat, axis=0))
         if centroid.shape != probe_n.shape:
             continue
-        sim = float(np.dot(probe_n, centroid))
+        centroid_sim = float(np.dot(probe_n, centroid))
+        # Blend with strongest individual sample to stay robust across child pitch/tone variation
+        # while keeping centroid dominance (for 1 sample, blended == centroid_sim).
+        best_sample_sim = float(np.max(mat @ probe_n))
+        sim = max(centroid_sim, 0.70 * centroid_sim + 0.30 * best_sample_sim)
         scored.append((sim, mid))
 
     if not scored:
@@ -85,10 +124,10 @@ def match_embedding(
     second_score = scored[1][0] if len(scored) > 1 else 0.0
 
     if best_score < threshold:
-        return SpeakerMatchResult(False, None, best_score, second_score, "low_confidence")
+        return SpeakerMatchResult(False, None, best_score, second_score, "low_confidence", candidate_id=best_id)
     if len(scored) > 1 and (best_score - second_score) < margin:
-        return SpeakerMatchResult(False, None, best_score, second_score, "ambiguous")
-    return SpeakerMatchResult(True, best_id, best_score, second_score, "matched")
+        return SpeakerMatchResult(False, None, best_score, second_score, "ambiguous", candidate_id=best_id)
+    return SpeakerMatchResult(True, best_id, best_score, second_score, "matched", candidate_id=best_id)
 
 
 class LocalSpeakerIdEngine:
@@ -145,8 +184,9 @@ class LocalSpeakerIdEngine:
         samples, duration_s = decode_audio_to_16k_float32(audio_bytes, mime_type=mime_type)
         if duration_s < MIN_SPEECH_DURATION_S or samples.size == 0:
             return None, duration_s, int((time.perf_counter() - t0) * 1000)
+        trimmed = trim_leading_trailing_silence(samples, sample_rate=16000)
         stream = self._extractor.create_stream()
-        stream.accept_waveform(16000, samples.astype(np.float32, copy=False))
+        stream.accept_waveform(16000, trimmed.astype(np.float32, copy=False))
         stream.input_finished()
         emb = np.asarray(self._extractor.compute(stream), dtype=np.float32)
         return l2_normalize(emb), duration_s, int((time.perf_counter() - t0) * 1000)
@@ -192,4 +232,5 @@ class LocalSpeakerIdEngine:
             second_best_score=res.second_best_score,
             reason=res.reason,
             elapsed_ms=ms,
+            candidate_id=res.candidate_id,
         )

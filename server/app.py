@@ -12,8 +12,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Body, FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .ab_bridge import (
@@ -208,8 +208,26 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Xiaoshu Companion Stage 1", lifespan=lifespan)
 
+
+@app.middleware("http")
+async def _no_stale_static_cache(request: Request, call_next):
+    resp = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".js", ".css")):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
 if SETTINGS.web_dir.exists():
     app.mount("/static", StaticFiles(directory=str(SETTINGS.web_dir)), name="static")
+
+
+def _asset_version(filename: str) -> str:
+    p = SETTINGS.web_dir / filename
+    try:
+        return str(int(p.stat().st_mtime))
+    except OSError:
+        return "1"
 
 
 def _card_to_dict(card: CardPayload | None) -> dict[str, Any] | None:
@@ -220,7 +238,15 @@ def _card_to_dict(card: CardPayload | None) -> dict[str, Any] | None:
 
 @app.get("/")
 async def serve_index():
-    return FileResponse(SETTINGS.web_dir / "index.html")
+    html = (SETTINGS.web_dir / "index.html").read_text(encoding="utf-8")
+    css_v = _asset_version("styles.css")
+    js_v = _asset_version("app.js")
+    html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_v}"')
+    html = html.replace('src="/static/app.js"', f'src="/static/app.js?v={js_v}"')
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 
 @app.get("/manifest.json")
@@ -1005,9 +1031,10 @@ async def _handle_turn(
                 return
             if sp_res is not None:
                 logger.info(
-                    "Voiceprint identify: matched=%s member=%s score=%.3f second=%.3f reason=%s current=%s (%dms)",
+                    "Voiceprint identify: matched=%s member=%s candidate=%s score=%.3f second=%.3f reason=%s current=%s (%dms)",
                     sp_res.matched,
                     sp_res.member_id,
+                    sp_res.candidate_id,
                     sp_res.score,
                     sp_res.second_best_score,
                     sp_res.reason,

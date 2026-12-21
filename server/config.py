@@ -139,8 +139,8 @@ class Settings:
         )
     )
     speaker_threads: int = int(os.environ.get("XIAOSHU_SPEAKER_THREADS", "4"))
-    speaker_threshold: float = float(os.environ.get("XIAOSHU_SPEAKER_THRESHOLD", "0.62"))
-    speaker_margin: float = float(os.environ.get("XIAOSHU_SPEAKER_MARGIN", "0.06"))
+    speaker_threshold: float = float(os.environ.get("XIAOSHU_SPEAKER_THRESHOLD", "0.52"))
+    speaker_margin: float = float(os.environ.get("XIAOSHU_SPEAKER_MARGIN", "0.08"))
     whisper_dir: Path = Path(
         os.environ.get(
             "XIAOSHU_WHISPER_DIR",

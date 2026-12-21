@@ -387,3 +387,46 @@ def test_voiceprint_auto_switch_ui_profile_over_websocket(tmp_path: Path, monkey
     finally:
         RUNTIME.controls.voiceprint_enabled = prev_vp_flag
 
+
+def test_speaker_silence_trim_and_calibrated_child_threshold():
+    import numpy as np
+    from server.config import SETTINGS
+    from server.speaker_id import match_embedding, trim_leading_trailing_silence
+
+    # 1. Leading/trailing silence trimming keeps active speech + padding
+    sr = 16000
+    silence = np.zeros(sr * 2, dtype=np.float32)
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    speech = 0.2 * np.sin(2 * np.pi * 440.0 * t)
+    padded = np.concatenate([silence, speech, silence])
+    trimmed = trim_leading_trailing_silence(padded, sample_rate=sr)
+    assert sr * 0.9 <= trimmed.size <= sr * 1.4
+
+    # 2. Calibrated threshold (0.52) accepts genuine child match (~0.56-0.61 vs 0.24)
+    #    while still rejecting inter-member noise (~0.27) and stranger (~0.08).
+    assert SETTINGS.speaker_threshold == pytest.approx(0.52)
+    enrolled = {
+        "child": [[1.0, 0.0, 0.0, 0.0]],
+        "mom": [[0.0, 1.0, 0.0, 0.0]],
+    }
+    child_probe = np.array([0.58, 0.23, 0.78, 0.0], dtype=np.float32)
+    res_ok = match_embedding(child_probe, enrolled)
+    assert res_ok.matched is True
+    assert res_ok.member_id == "child"
+
+    noise_probe = np.array([0.27, 0.20, 0.94, 0.0], dtype=np.float32)
+    res_low = match_embedding(noise_probe, enrolled)
+    assert res_low.matched is False
+    assert res_low.reason == "low_confidence"
+    assert res_low.candidate_id == "child"
+
+
+def test_index_html_cache_busting_headers():
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "no-cache" in resp.headers.get("cache-control", "")
+    assert "/static/app.js?v=" in resp.text
+    assert "/static/styles.css?v=" in resp.text
+
+
