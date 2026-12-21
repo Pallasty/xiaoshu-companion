@@ -732,6 +732,225 @@ body[data-state="stopped"] .linglian-avatar {
   100% { transform: scale(1); opacity: 1; }
 }
 
+/* Voiceprint target selector & Parent Workspace Policy / Node Tasks */
+.voiceprint-box,
+.parent-workspace-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(248, 246, 255, 0.92);
+  border: 1px solid rgba(139, 92, 246, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.parent-workspace-box {
+  background: rgba(239, 246, 255, 0.92);
+  border-color: rgba(59, 130, 246, 0.28);
+}
+.voiceprint-box select {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+}
+.policy-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.policy-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .policy-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.policy-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.policy-field textarea {
+  width: 100%;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--ink);
+  background: #fff;
+}
+.node-task-card {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(59, 130, 246, 0.16);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.node-task-card + .node-task-card {
+  margin-top: 6px;
+}
+.node-task-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-right: 4px;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.node-task-badge.live {
+  background: #dcfce7;
+  color: #15803d;
+}
+.node-task-badge.plan {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* Role-based custom UI profiles */
+.child-quick-chips {
+  display: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.quick-chip {
+  border: none;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(96, 65, 160, 0.14);
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.quick-chip:active {
+  transform: scale(0.95);
+  background: #f3e8ff;
+}
+
+.hold-talk-btn,
+.quick-photo-btn {
+  display: none;
+  border: none;
+  border-radius: 22px;
+  min-height: 62px;
+  padding: 14px 18px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #fff;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: var(--shadow);
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+.hold-talk-btn {
+  flex: 1 1 auto;
+  background: linear-gradient(135deg, #22c55e, #16a34a);
+}
+.hold-talk-btn.recording {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  transform: scale(0.98);
+  box-shadow: 0 0 0 5px rgba(249, 115, 22, 0.28);
+}
+.quick-photo-btn {
+  background: linear-gradient(135deg, #8b5cf6, #6366f1);
+}
+.quick-photo-btn:active {
+  transform: scale(0.96);
+}
+
+/* Profile: child_easy — big playful buttons, 1-tap photo ask, quick prompt chips, quiet gear */
+.stage[data-ui-profile="child_easy"] .child-quick-chips {
+  display: flex;
+}
+.stage[data-ui-profile="child_easy"] #routeBadge,
+.stage[data-ui-profile="child_easy"] #visionToggleBtn,
+.stage[data-ui-profile="child_easy"] #holdTalkBtn {
+  display: none !important;
+}
+.stage[data-ui-profile="child_easy"] #quickPhotoBtn {
+  display: inline-flex;
+  flex: 1 1 46%;
+  min-height: 70px;
+  font-size: 20px;
+}
+.stage[data-ui-profile="child_easy"] #talkBtn {
+  flex: 1 1 54%;
+  min-height: 70px;
+  font-size: 21px;
+}
+.stage[data-ui-profile="child_easy"] #stopBtn {
+  flex: 0 0 auto;
+  min-width: 64px;
+  padding: 12px;
+}
+.stage[data-ui-profile="child_easy"] #stopBtn .btn-text {
+  display: none;
+}
+.stage[data-ui-profile="child_easy"] #parentToggle {
+  opacity: 0.42;
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
+}
+
+/* Profile: hold_to_talk (Mom / Guest default) — WeChat-style press-and-hold voice + compact photo */
+.stage[data-ui-profile="hold_to_talk"] #talkBtn,
+.stage[data-ui-profile="hold_to_talk"] #visionToggleBtn,
+.stage[data-ui-profile="hold_to_talk"] #routeBadge,
+.stage[data-ui-profile="hold_to_talk"] .child-quick-chips {
+  display: none !important;
+}
+.stage[data-ui-profile="hold_to_talk"] #holdTalkBtn {
+  display: inline-flex;
+  min-height: 72px;
+  font-size: 21px;
+}
+.stage[data-ui-profile="hold_to_talk"] #quickPhotoBtn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 72px;
+  padding: 12px 16px;
+  font-size: 16px;
+}
+.stage[data-ui-profile="hold_to_talk"] #stopBtn {
+  flex: 0 0 auto;
+  min-width: 62px;
+  min-height: 72px;
+  padding: 12px;
+}
+.stage[data-ui-profile="hold_to_talk"] #stopBtn .btn-text {
+  display: none;
+}
+
+/* Profile: parent_pro — full workbench */
+.stage[data-ui-profile="parent_pro"] #holdTalkBtn,
+.stage[data-ui-profile="parent_pro"] #quickPhotoBtn,
+.stage[data-ui-profile="parent_pro"] .child-quick-chips {
+  display: none !important;
+}
+
 .hidden {
   display: none !important;
 }

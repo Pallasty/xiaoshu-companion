@@ -28,7 +28,8 @@ import httpx
 from .ab_bridge import FAMILY_SHARED_SCOPE, AgentBridgeAdapter, allowed_scopes_for
 from .config import SETTINGS
 from .home_gateway import HomeControlGateway
-from .household_store import HouseholdStore, memory_scope_for_member
+from .household_store import HouseholdStore, memory_scope_for_member, sanitize_agent_policy
+from .parent_workspace import parent_fs_read, parent_fs_write, query_node_tasks
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
@@ -399,6 +400,53 @@ CLOUD_AGENT_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+PARENT_NODE_TASKS_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "parent_node_tasks",
+        "description": "【仅家长】只读查看电脑端节点（Agent-Bridge）上正在运行的会话、在线代理和最近推进中的计划进度。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
+            },
+        },
+    },
+}
+
+PARENT_FS_READ_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "parent_fs_read",
+        "description": "【仅家长】在家长已授权的可读目录白名单内，列出目录或读取文本文件摘要。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "位于可读白名单内的绝对路径"},
+                "max_chars": {"type": "integer", "minimum": 200, "maximum": 6000, "default": 3000},
+            },
+            "required": ["path"],
+        },
+    },
+}
+
+PARENT_FS_WRITE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "parent_fs_write",
+        "description": "【仅家长】在家长明确授权的可写目录白名单内，写入或追加 UTF-8 文本文件。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "位于可写白名单内的绝对文件路径"},
+                "content": {"type": "string", "description": "要写入的 UTF-8 文本内容"},
+                "mode": {"type": "string", "enum": ["overwrite", "append"], "default": "overwrite"},
+            },
+            "required": ["path", "content"],
+        },
+    },
+}
+
 
 class HostToolExecutor:
     """Executes whitelisted cloud-agent tools locally under member & safety constraints."""
@@ -414,6 +462,8 @@ class HostToolExecutor:
         onkyo_l1_enabled: bool = False,
         github_repos: set[str] | None = None,
         http_client: httpx.AsyncClient | None = None,
+        agent_policy: dict[str, Any] | None = None,
+        ab_db_path: Path | None = None,
     ) -> None:
         self.ab = ab
         self.store = store
@@ -423,6 +473,20 @@ class HostToolExecutor:
         self.onkyo_l1_enabled = onkyo_l1_enabled
         self.github_repos = github_repos if github_repos is not None else allowed_github_repos()
         self.http_client = http_client
+        self.agent_policy = sanitize_agent_policy(agent_policy, role=member_role)
+        self.ab_db_path = ab_db_path
+
+    def available_tools(self) -> list[dict[str, Any]]:
+        """Return OpenAI tool schemas visible to this member (least-privilege per role & policy)."""
+        tools = list(CLOUD_AGENT_TOOLS)
+        if self.member_role == "parent":
+            if self.agent_policy.get("allow_node_tasks"):
+                tools.append(PARENT_NODE_TASKS_TOOL)
+            if self.agent_policy.get("read_paths"):
+                tools.append(PARENT_FS_READ_TOOL)
+            if self.agent_policy.get("write_paths"):
+                tools.append(PARENT_FS_WRITE_TOOL)
+        return tools
 
     async def execute(self, name: str, raw_args: str | dict[str, Any]) -> tuple[dict[str, Any], AgentOpStep]:
         t0 = time.perf_counter()
@@ -451,6 +515,12 @@ class HostToolExecutor:
             result, status = await self._tool_story_bookmark(args)
         elif name == "kid_encyclopedia":
             result, status = await self._tool_kid_encyclopedia(args)
+        elif name == "parent_node_tasks":
+            result, status = await self._tool_parent_node_tasks(args)
+        elif name == "parent_fs_read":
+            result, status = await self._tool_parent_fs_read(args)
+        elif name == "parent_fs_write":
+            result, status = await self._tool_parent_fs_write(args)
         else:
             result = {"ok": False, "error": f"工具未在白名单内：{name}"}
             status = "rejected"
@@ -626,6 +696,36 @@ class HostToolExecutor:
         except Exception as exc:
             return {"ok": False, "error": f"科普词条查询失败：{exc}"}, "error"
 
+    async def _tool_parent_node_tasks(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.member_role != "parent":
+            return {"ok": False, "error": "仅家长角色允许查看电脑端节点任务"}, "rejected"
+        if not self.agent_policy.get("allow_node_tasks"):
+            return {"ok": False, "error": "当前家长成员已关闭电脑端任务查看权限"}, "rejected"
+        limit = max(1, min(20, int(args.get("limit") or 8)))
+        snap = query_node_tasks(self.ab_db_path, limit=limit)
+        return snap, ("ok" if snap.get("ok") else "error")
+
+    async def _tool_parent_fs_read(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.member_role != "parent":
+            return {"ok": False, "error": "仅家长角色允许读取主机目录/文件"}, "rejected"
+        read_paths = list(self.agent_policy.get("read_paths") or [])
+        path = str(args.get("path") or "").strip()
+        max_chars = max(200, min(6000, int(args.get("max_chars") or 3000)))
+        return parent_fs_read(path, read_paths, max_chars=max_chars)
+
+    async def _tool_parent_fs_write(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self.member_role != "parent":
+            return {"ok": False, "error": "仅家长角色允许写入主机文件"}, "rejected"
+        write_paths = list(self.agent_policy.get("write_paths") or [])
+        if not write_paths:
+            return {"ok": False, "error": "当前家长未配置可写目录白名单（默认关闭写入）"}, "rejected"
+        path = str(args.get("path") or "").strip()
+        content = str(args.get("content") or "")
+        mode = str(args.get("mode") or "overwrite").strip().lower()
+        if mode not in ("overwrite", "append"):
+            mode = "overwrite"
+        return parent_fs_write(path, content, write_paths, mode=mode)
+
     async def _tool_propose_action(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if self.store is None:
             return {"ok": False, "error": "家庭数据库未初始化"}, "error"
@@ -698,7 +798,9 @@ async def run_openai_compatible_agent(
             req_body.update(extra_body)
         # Only expose tools when we still have budget for another tool step
         if use_tools and rounds_left > 0:
-            req_body["tools"] = CLOUD_AGENT_TOOLS
+            req_body["tools"] = (
+                tool_executor.available_tools() if tool_executor is not None else CLOUD_AGENT_TOOLS
+            )
             req_body["tool_choice"] = "auto"
 
         resp = await _post(req_body)

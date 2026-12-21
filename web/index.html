@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <main class="stage">
+  <main class="stage" id="stageMain" data-ui-profile="parent_pro">
     <header class="topbar">
       <div class="status-pill" id="connPill">
         <span class="dot" id="connDot"></span>
@@ -138,11 +138,23 @@
           </article>
         </section>
 
+        <section class="child-quick-chips" id="childQuickChips" aria-label="快捷好玩问题">
+          <button class="quick-chip" type="button" data-prompt="请给我讲一个有趣又温暖的睡前小故事吧">🌙 讲睡前故事</button>
+          <button class="quick-chip" type="button" data-prompt="明天天气怎么样呀？我要穿什么衣服？">🌦️ 查明天天气</button>
+          <button class="quick-chip" type="button" data-prompt="我想听一个神奇的十万个为什么科普小知识！">🦕 问个为什么</button>
+        </section>
+
         <section class="parent-drawer hidden" id="parentDrawer">
           <div class="drawer-row">
             <label for="voiceSelect">小树声音：</label>
             <select id="voiceSelect"></select>
-            <span class="meta-line" id="memberPrefHint">音色与形象会自动保存到当前家庭成员</span>
+            <label for="memberUiProfileSelect">界面模式：</label>
+            <select id="memberUiProfileSelect">
+              <option value="parent_pro">专业工作台（家长/高级）</option>
+              <option value="child_easy">儿童一键模式（大按钮+一键拍图）</option>
+              <option value="hold_to_talk">按住说话极简模式（微信风格）</option>
+            </select>
+            <span class="meta-line" id="memberPrefHint">音色、形象与界面模式会自动保存到当前成员</span>
           </div>
           <div class="drawer-row avatar-picker-row">
             <span id="avatarPickerLabel">小树形象：</span>
@@ -230,11 +242,44 @@
               </select>
               <button type="submit">添加</button>
             </form>
-            <div class="drawer-row">
-              <span class="meta-line" id="voiceprintStatusLine">本地声纹：未开启</span>
-              <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
-              <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清当前声纹</button>
-              <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+            <div class="voiceprint-box">
+              <div class="drawer-row">
+                <strong>🎙️ 已有成员声纹录制：</strong>
+                <label for="voiceprintMemberSelect">目标成员</label>
+                <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
+                <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
+                <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清该成员声纹</button>
+                <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+              </div>
+              <div class="meta-line" id="voiceprintStatusLine">本地声纹：未开启（支持为任意已有成员录制 2-3 条样本）</div>
+            </div>
+            <div class="parent-workspace-box" id="parentWorkspaceBox">
+              <div class="drawer-row">
+                <strong>🖥️ 家长专属 · 电脑端节点任务与 Agent 目录权限</strong>
+                <button class="mini-btn" id="refreshNodeTasksBtn" type="button">🔄 刷新电脑端任务</button>
+              </div>
+              <div class="meta-line" id="parentWorkspaceGuardLine">仅家长角色可配置；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。</div>
+              <div class="history-list hidden" id="nodeTasksList"></div>
+              <div class="policy-editor" id="agentPolicyEditor">
+                <label class="mode-check">
+                  <input type="checkbox" id="policyAllowNodeTasksCheck" checked />
+                  允许该家长通过对话查询电脑端正在推进的任务
+                </label>
+                <div class="policy-grid">
+                  <label class="policy-field">
+                    <span>可读目录白名单（每行一个绝对路径）</span>
+                    <textarea id="policyReadPathsInput" rows="2" placeholder="/Data/CascadeProjects/agent-bridge"></textarea>
+                  </label>
+                  <label class="policy-field">
+                    <span>可写目录白名单（默认留空＝禁止写入）</span>
+                    <textarea id="policyWritePathsInput" rows="2" placeholder="留空表示只读；如需写入请填具体目录"></textarea>
+                  </label>
+                </div>
+                <div class="drawer-row">
+                  <button class="mini-btn" id="saveAgentPolicyBtn" type="button">💾 保存当前家长权限</button>
+                  <span class="meta-line" id="agentPolicyStatusLine">未加载</span>
+                </div>
+              </div>
             </div>
             <div class="drawer-row">
               <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
@@ -264,9 +309,18 @@
     </div>
 
     <footer class="controls">
+      <input id="quickPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
       <button class="talk-btn" id="talkBtn" type="button">
         <span class="btn-icon" id="talkIcon">🎤</span>
         <span class="btn-text" id="talkText">点击说话</span>
+      </button>
+      <button class="hold-talk-btn" id="holdTalkBtn" type="button">
+        <span class="btn-icon" id="holdTalkIcon">🎙️</span>
+        <span class="btn-text" id="holdTalkText">按住说话，松开发送</span>
+      </button>
+      <button class="quick-photo-btn" id="quickPhotoBtn" type="button" title="一键拍照并直接发给小树看">
+        <span class="btn-icon">📸</span>
+        <span class="btn-text" id="quickPhotoText">一键拍图问</span>
       </button>
       <button class="vision-btn" id="visionToggleBtn" type="button" title="按需开启镜头给小树看图">
         <span class="btn-icon">📷</span>

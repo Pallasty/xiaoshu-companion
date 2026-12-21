@@ -11,8 +11,50 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .parent_workspace import normalize_policy_paths
+
 VALID_ROLES = ("child", "parent", "guest")
 VALID_PROPOSAL_KINDS = ("new_member", "member_pref", "family_memory")
+VALID_UI_PROFILES = ("parent_pro", "child_easy", "hold_to_talk")
+
+
+def default_ui_profile_for_member(member_id: str, role: str, display_name: str = "") -> str:
+    """Choose the best default interaction UI profile for each household member."""
+    if role == "child":
+        return "child_easy"
+    if role == "guest":
+        return "hold_to_talk"
+    low_id = (member_id or "").strip().lower()
+    if low_id == "mom" or "妈" in (display_name or ""):
+        return "hold_to_talk"
+    return "parent_pro"
+
+
+def default_agent_policy_for_role(role: str) -> dict[str, Any]:
+    """Return safe default agent workspace policy (write_paths ALWAYS empty by default)."""
+    if role == "parent":
+        return {"read_paths": [], "write_paths": [], "allow_node_tasks": True}
+    return {"read_paths": [], "write_paths": [], "allow_node_tasks": False}
+
+
+def sanitize_agent_policy(raw: Any, *, role: str) -> dict[str, Any]:
+    """Enforce role boundary: non-parent members ALWAYS have empty permissions."""
+    if role != "parent":
+        return default_agent_policy_for_role(role)
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {}
+    elif isinstance(raw, dict):
+        data = raw
+    else:
+        data = {}
+    return {
+        "read_paths": normalize_policy_paths(data.get("read_paths", [])),
+        "write_paths": normalize_policy_paths(data.get("write_paths", [])),
+        "allow_node_tasks": bool(data.get("allow_node_tasks", True)),
+    }
 
 DEFAULT_MEMBERS: tuple[tuple[str, str, str, str], ...] = (
     ("child", "小朋友", "child", "🌱"),
@@ -45,6 +87,16 @@ class MemberProfile:
     updated_at: int = 0
     tts_voice: str = ""
     avatar_id: str = ""
+    ui_profile: str = ""
+    agent_policy: dict[str, Any] | None = None
+
+    def effective_ui_profile(self) -> str:
+        if self.ui_profile in VALID_UI_PROFILES:
+            return self.ui_profile
+        return default_ui_profile_for_member(self.member_id, self.role, self.display_name)
+
+    def effective_agent_policy(self) -> dict[str, Any]:
+        return sanitize_agent_policy(self.agent_policy, role=self.role)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +110,8 @@ class MemberProfile:
             "updated_at": self.updated_at,
             "tts_voice": self.tts_voice or self.voice_pref,
             "avatar_id": self.avatar_id,
+            "ui_profile": self.effective_ui_profile(),
+            "agent_policy": self.effective_agent_policy(),
         }
 
 
@@ -227,6 +281,10 @@ class HouseholdStore:
                 )
             if "avatar_id" not in member_cols:
                 conn.execute("ALTER TABLE members ADD COLUMN avatar_id TEXT NOT NULL DEFAULT ''")
+            if "ui_profile" not in member_cols:
+                conn.execute("ALTER TABLE members ADD COLUMN ui_profile TEXT NOT NULL DEFAULT ''")
+            if "agent_policy_json" not in member_cols:
+                conn.execute("ALTER TABLE members ADD COLUMN agent_policy_json TEXT NOT NULL DEFAULT ''")
             # Idempotent migration: add outcome/verifier feedback columns on routing_logs.
             rl_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(routing_logs)").fetchall()}
             if "feedback_label" not in rl_cols:
@@ -254,10 +312,12 @@ class HouseholdStore:
 
     @staticmethod
     def _row_to_member(row: sqlite3.Row) -> MemberProfile:
+        role = str(row["role"])
+        raw_policy = str(row["agent_policy_json"] or "") if "agent_policy_json" in row.keys() else ""
         return MemberProfile(
             member_id=str(row["member_id"]),
             display_name=str(row["display_name"]),
-            role=str(row["role"]),
+            role=role,
             avatar_emoji=str(row["avatar_emoji"]),
             memory_scope=str(row["memory_scope"]),
             voice_pref=str(row["voice_pref"] or ""),
@@ -265,6 +325,8 @@ class HouseholdStore:
             updated_at=int(row["updated_at"]),
             tts_voice=str(row["tts_voice"] or "") if "tts_voice" in row.keys() else "",
             avatar_id=str(row["avatar_id"] or "") if "avatar_id" in row.keys() else "",
+            ui_profile=str(row["ui_profile"] or "") if "ui_profile" in row.keys() else "",
+            agent_policy=sanitize_agent_policy(raw_policy, role=role),
         )
 
     def list_members(self) -> list[MemberProfile]:
@@ -357,8 +419,9 @@ class HouseholdStore:
         *,
         tts_voice: str | None = None,
         avatar_id: str | None = None,
+        ui_profile: str | None = None,
     ) -> MemberProfile | None:
-        """Persist a member's TTS voice and/or embodied avatar preference (only provided fields)."""
+        """Persist a member's TTS voice, embodied avatar, and/or UI interaction profile."""
         sets: list[str] = []
         params: list[Any] = []
         if tts_voice is not None:
@@ -368,6 +431,12 @@ class HouseholdStore:
         if avatar_id is not None:
             sets.append("avatar_id = ?")
             params.append(avatar_id.strip()[:32])
+        if ui_profile is not None:
+            clean_ui = ui_profile.strip().lower()
+            if clean_ui not in VALID_UI_PROFILES:
+                raise ValueError(f"Unsupported ui_profile: {ui_profile}")
+            sets.append("ui_profile = ?")
+            params.append(clean_ui)
         with self._lock, self._connect() as conn:
             if sets:
                 sets.append("updated_at = ?")
@@ -376,6 +445,38 @@ class HouseholdStore:
                     f"UPDATE members SET {', '.join(sets)} WHERE member_id = ?",
                     tuple(params),
                 )
+            row = conn.execute("SELECT * FROM members WHERE member_id = ?", (member_id,)).fetchone()
+            return self._row_to_member(row) if row else None
+
+    def set_member_agent_policy(
+        self,
+        member_id: str,
+        *,
+        read_paths: Any = None,
+        write_paths: Any = None,
+        allow_node_tasks: bool | None = None,
+    ) -> MemberProfile | None:
+        """Update parent-only host workspace read/write whitelist and node-task inspection permission."""
+        member = self.get_member(member_id)
+        if member is None:
+            return None
+        if member.role != "parent":
+            raise PermissionError("仅家长角色可以配置 Agent 文件与电脑端节点权限")
+        cur = member.effective_agent_policy()
+        next_policy = sanitize_agent_policy(
+            {
+                "read_paths": cur["read_paths"] if read_paths is None else read_paths,
+                "write_paths": cur["write_paths"] if write_paths is None else write_paths,
+                "allow_node_tasks": cur["allow_node_tasks"] if allow_node_tasks is None else bool(allow_node_tasks),
+            },
+            role="parent",
+        )
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE members SET agent_policy_json = ?, updated_at = ? WHERE member_id = ?",
+                (json.dumps(next_policy, ensure_ascii=False), now, member_id),
+            )
             row = conn.execute("SELECT * FROM members WHERE member_id = ?", (member_id,)).fetchone()
             return self._row_to_member(row) if row else None
 

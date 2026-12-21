@@ -15,6 +15,15 @@
   const talkBtn = document.getElementById("talkBtn");
   const talkIcon = document.getElementById("talkIcon");
   const talkText = document.getElementById("talkText");
+  const holdTalkBtn = document.getElementById("holdTalkBtn");
+  const holdTalkIcon = document.getElementById("holdTalkIcon");
+  const holdTalkText = document.getElementById("holdTalkText");
+  const quickPhotoBtn = document.getElementById("quickPhotoBtn");
+  const quickPhotoText = document.getElementById("quickPhotoText");
+  const quickPhotoInput = document.getElementById("quickPhotoInput");
+  const childQuickChips = document.getElementById("childQuickChips");
+  const stageMain = document.getElementById("stageMain");
+  const memberUiProfileSelect = document.getElementById("memberUiProfileSelect");
   const stopBtn = document.getElementById("stopBtn");
   const avatarZone = document.getElementById("avatarZone");
   const parentToggle = document.getElementById("parentToggle");
@@ -50,10 +59,21 @@
   const memberAddForm = document.getElementById("memberAddForm");
   const newMemberName = document.getElementById("newMemberName");
   const newMemberRole = document.getElementById("newMemberRole");
+  const voiceprintMemberSelect = document.getElementById("voiceprintMemberSelect");
   const voiceprintStatusLine = document.getElementById("voiceprintStatusLine");
   const enrollVoiceprintBtn = document.getElementById("enrollVoiceprintBtn");
   const clearMemberVpBtn = document.getElementById("clearMemberVpBtn");
   const clearAllVpBtn = document.getElementById("clearAllVpBtn");
+  const parentWorkspaceBox = document.getElementById("parentWorkspaceBox");
+  const parentWorkspaceGuardLine = document.getElementById("parentWorkspaceGuardLine");
+  const refreshNodeTasksBtn = document.getElementById("refreshNodeTasksBtn");
+  const nodeTasksList = document.getElementById("nodeTasksList");
+  const agentPolicyEditor = document.getElementById("agentPolicyEditor");
+  const policyAllowNodeTasksCheck = document.getElementById("policyAllowNodeTasksCheck");
+  const policyReadPathsInput = document.getElementById("policyReadPathsInput");
+  const policyWritePathsInput = document.getElementById("policyWritePathsInput");
+  const saveAgentPolicyBtn = document.getElementById("saveAgentPolicyBtn");
+  const agentPolicyStatusLine = document.getElementById("agentPolicyStatusLine");
   const memoryStatsLine = document.getElementById("memoryStatsLine");
   const viewMemoriesBtn = document.getElementById("viewMemoriesBtn");
   const memoriesList = document.getElementById("memoriesList");
@@ -102,6 +122,10 @@
     if (cachedAvatar) currentAvatarId = cachedAvatar;
   } catch (_) {}
   let membersCache = [];
+  let currentUiProfile = "parent_pro";
+  let recordingHoldMode = false;
+  let holdPointerActive = false;
+  let selectedVoiceprintMemberId = activeMemberId;
 
   // Gapless Web Audio API playback engine (interruptible)
   let playbackCtx = null;
@@ -294,7 +318,7 @@
     if (visionToggleBtn) visionToggleBtn.classList.remove("active");
   }
 
-  function loadPhotoFile(file) {
+  function loadPhotoFile(file, autoAskPrompt = "") {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -310,8 +334,19 @@
         canvas.getContext("2d").drawImage(img, 0, 0, cw, ch);
         const b64 = (canvas.toDataURL("image/jpeg", 0.78).split(",", 2)[1]) || "";
         if (b64) {
-          pendingVisionFrames = [{ b64, mime_type: "image/jpeg", ts_ms: Date.now(), tag: "photo" }];
-          renderPendingPhotos();
+          const frame = { b64, mime_type: "image/jpeg", ts_ms: Date.now(), tag: "photo" };
+          if (autoAskPrompt) {
+            unlockPlaybackAudio();
+            stopPlayback();
+            clearPendingPhotos();
+            userBubble.textContent = "我：[📸 已拍图] 帮我看看这张图！";
+            userBubble.classList.remove("hidden");
+            setVisualState("thinking", "curious");
+            sendJson({ type: "text_turn", text: autoAskPrompt, images: [frame] });
+          } else {
+            pendingVisionFrames = [frame];
+            renderPendingPhotos();
+          }
         }
       };
       img.src = reader.result;
@@ -713,15 +748,179 @@
     }
   }
 
-  // Apply the active member's saved TTS voice + embodied avatar (refresh, manual switch, voiceprint switch).
+  function getActiveMemberObj() {
+    return membersCache.find((m) => m.member_id === activeMemberId) || null;
+  }
+
+  function getSelectedVoiceprintMember() {
+    const id = (voiceprintMemberSelect && voiceprintMemberSelect.value) || selectedVoiceprintMemberId || activeMemberId;
+    return membersCache.find((m) => m.member_id === id) || getActiveMemberObj();
+  }
+
+  function updateVoiceprintButtonLabels() {
+    const target = getSelectedVoiceprintMember();
+    const label = target ? target.display_name : activeMemberId;
+    if (enrollVoiceprintBtn && !enrollVoiceprintBtn.disabled) {
+      enrollVoiceprintBtn.textContent = `为「${label}」录声纹(3秒)`;
+    }
+    if (clearMemberVpBtn) {
+      clearMemberVpBtn.textContent = `清「${label}」声纹`;
+    }
+  }
+
+  function applyUiProfile(profile) {
+    const valid = ["parent_pro", "child_easy", "hold_to_talk"];
+    const next = valid.includes(profile) ? profile : "parent_pro";
+    currentUiProfile = next;
+    if (stageMain) {
+      stageMain.dataset.uiProfile = next;
+    }
+    if (memberUiProfileSelect) {
+      memberUiProfileSelect.value = next;
+    }
+    if (!recording) {
+      if (next === "child_easy") {
+        talkText.textContent = "按一下说话";
+        if (quickPhotoText) quickPhotoText.textContent = "一键拍图问";
+        if (document.body.dataset.state === "idle") {
+          stateLabel.textContent = "点大按钮跟我说话，或者拍张照给我看吧！";
+        }
+      } else if (next === "hold_to_talk") {
+        if (holdTalkText) holdTalkText.textContent = "按住说话，松开发送";
+        if (quickPhotoText) quickPhotoText.textContent = "拍图问";
+        if (document.body.dataset.state === "idle") {
+          stateLabel.textContent = "按住下方绿色按钮说话，松开就发送";
+        }
+      } else {
+        talkText.textContent = "点击说话";
+        if (document.body.dataset.state === "idle") {
+          stateLabel.textContent = STATE_TEXT.idle;
+        }
+      }
+    }
+  }
+
+  function renderParentWorkspacePanel() {
+    if (!parentWorkspaceBox) return;
+    const member = getActiveMemberObj();
+    const isParent = member && member.role === "parent";
+    if (!isParent) {
+      if (agentPolicyEditor) agentPolicyEditor.classList.add("hidden");
+      if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.add("hidden");
+      if (nodeTasksList) nodeTasksList.classList.add("hidden");
+      if (parentWorkspaceGuardLine) {
+        parentWorkspaceGuardLine.textContent = "当前成员为非家长角色，电脑端节点任务与主机目录权限已硬隔离关闭（仅爸爸/妈妈等家长角色可配置）。";
+      }
+      return;
+    }
+    if (agentPolicyEditor) agentPolicyEditor.classList.remove("hidden");
+    if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.remove("hidden");
+    if (parentWorkspaceGuardLine) {
+      parentWorkspaceGuardLine.textContent = `当前正在配置家长「${member.display_name}」的权限；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。`;
+    }
+    const policy = member.agent_policy || { read_paths: [], write_paths: [], allow_node_tasks: true };
+    if (policyAllowNodeTasksCheck) policyAllowNodeTasksCheck.checked = Boolean(policy.allow_node_tasks !== false);
+    if (policyReadPathsInput) policyReadPathsInput.value = (policy.read_paths || []).join("\n");
+    if (policyWritePathsInput) policyWritePathsInput.value = (policy.write_paths || []).join("\n");
+    if (agentPolicyStatusLine) {
+      const rc = (policy.read_paths || []).length;
+      const wc = (policy.write_paths || []).length;
+      agentPolicyStatusLine.textContent = `已配置：可读 ${rc} 个目录 · 可写 ${wc} 个目录${wc === 0 ? "（默认只读）" : ""}`;
+    }
+  }
+
+  async function refreshNodeTasks() {
+    if (!nodeTasksList) return;
+    const member = getActiveMemberObj();
+    if (!member || member.role !== "parent") return;
+    nodeTasksList.classList.remove("hidden");
+    nodeTasksList.innerHTML = "<div class='meta-line'>正在读取电脑端节点任务…</div>";
+    try {
+      const resp = await fetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`);
+      const d = await resp.json();
+      if (!resp.ok || !d.ok) {
+        nodeTasksList.innerHTML = `<div class="meta-line">读取失败：${d.error || "请检查 Agent-Bridge 状态"}</div>`;
+        return;
+      }
+      const chunks = [];
+      const active = d.active_sessions || [];
+      const presence = d.online_presence || [];
+      const plans = d.recent_plans || [];
+      chunks.push(
+        `<div class="node-task-card"><span class="node-task-badge live">总览</span>运行中会话 ${active.length} · 在线 Agent ${presence.length} · 近期计划 ${plans.length}</div>`
+      );
+      active.slice(0, 4).forEach((s) => {
+        chunks.push(
+          `<div class="node-task-card"><span class="node-task-badge live">运行中</span><strong>${s.runtime_id || "agent"}</strong> (${s.id.slice(0, 8)}) · PID ${s.pid || "-"}<br/><code>${s.cwd || ""}</code></div>`
+        );
+      });
+      presence.slice(0, 4).forEach((p) => {
+        chunks.push(
+          `<div class="node-task-card"><span class="node-task-badge">在线节点</span><strong>${p.name || p.role || p.session_id.slice(0, 8)}</strong> @ ${p.node || "local"} · ${p.project || p.cwd || ""}</div>`
+        );
+      });
+      plans.slice(0, 4).forEach((pl) => {
+        const prog = pl.total_steps > 0 ? `${pl.done_steps}/${pl.total_steps}` : "无步骤";
+        const doing = pl.in_progress && pl.in_progress.length > 0 ? ` · 进行中：${pl.in_progress.join(" / ")}` : "";
+        chunks.push(
+          `<div class="node-task-card"><span class="node-task-badge plan">计划 ${prog}</span>${pl.title || pl.plan_id}${doing}</div>`
+        );
+      });
+      nodeTasksList.innerHTML = chunks.join("");
+    } catch (_) {
+      nodeTasksList.innerHTML = "<div class='meta-line'>网络异常，无法读取电脑端节点任务</div>";
+    }
+  }
+
+  async function saveAgentPolicy() {
+    const member = getActiveMemberObj();
+    if (!member || member.role !== "parent") return;
+    const readPaths = (policyReadPathsInput ? policyReadPathsInput.value : "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const writePaths = (policyWritePathsInput ? policyWritePathsInput.value : "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowNodeTasks = policyAllowNodeTasksCheck ? policyAllowNodeTasksCheck.checked : true;
+    try {
+      const resp = await fetch(`/api/household/members/${encodeURIComponent(member.member_id)}/agent_policy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          read_paths: readPaths,
+          write_paths: writePaths,
+          allow_node_tasks: allowNodeTasks,
+        }),
+      });
+      const d = await resp.json();
+      if (resp.ok && d.ok) {
+        if (Array.isArray(d.members)) {
+          applyMembers(d.members, d.member || null);
+        }
+        renderParentWorkspacePanel();
+        metaLine.textContent = `已保存「${member.display_name}」的 Agent 权限策略`;
+      } else {
+        metaLine.textContent = `保存权限失败：${d.error || "请重试"}`;
+      }
+    } catch (_) {
+      metaLine.textContent = "保存权限失败：网络错误";
+    }
+  }
+
+  // Apply the active member's saved TTS voice + embodied avatar + UI profile.
   function applyMemberPrefs(msg) {
-    const member = msg && msg.active_member ? msg.active_member : null;
+    const member = (msg && msg.active_member) || getActiveMemberObj();
     const voice = (msg && (msg.tts_voice || msg.voice)) || (member && (member.tts_voice || member.voice_pref)) || "";
     const avatar = (msg && msg.avatar_id) || (member && member.avatar_id) || "xiaoshu";
+    const uiProfile = (msg && msg.ui_profile) || (member && member.ui_profile) || "parent_pro";
     if (voice) syncVoiceSelect(voice);
     applyAvatar(avatar);
+    applyUiProfile(uiProfile);
+    renderParentWorkspacePanel();
     if (memberPrefHint && member && member.display_name) {
-      memberPrefHint.textContent = "音色与形象会自动保存到「" + member.display_name + "」";
+      memberPrefHint.textContent = "音色、形象与界面模式会自动保存到「" + member.display_name + "」";
     }
   }
 
@@ -731,17 +930,35 @@
     }
     if (activeMember && activeMember.member_id) {
       activeMemberId = activeMember.member_id;
+      selectedVoiceprintMemberId = activeMemberId;
       try { localStorage.setItem("xiaoshu_member_id", activeMemberId); } catch (_) {}
     }
-    if (!memberSelect) return;
-    memberSelect.innerHTML = "";
-    membersCache.forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m.member_id;
-      opt.textContent = `${m.avatar_emoji || "🌱"} ${m.display_name}`;
-      if (m.member_id === activeMemberId) opt.selected = true;
-      memberSelect.appendChild(opt);
-    });
+    if (memberSelect) {
+      memberSelect.innerHTML = "";
+      membersCache.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.member_id;
+        opt.textContent = `${m.avatar_emoji || "🌱"} ${m.display_name}`;
+        if (m.member_id === activeMemberId) opt.selected = true;
+        memberSelect.appendChild(opt);
+      });
+    }
+    if (voiceprintMemberSelect) {
+      const keepId = membersCache.some((m) => m.member_id === selectedVoiceprintMemberId)
+        ? selectedVoiceprintMemberId
+        : activeMemberId;
+      selectedVoiceprintMemberId = keepId;
+      voiceprintMemberSelect.innerHTML = "";
+      membersCache.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.member_id;
+        opt.textContent = `${m.avatar_emoji || "🌱"} ${m.display_name} (${m.role === "parent" ? "家长" : m.role === "child" ? "儿童" : "访客"})`;
+        if (m.member_id === keepId) opt.selected = true;
+        voiceprintMemberSelect.appendChild(opt);
+      });
+      updateVoiceprintButtonLabels();
+    }
+    renderParentWorkspacePanel();
   }
 
   function connectWs() {
@@ -825,6 +1042,13 @@
             applyAvatar(msg.avatar_id);
           }
           if (Array.isArray(msg.members)) membersCache = msg.members;
+          break;
+        }
+        case "ui_profile_updated": {
+          if (Array.isArray(msg.members)) applyMembers(msg.members, null);
+          if (!msg.member_id || msg.member_id === activeMemberId) {
+            applyUiProfile(msg.ui_profile);
+          }
           break;
         }
         case "member_updated": {
@@ -1084,8 +1308,10 @@
     }, 1200);
   }
 
-  async function startRecording() {
+  async function startRecording(opts = {}) {
     if (recording) return;
+    const holdMode = Boolean(opts && opts.holdMode);
+    recordingHoldMode = holdMode;
     unlockPlaybackAudio();
     stopPlayback();
     sendJson({ type: "interrupt" });
@@ -1100,7 +1326,15 @@
         },
       });
     } catch (err) {
+      recordingHoldMode = false;
       botBubble.textContent = "请允许使用麦克风，或者点右上角齿轮用文字测试哦。";
+      return;
+    }
+
+    if (holdMode && !holdPointerActive) {
+      try { mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      mediaStream = null;
+      recordingHoldMode = false;
       return;
     }
 
@@ -1129,6 +1363,11 @@
     talkBtn.classList.add("recording");
     talkIcon.textContent = "🟢";
     talkText.textContent = "说完点我发送";
+    if (holdTalkBtn) {
+      holdTalkBtn.classList.add("recording");
+      if (holdTalkIcon) holdTalkIcon.textContent = "🟠";
+      if (holdTalkText) holdTalkText.textContent = "正在听… 松开发送";
+    }
     setVisualState("listening", "curious");
 
     procNode.onaudioprocess = (ev) => {
@@ -1150,7 +1389,7 @@
         silenceMs += frameMs;
       }
 
-      if ((autoStopVad.checked && speechDetected && silenceMs >= SILENCE_LIMIT_MS) || recordMs >= MAX_RECORD_MS) {
+      if ((!recordingHoldMode && autoStopVad.checked && speechDetected && silenceMs >= SILENCE_LIMIT_MS) || recordMs >= MAX_RECORD_MS) {
         stopRecording(true);
       }
     };
@@ -1163,11 +1402,17 @@
   function stopRecording(sendAudio) {
     if (!recording) return;
     recording = false;
+    recordingHoldMode = false;
     stopPartialAsrLoop();
     vuFill.style.width = "0%";
     talkBtn.classList.remove("recording");
     talkIcon.textContent = "🎤";
-    talkText.textContent = "点击说话";
+    talkText.textContent = currentUiProfile === "child_easy" ? "按一下说话" : "点击说话";
+    if (holdTalkBtn) {
+      holdTalkBtn.classList.remove("recording");
+      if (holdTalkIcon) holdTalkIcon.textContent = "🎙️";
+      if (holdTalkText) holdTalkText.textContent = "按住说话，松开发送";
+    }
 
     try { procNode && procNode.disconnect(); } catch (_) {}
     try { sourceNode && sourceNode.disconnect(); } catch (_) {}
@@ -1398,9 +1643,20 @@
       const resp = await fetch("/api/household/voiceprints");
       if (!resp.ok) return;
       const d = await resp.json();
-      const cnt = (d.counts && d.counts[activeMemberId]) || 0;
+      const target = getSelectedVoiceprintMember();
+      const targetId = target ? target.member_id : activeMemberId;
+      const targetName = target ? target.display_name : targetId;
+      const cnt = (d.counts && d.counts[targetId]) || 0;
+      const summaryParts = membersCache
+        .map((m) => {
+          const n = (d.counts && d.counts[m.member_id]) || 0;
+          return n > 0 ? `${m.display_name}:${n}` : "";
+        })
+        .filter(Boolean);
       const stateTag = !d.model_ready ? "模型未就绪" : d.voiceprint_enabled ? "已开启" : "未开启";
-      voiceprintStatusLine.textContent = `本地声纹[${stateTag}]：当前成员已录 ${cnt} 条样本（建议 2-3 条）`;
+      const enrolledSummary = summaryParts.length > 0 ? ` · 全家已录(${summaryParts.join(" / ")})` : "";
+      voiceprintStatusLine.textContent = `本地声纹[${stateTag}]：「${targetName}」已录 ${cnt} 条样本（建议 2-3 条）${enrolledSummary}`;
+      updateVoiceprintButtonLabels();
     } catch (_) {}
   }
 
@@ -1410,8 +1666,11 @@
       metaLine.textContent = "请先勾选“启用本地声纹识别”授权开关，再录制样本";
       return;
     }
+    const target = getSelectedVoiceprintMember();
+    const targetId = target ? target.member_id : activeMemberId;
+    const targetName = target ? target.display_name : targetId;
     enrollVoiceprintBtn.disabled = true;
-    enrollVoiceprintBtn.textContent = "请说话 3 秒…";
+    enrollVoiceprintBtn.textContent = `请「${targetName}」说话 3 秒…`;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -1443,7 +1702,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          member_id: activeMemberId,
+          member_id: targetId,
           mime_type: "audio/wav",
           audio_b64: uint8ToBase64(wavBytes),
           consent: true,
@@ -1451,7 +1710,7 @@
       });
       const d = await resp.json();
       if (resp.ok && d.ok) {
-        metaLine.textContent = `已为当前成员录入本地声纹样本（${d.duration_s}s，耗时 ${d.elapsed_ms}ms）`;
+        metaLine.textContent = `已为「${targetName}」录入本地声纹样本（${d.duration_s}s，耗时 ${d.elapsed_ms}ms）`;
       } else {
         metaLine.textContent = `声纹录入失败：${d.error || "请重试"}`;
       }
@@ -1460,7 +1719,7 @@
       metaLine.textContent = "无法访问麦克风，请允许麦克风权限后再录声纹";
     } finally {
       enrollVoiceprintBtn.disabled = false;
-      enrollVoiceprintBtn.textContent = "录制声纹样本(3秒)";
+      updateVoiceprintButtonLabels();
     }
   }
 
@@ -1487,6 +1746,7 @@
       refreshHouseholdStatus();
       refreshProposals();
       refreshVoiceprintStatus();
+      renderParentWorkspacePanel();
     }
   });
 
@@ -1495,8 +1755,17 @@
       const nextId = memberSelect.value;
       if (!nextId) return;
       activeMemberId = nextId;
+      selectedVoiceprintMemberId = nextId;
       try { localStorage.setItem("xiaoshu_member_id", nextId); } catch (_) {}
       stopPlayback();
+      const target = getActiveMemberObj();
+      if (target) {
+        applyMemberPrefs({ active_member: target });
+      }
+      if (voiceprintMemberSelect) {
+        voiceprintMemberSelect.value = nextId;
+        updateVoiceprintButtonLabels();
+      }
       sendJson({ type: "set_member", member_id: nextId });
     });
   }
@@ -1751,16 +2020,107 @@
     });
   }
 
+  if (voiceprintMemberSelect) {
+    voiceprintMemberSelect.addEventListener("change", () => {
+      selectedVoiceprintMemberId = voiceprintMemberSelect.value || activeMemberId;
+      updateVoiceprintButtonLabels();
+      refreshVoiceprintStatus();
+    });
+  }
+
+  if (memberUiProfileSelect) {
+    memberUiProfileSelect.addEventListener("change", async () => {
+      const nextProfile = memberUiProfileSelect.value;
+      applyUiProfile(nextProfile);
+      try {
+        const resp = await fetch(`/api/household/members/${encodeURIComponent(activeMemberId)}/ui_profile`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ui_profile: nextProfile }),
+        });
+        const d = await resp.json();
+        if (resp.ok && d.ok && Array.isArray(d.members)) {
+          applyMembers(d.members, d.member || null);
+          metaLine.textContent = `已保存当前成员的界面模式：${nextProfile}`;
+        }
+      } catch (_) {}
+      sendJson({ type: "set_ui_profile", ui_profile: nextProfile });
+    });
+  }
+
+  if (refreshNodeTasksBtn) {
+    refreshNodeTasksBtn.addEventListener("click", refreshNodeTasks);
+  }
+
+  if (saveAgentPolicyBtn) {
+    saveAgentPolicyBtn.addEventListener("click", saveAgentPolicy);
+  }
+
+  if (holdTalkBtn) {
+    holdTalkBtn.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      holdPointerActive = true;
+      try { holdTalkBtn.setPointerCapture(ev.pointerId); } catch (_) {}
+      unlockPlaybackAudio();
+      startRecording({ holdMode: true });
+    });
+    const releaseHold = (ev) => {
+      if (!holdPointerActive) return;
+      holdPointerActive = false;
+      try { holdTalkBtn.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (recording) {
+        stopRecording(true);
+      }
+    };
+    holdTalkBtn.addEventListener("pointerup", releaseHold);
+    holdTalkBtn.addEventListener("pointercancel", releaseHold);
+  }
+
+  if (quickPhotoBtn && quickPhotoInput) {
+    quickPhotoBtn.addEventListener("click", () => {
+      unlockPlaybackAudio();
+      quickPhotoInput.click();
+    });
+    quickPhotoInput.addEventListener("change", () => {
+      const f = quickPhotoInput.files && quickPhotoInput.files[0];
+      if (f) {
+        const prompt = currentUiProfile === "child_easy"
+          ? "请看看我拍的这张图，用小朋友听得懂的话告诉我你看到了什么！"
+          : "请看看这张图，简洁告诉我里面是什么或帮我读一下主要内容。";
+        loadPhotoFile(f, prompt);
+      }
+      quickPhotoInput.value = "";
+    });
+  }
+
+  if (childQuickChips) {
+    childQuickChips.addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest(".quick-chip") : null;
+      if (!btn) return;
+      const prompt = (btn.dataset.prompt || "").trim();
+      if (!prompt) return;
+      unlockPlaybackAudio();
+      stopPlayback();
+      userBubble.textContent = `我：${btn.textContent.trim()}`;
+      userBubble.classList.remove("hidden");
+      setVisualState("thinking", "curious");
+      sendJson({ type: "text_turn", text: prompt });
+    });
+  }
+
   if (enrollVoiceprintBtn) {
     enrollVoiceprintBtn.addEventListener("click", recordAndEnrollVoiceprint);
   }
 
   if (clearMemberVpBtn) {
     clearMemberVpBtn.addEventListener("click", async () => {
-      if (!confirm("确定删除当前成员的本地声纹样本吗？")) return;
-      await fetch(`/api/household/voiceprints?member_id=${encodeURIComponent(activeMemberId)}`, { method: "DELETE" });
+      const target = getSelectedVoiceprintMember();
+      const targetId = target ? target.member_id : activeMemberId;
+      const targetName = target ? target.display_name : targetId;
+      if (!confirm(`确定删除「${targetName}」的本地声纹样本吗？`)) return;
+      await fetch(`/api/household/voiceprints?member_id=${encodeURIComponent(targetId)}`, { method: "DELETE" });
       refreshVoiceprintStatus();
-      metaLine.textContent = "已清空当前成员的本地声纹样本";
+      metaLine.textContent = `已清空「${targetName}」的本地声纹样本`;
     });
   }
 

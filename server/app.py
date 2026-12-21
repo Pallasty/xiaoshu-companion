@@ -37,9 +37,10 @@ from .cloud_agent import (
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
-from .household_store import HouseholdStore, MemberProfile
+from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
 from .intent import classify_tool_intent, intent_bridge_reply
 from .onkyo_eiscp import OnkyoEiscpClient
+from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .speaker_id import LocalSpeakerIdEngine
@@ -371,6 +372,96 @@ async def delete_household_member(member_id: str):
             "members": [m.to_dict() for m in RUNTIME.store.list_members()],
         }
     )
+
+
+@app.post("/api/household/members/{member_id}/ui_profile")
+async def update_member_ui_profile(member_id: str, payload: dict[str, Any] = Body(...)):
+    """Set the custom UI interaction profile (parent_pro / child_easy / hold_to_talk) for a member."""
+    ui_profile = str(payload.get("ui_profile") or "").strip().lower()
+    if ui_profile not in VALID_UI_PROFILES:
+        return JSONResponse(
+            {"ok": False, "error": f"ui_profile 仅支持: {', '.join(VALID_UI_PROFILES)}"},
+            status_code=400,
+        )
+    member = RUNTIME.store.set_member_preferences(member_id, ui_profile=ui_profile)
+    if member is None:
+        return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    return JSONResponse(
+        {
+            "ok": True,
+            "member": member.to_dict(),
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.get("/api/household/members/{member_id}/agent_policy")
+async def get_member_agent_policy(member_id: str):
+    """Read a member's host workspace path permissions and computer-node task inspection flag."""
+    member = RUNTIME.store.get_member(member_id)
+    if member is None:
+        return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    return JSONResponse(
+        {
+            "ok": True,
+            "member_id": member.member_id,
+            "role": member.role,
+            "agent_policy": member.effective_agent_policy(),
+        }
+    )
+
+
+@app.post("/api/household/members/{member_id}/agent_policy")
+async def update_member_agent_policy(member_id: str, payload: dict[str, Any] = Body(...)):
+    """Update parent-only host read/write directory whitelists and computer-node task permission."""
+    member = RUNTIME.store.get_member(member_id)
+    if member is None:
+        return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    if member.role != "parent":
+        return JSONResponse(
+            {"ok": False, "error": "仅家长角色（role=parent）可以配置 Agent 文件与节点权限"},
+            status_code=403,
+        )
+    try:
+        updated = RUNTIME.store.set_member_agent_policy(
+            member_id,
+            read_paths=payload.get("read_paths") if "read_paths" in payload else None,
+            write_paths=payload.get("write_paths") if "write_paths" in payload else None,
+            allow_node_tasks=payload.get("allow_node_tasks") if "allow_node_tasks" in payload else None,
+        )
+    except PermissionError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
+    if updated is None:
+        return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    return JSONResponse(
+        {
+            "ok": True,
+            "member": updated.to_dict(),
+            "agent_policy": updated.effective_agent_policy(),
+            "members": [m.to_dict() for m in RUNTIME.store.list_members()],
+        }
+    )
+
+
+@app.get("/api/parent/node_tasks")
+async def get_parent_node_tasks(member_id: str | None = None, limit: int = 10):
+    """Read-only dashboard of Agent-Bridge computer-node sessions, online agents, and active plans."""
+    if member_id:
+        member = RUNTIME.store.get_member(member_id)
+        if member is None:
+            return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+        if member.role != "parent":
+            return JSONResponse(
+                {"ok": False, "error": "仅家长角色可查看电脑端节点任务"},
+                status_code=403,
+            )
+        if not member.effective_agent_policy().get("allow_node_tasks"):
+            return JSONResponse(
+                {"ok": False, "error": "该家长成员已关闭电脑端任务查看权限"},
+                status_code=403,
+            )
+    snap = query_node_tasks(limit=limit)
+    return JSONResponse(snap)
 
 
 @app.get("/api/household/history")
@@ -1208,6 +1299,10 @@ async def _handle_turn(
             RUNTIME.meter.cloud_calls_used += 1
         if fast_decision.handoff_brief:
             turn_in.handoff_brief = fast_decision.handoff_brief
+        active_member_obj = RUNTIME.store.get_member(session.member_id)
+        active_agent_policy = (
+            active_member_obj.effective_agent_policy() if active_member_obj is not None else None
+        )
         tool_executor = HostToolExecutor(
             ab=RUNTIME.ab,
             store=RUNTIME.store,
@@ -1215,6 +1310,7 @@ async def _handle_turn(
             member_id=session.member_id,
             member_role=session.member_role,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+            agent_policy=active_agent_policy,
         )
         slow_task = asyncio.create_task(
             RUNTIME.router.slow_reason(
@@ -1644,6 +1740,23 @@ async def companion_ws(ws: WebSocket):
                         {
                             "type": "avatar_updated",
                             "avatar_id": avatar_id,
+                            "member_id": session.member_id,
+                            "members": _members_payload(),
+                        },
+                    )
+
+            elif mtype == "set_ui_profile":
+                ui_profile = str(msg.get("ui_profile") or "").strip().lower()
+                if ui_profile in VALID_UI_PROFILES:
+                    try:
+                        RUNTIME.store.set_member_preferences(session.member_id, ui_profile=ui_profile)
+                    except Exception as exc:
+                        logger.warning("Failed to persist ui_profile for %s: %s", session.member_id, exc)
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "ui_profile_updated",
+                            "ui_profile": ui_profile,
                             "member_id": session.member_id,
                             "members": _members_payload(),
                         },
