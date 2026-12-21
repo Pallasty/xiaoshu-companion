@@ -1726,3 +1726,151 @@ body[data-ui-profile="child_easy"] {
   0%, 100% { opacity: 0.15; transform: scale(0.75) rotate(0deg); }
   50% { opacity: 1; transform: scale(1.2) rotate(22deg); }
 }
+
+/* ===== Cedric / 爸爸 专属高级配置（声纹 / 6 位密码锁保护） ===== */
+.advanced-gate-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 8px 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.9), rgba(254, 226, 226, 0.85));
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+.advanced-gate-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.advanced-gate-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.advanced-toggle-btn {
+  background: #b45309 !important;
+  color: #fff !important;
+  border-color: #92400e !important;
+  font-weight: 700;
+}
+.advanced-config-panel {
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 251, 235, 0.94);
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  box-shadow: 0 6px 20px rgba(180, 83, 9, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.advanced-panel-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(254, 215, 170, 0.55);
+  color: #7c2d12;
+  font-size: 13px;
+}
+.advanced-section {
+  padding-top: 8px;
+  border-top: 1px dashed rgba(217, 119, 6, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.advanced-section:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+.advanced-risk-pill {
+  background: rgba(254, 226, 226, 0.72) !important;
+  border-color: rgba(220, 38, 38, 0.32) !important;
+  color: #991b1b !important;
+}
+.advanced-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.advanced-modal-card {
+  width: min(440px, 100%);
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 18px 20px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.advanced-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.advanced-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.advanced-modal-form input[type="password"] {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  font-size: 18px;
+  letter-spacing: 6px;
+  text-align: center;
+}
+.advanced-modal-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+.advanced-modal-divider::before,
+.advanced-modal-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #e2e8f0;
+}
+.advanced-voiceprint-unlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.advanced-modal-error {
+  color: #b91c1c !important;
+  font-weight: 600;
+  min-height: 18px;
+}
+.exec-audit-badge {
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(254, 243, 199, 0.85);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.4;
+}

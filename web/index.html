@@ -380,26 +380,147 @@
               <input type="checkbox" id="autoStopVad" checked />
               说完自动发送
             </label>
-            <label class="mode-check">
-              <input type="checkbox" id="visionConsentCheck" />
-              允许阶段2画面发云端
-            </label>
-            <label class="mode-check">
-              <input type="checkbox" id="onkyoL1Check" />
-              允许控客厅功放（L1 护栏 + 对话压低音量）
-            </label>
-            <label class="mode-check">
-              <input type="checkbox" id="homeL1Check" />
-              允许家庭设备 L1 控制（HA/灯光/场景）
-            </label>
-            <label class="mode-check">
-              <input type="checkbox" id="cloudLookupCheck" checked />
-              允许云端多轮查证（GitHub/知识库）
-            </label>
-            <label class="mode-check">
-              <input type="checkbox" id="voiceprintCheck" />
-              启用本地声纹识别（需家长授权，仅存本机）
-            </label>
+          </div>
+          <!-- Cedric / 爸爸 专属高级配置入口（非 Cedric/爸爸角色完全隐藏） -->
+          <div class="advanced-gate-bar hidden" id="advancedGateBar">
+            <div class="advanced-gate-info">
+              <strong>🔐 高级配置（含电脑端 CLI / MCP / 设备与高危开关）</strong>
+              <span class="meta-line" id="advancedGateHint">仅 Cedric / 爸爸可用 · 需声纹或 6 位独立高级密码解锁（与 Pad 解锁 PIN 无关）</span>
+            </div>
+            <div class="advanced-gate-actions">
+              <button class="mini-btn advanced-toggle-btn" id="advancedConfigToggleBtn" type="button">🔐 解锁高级配置</button>
+              <button class="mini-btn warn hidden" id="advancedLockNowBtn" type="button">🔒 立即锁定</button>
+            </div>
+          </div>
+          <div class="advanced-config-panel hidden" id="advancedConfigPanel">
+            <div class="advanced-panel-banner">
+              <span>🔓 <strong>高级配置已解锁</strong> · 所有有风险的电脑端执行、MCP、设备与数据操作均受此锁保护（15 分钟自动重锁）</span>
+              <span class="meta-line" id="advancedUnlockStatusLine">已通过验证</span>
+            </div>
+            <div class="advanced-section">
+              <div class="ai-prefs-header">
+                <strong>🤖 电脑端 Agent 执行权限与 MCP / 插件开关（高风险 · 仅 Cedric/爸爸提问生效）</strong>
+                <span class="meta-line">孩子与其他家庭成员在后端强制锁定只读无 MCP，无法触发电脑端命令</span>
+              </div>
+              <div class="cli-params-grid">
+                <label class="cli-param-field">
+                  <span>Codex 执行沙箱权限 <em class="param-desc">（控制是否允许改文件/跑命令）</em></span>
+                  <select id="codexSandboxSelect">
+                    <option value="read-only">只读问答（默认 · 最安全）</option>
+                    <option value="workspace-write">工作区可写 + 智能审批（推荐开发用）</option>
+                    <option value="danger-full-access">完全命令执行（高危 · 慎开）</option>
+                  </select>
+                </label>
+                <label class="cli-param-field">
+                  <span>Cursor CLI 执行权限 <em class="param-desc">（无头模式 Agent 工具权限）</em></span>
+                  <select id="cursorExecModeSelect">
+                    <option value="ask">只读问答（默认 · 最安全）</option>
+                    <option value="plan">深度规划分析（只读）</option>
+                    <option value="agent_safe">Agent 可写 + 智能审批（推荐开发用）</option>
+                    <option value="agent_force">Agent 直接执行命令（高危 · 慎开）</option>
+                  </select>
+                </label>
+                <label class="cli-param-field">
+                  <span>电脑端目标工作目录 <em class="param-desc">（Agent 仅在此目录内操作）</em></span>
+                  <select id="agentWorkspaceSelect">
+                    <option value="/Data/CascadeProjects/xiaoshu-companion">xiaoshu-companion（小树项目）</option>
+                    <option value="/Data/CascadeProjects/agent-bridge">agent-bridge（主桥项目）</option>
+                    <option value="/Data/CascadeProjects">CascadeProjects（全部项目根目录）</option>
+                  </select>
+                </label>
+                <label class="toggle-pill advanced-risk-pill">
+                  <input type="checkbox" id="codexTrustMcpCheck" />
+                  <span>🔌 允许 Codex 信任项目与调用 MCP / 插件</span>
+                </label>
+                <label class="toggle-pill advanced-risk-pill">
+                  <input type="checkbox" id="cursorApproveMcpsCheck" />
+                  <span>🔌 允许 Cursor CLI 自动授权 MCP / 插件</span>
+                </label>
+              </div>
+            </div>
+            <div class="advanced-section">
+              <div class="ai-prefs-header">
+                <strong>🏠 隐私、外设控制与外部联网查证开关（风险项）</strong>
+                <span class="meta-line">涉及云端图像上传、家庭功放/设备控制、声纹与外部查证</span>
+              </div>
+              <div class="drawer-row">
+                <label class="mode-check">
+                  <input type="checkbox" id="visionConsentCheck" />
+                  允许阶段2画面发云端
+                </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="onkyoL1Check" />
+                  允许控客厅功放（L1 护栏 + 对话压低音量）
+                </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="homeL1Check" />
+                  允许家庭设备 L1 控制（HA/灯光/场景）
+                </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="cloudLookupCheck" checked />
+                  允许云端多轮查证（GitHub/知识库）
+                </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="voiceprintCheck" />
+                  启用本地声纹识别（仅存本机）
+                </label>
+              </div>
+            </div>
+            <div class="advanced-section">
+              <div class="voiceprint-box">
+                <div class="drawer-row">
+                  <strong>🎙️ 已有成员声纹录制与管理（可用于高级配置声纹解锁）：</strong>
+                  <label for="voiceprintMemberSelect">目标成员</label>
+                  <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
+                  <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
+                  <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清该成员声纹</button>
+                  <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+                </div>
+                <div class="meta-line" id="voiceprintStatusLine">本地声纹：未开启（支持为任意已有成员录制 2-3 条样本）</div>
+              </div>
+            </div>
+            <div class="advanced-section">
+              <div class="parent-workspace-box" id="parentWorkspaceBox">
+                <div class="drawer-row">
+                  <strong>🖥️ 电脑端节点任务与 Agent 目录白名单</strong>
+                  <button class="mini-btn" id="refreshNodeTasksBtn" type="button">🔄 刷新电脑端任务</button>
+                </div>
+                <div class="meta-line" id="parentWorkspaceGuardLine">敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。</div>
+                <div class="history-list hidden" id="nodeTasksList"></div>
+                <div class="policy-editor" id="agentPolicyEditor">
+                  <label class="mode-check">
+                    <input type="checkbox" id="policyAllowNodeTasksCheck" checked />
+                    允许通过对话查询电脑端正在推进的任务
+                  </label>
+                  <div class="policy-grid">
+                    <label class="policy-field">
+                      <span>可读目录白名单（每行一个绝对路径）</span>
+                      <textarea id="policyReadPathsInput" rows="2" placeholder="/Data/CascadeProjects/agent-bridge"></textarea>
+                    </label>
+                    <label class="policy-field">
+                      <span>可写目录白名单（默认留空＝禁止写入）</span>
+                      <textarea id="policyWritePathsInput" rows="2" placeholder="留空表示只读；如需写入请填具体目录"></textarea>
+                    </label>
+                  </div>
+                  <div class="drawer-row">
+                    <button class="mini-btn" id="saveAgentPolicyBtn" type="button">💾 保存目录白名单</button>
+                    <span class="meta-line" id="agentPolicyStatusLine">未加载</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="advanced-section">
+              <div class="drawer-row">
+                <strong>⚠️ 危险数据清理与 6 位高级密码管理：</strong>
+                <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前成员历史</button>
+                <button class="mini-btn warn" id="clearAllHistoryBtn" type="button">清空全部历史</button>
+              </div>
+              <form class="member-add-form" id="changePasscodeForm">
+                <input id="newAdvancedPasscodeInput" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="设置/修改 6 位高级密码（勿用 Pad PIN）" autocomplete="new-password" />
+                <button type="submit">更新 6 位密码</button>
+                <span class="meta-line" id="changePasscodeStatusLine"></span>
+              </form>
+            </div>
           </div>
           <form class="text-test-form" id="textForm">
             <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
@@ -413,8 +534,6 @@
             <div class="drawer-row">
               <span class="meta-line" id="historyStatsLine">本地 30 天会话历史：加载中…</span>
               <button class="mini-btn" id="viewHistoryBtn" type="button">查看当前成员</button>
-              <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前</button>
-              <button class="mini-btn warn" id="clearAllHistoryBtn" type="button">清空全部</button>
             </div>
             <div class="history-list hidden" id="historyList"></div>
             <form class="member-add-form" id="memberAddForm">
@@ -426,45 +545,6 @@
               </select>
               <button type="submit">添加</button>
             </form>
-            <div class="voiceprint-box">
-              <div class="drawer-row">
-                <strong>🎙️ 已有成员声纹录制：</strong>
-                <label for="voiceprintMemberSelect">目标成员</label>
-                <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
-                <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
-                <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清该成员声纹</button>
-                <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
-              </div>
-              <div class="meta-line" id="voiceprintStatusLine">本地声纹：未开启（支持为任意已有成员录制 2-3 条样本）</div>
-            </div>
-            <div class="parent-workspace-box" id="parentWorkspaceBox">
-              <div class="drawer-row">
-                <strong>🖥️ 家长专属 · 电脑端节点任务与 Agent 目录权限</strong>
-                <button class="mini-btn" id="refreshNodeTasksBtn" type="button">🔄 刷新电脑端任务</button>
-              </div>
-              <div class="meta-line" id="parentWorkspaceGuardLine">仅家长角色可配置；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。</div>
-              <div class="history-list hidden" id="nodeTasksList"></div>
-              <div class="policy-editor" id="agentPolicyEditor">
-                <label class="mode-check">
-                  <input type="checkbox" id="policyAllowNodeTasksCheck" checked />
-                  允许该家长通过对话查询电脑端正在推进的任务
-                </label>
-                <div class="policy-grid">
-                  <label class="policy-field">
-                    <span>可读目录白名单（每行一个绝对路径）</span>
-                    <textarea id="policyReadPathsInput" rows="2" placeholder="/Data/CascadeProjects/agent-bridge"></textarea>
-                  </label>
-                  <label class="policy-field">
-                    <span>可写目录白名单（默认留空＝禁止写入）</span>
-                    <textarea id="policyWritePathsInput" rows="2" placeholder="留空表示只读；如需写入请填具体目录"></textarea>
-                  </label>
-                </div>
-                <div class="drawer-row">
-                  <button class="mini-btn" id="saveAgentPolicyBtn" type="button">💾 保存当前家长权限</button>
-                  <span class="meta-line" id="agentPolicyStatusLine">未加载</span>
-                </div>
-              </div>
-            </div>
             <div class="drawer-row">
               <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
               <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
@@ -536,6 +616,46 @@
       </button>
     </footer>
   </main>
+
+  <div class="advanced-modal-backdrop hidden" id="advancedUnlockModal" role="dialog" aria-modal="true" aria-labelledby="advancedModalTitle">
+    <div class="advanced-modal-card">
+      <div class="advanced-modal-header">
+        <strong id="advancedModalTitle">🔐 验证 Cedric / 爸爸身份以解锁高级配置</strong>
+        <button class="mini-btn" id="advancedModalCloseBtn" type="button">✕ 取消</button>
+      </div>
+      <p class="meta-line" id="advancedModalDesc">高级配置包含电脑端 CLI 命令执行、MCP / 插件与设备控制等高风险开关，使用独立 6 位密码（勿用 Pad 解锁 PIN）或本地声纹验证。</p>
+
+      <form class="advanced-modal-form hidden" id="advancedSetupForm">
+        <label class="cli-param-field">
+          <span>首次设置 6 位高级密码 <em class="param-desc">（仅数字，请勿与 Pad PIN 相同）</em></span>
+          <input id="advancedSetupCode1" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位数字" autocomplete="new-password" required />
+        </label>
+        <label class="cli-param-field">
+          <span>确认 6 位高级密码</span>
+          <input id="advancedSetupCode2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="再次输入 6 位数字" autocomplete="new-password" required />
+        </label>
+        <button class="mini-btn primary" type="submit">保存密码并解锁高级配置</button>
+      </form>
+
+      <div class="advanced-unlock-methods hidden" id="advancedUnlockMethods">
+        <form class="advanced-modal-form" id="advancedPasscodeForm">
+          <label class="cli-param-field">
+            <span>🔢 方式一：输入 6 位高级密码</span>
+            <input id="advancedPasscodeInput" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="请输入 6 位数字密码" autocomplete="off" required />
+          </label>
+          <button class="mini-btn primary" type="submit">验证密码解锁</button>
+        </form>
+        <div class="advanced-modal-divider"><span>或</span></div>
+        <div class="advanced-voiceprint-unlock">
+          <span class="cli-param-title">🎙️ 方式二：本地声纹验证（Cedric / 爸爸）</span>
+          <button class="mini-btn" id="advancedVoiceUnlockBtn" type="button">🎙️ 点击说话验证声纹（3 秒）</button>
+          <span class="meta-line" id="advancedVoiceUnlockHint">说任意一句话即可，声纹全程仅在本机校验</span>
+        </div>
+      </div>
+
+      <div class="meta-line advanced-modal-error" id="advancedModalMsg"></div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

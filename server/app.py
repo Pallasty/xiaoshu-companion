@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import re
+import secrets
 import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -58,6 +62,61 @@ logging.basicConfig(
 logger = logging.getLogger("xiaoshu.app")
 
 
+ADMIN_MEMBER_IDS = frozenset({"dad", "m_170ab32"})
+ADMIN_MEMBER_NAMES = frozenset({"cedric", "爸爸"})
+DEFAULT_AGENT_WORKSPACE_DIR = "/Data/CascadeProjects/xiaoshu-companion"
+ALLOWED_WORKSPACE_PRESETS = (
+    "/Data/CascadeProjects/xiaoshu-companion",
+    "/Data/CascadeProjects/agent-bridge",
+    "/Data/CascadeProjects",
+)
+ADVANCED_TOKEN_TTL_S = 900.0
+ELEVATED_CLI_CONTROL_KEYS = frozenset({
+    "codex_sandbox_mode",
+    "codex_trust_mcp",
+    "cursor_exec_mode",
+    "cursor_approve_mcps",
+    "agent_workspace_dir",
+})
+RISKY_HOME_CONTROL_KEYS = frozenset({
+    "vision_cloud_consent",
+    "onkyo_l1_enabled",
+    "home_l1_enabled",
+    "cloud_lookup_enabled",
+    "voiceprint_enabled",
+})
+
+
+def _is_admin_member(member_id: str, member_name: str = "", member_role: str = "") -> bool:
+    """Only Cedric / 爸爸 (parent role) may access Advanced Config & desktop agent execution."""
+    role = str(member_role or "").strip().lower()
+    if role and role != "parent":
+        return False
+    mid = str(member_id or "").strip().lower()
+    mname = str(member_name or "").strip().lower()
+    return (mid in ADMIN_MEMBER_IDS) or (mname in ADMIN_MEMBER_NAMES)
+
+
+def _is_valid_six_digit_passcode(code: str) -> bool:
+    return bool(re.fullmatch(r"\d{6}", str(code or "").strip()))
+
+
+def _hash_advanced_passcode(code: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def _verify_advanced_passcode(code: str, stored_hash: str) -> bool:
+    raw = str(stored_hash or "").strip()
+    parts = raw.split("$")
+    if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
+        return False
+    _, salt, expected_hex = parts
+    dk = hashlib.pbkdf2_hmac("sha256", str(code or "").encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return hmac.compare_digest(dk.hex(), expected_hex)
+
+
 @dataclass
 class ParentControls:
     """Parent-configurable runtime policy (inspired by opensky + freefall consent)."""
@@ -79,6 +138,12 @@ class ParentControls:
     cursor_cli_model: str = SETTINGS.cursor_cli_model or "auto"
     cursor_cli_timeout_s: int = int(SETTINGS.cursor_cli_timeout_s)  # 30..180s
     cursor_cli_mode: str = "ask"  # "ask" | "plan"
+    # Advanced-gated desktop agent execution & MCP permissions (Cedric / 爸爸 only)
+    codex_sandbox_mode: str = "read-only"  # "read-only" | "workspace-write" | "danger-full-access"
+    codex_trust_mcp: bool = False
+    cursor_exec_mode: str = "ask"  # "ask" | "plan" | "agent_safe" | "agent_force"
+    cursor_approve_mcps: bool = False
+    agent_workspace_dir: str = DEFAULT_AGENT_WORKSPACE_DIR
 
     def cli_params_dict(self) -> dict[str, Any]:
         return {
@@ -88,6 +153,11 @@ class ParentControls:
             "cursor_cli_model": self.cursor_cli_model,
             "cursor_cli_timeout_s": self.cursor_cli_timeout_s,
             "cursor_cli_mode": self.cursor_cli_mode,
+            "codex_sandbox_mode": self.codex_sandbox_mode,
+            "codex_trust_mcp": self.codex_trust_mcp,
+            "cursor_exec_mode": self.cursor_exec_mode,
+            "cursor_approve_mcps": self.cursor_approve_mcps,
+            "agent_workspace_dir": self.agent_workspace_dir,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -203,8 +273,19 @@ class CompanionRuntime:
                         self.controls.cursor_cli_timeout_s = max(15, min(180, int(cp["cursor_cli_timeout_s"])))
                     if cp.get("cursor_cli_mode") in ("ask", "plan"):
                         self.controls.cursor_cli_mode = cp["cursor_cli_mode"]
+                    if cp.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
+                        self.controls.codex_sandbox_mode = cp["codex_sandbox_mode"]
+                    if "codex_trust_mcp" in cp:
+                        self.controls.codex_trust_mcp = bool(cp["codex_trust_mcp"])
+                    if cp.get("cursor_exec_mode") in ("ask", "plan", "agent_safe", "agent_force"):
+                        self.controls.cursor_exec_mode = cp["cursor_exec_mode"]
+                    if "cursor_approve_mcps" in cp:
+                        self.controls.cursor_approve_mcps = bool(cp["cursor_approve_mcps"])
+                    if isinstance(cp.get("agent_workspace_dir"), str) and cp["agent_workspace_dir"].strip():
+                        self.controls.agent_workspace_dir = cp["agent_workspace_dir"].strip()[:240]
             except Exception:
                 pass
+        self.advanced_tokens: dict[str, tuple[str, float]] = {}
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=30)
@@ -218,6 +299,33 @@ class CompanionRuntime:
             "safety_blocks": 0,
         }
         self.started_at = time.time()
+
+    def issue_advanced_token(self, member_id: str) -> tuple[str, int]:
+        now = time.time()
+        self.advanced_tokens = {k: v for k, v in self.advanced_tokens.items() if v[1] > now}
+        tok = secrets.token_urlsafe(24)
+        self.advanced_tokens[tok] = (member_id, now + ADVANCED_TOKEN_TTL_S)
+        return tok, int(ADVANCED_TOKEN_TTL_S)
+
+    def verify_advanced_token(self, token: str | None) -> str | None:
+        tok = str(token or "").strip()
+        if not tok:
+            return None
+        entry = self.advanced_tokens.get(tok)
+        if not entry:
+            return None
+        member_id, expires_at = entry
+        now = time.time()
+        if expires_at <= now:
+            self.advanced_tokens.pop(tok, None)
+            return None
+        self.advanced_tokens[tok] = (member_id, now + ADVANCED_TOKEN_TTL_S)
+        return member_id
+
+    def revoke_advanced_token(self, token: str | None) -> None:
+        tok = str(token or "").strip()
+        if tok:
+            self.advanced_tokens.pop(tok, None)
 
     async def warmup(self) -> None:
         logger.info("Warming up local ASR, speaker ID, and Kokoro Mandarin TTS...")
@@ -944,7 +1052,59 @@ async def parent_status():
     )
 
 
-def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
+def _effective_cli_params_for_member(
+    member_id: str,
+    member_name: str,
+    member_role: str,
+) -> tuple[dict[str, Any], str]:
+    """Return member-isolated CLI params + optional desktop execution audit badge."""
+    cp = RUNTIME.controls.cli_params_dict()
+    if not _is_admin_member(member_id, member_name, member_role):
+        cp["codex_sandbox_mode"] = "read-only"
+        cp["codex_trust_mcp"] = False
+        cp["cursor_exec_mode"] = "plan" if cp.get("cursor_cli_mode") == "plan" else "ask"
+        cp["cursor_approve_mcps"] = False
+        cp["agent_workspace_dir"] = ""
+        return cp, ""
+
+    notes: list[str] = []
+    sb = cp.get("codex_sandbox_mode", "read-only")
+    if sb == "workspace-write":
+        notes.append("Codex工作区可写")
+    elif sb == "danger-full-access":
+        notes.append("Codex完全命令执行")
+    if cp.get("codex_trust_mcp"):
+        notes.append("Codex MCP")
+    cm = cp.get("cursor_exec_mode", "ask")
+    if cm == "agent_safe":
+        notes.append("Cursor智能审批执行")
+    elif cm == "agent_force":
+        notes.append("Cursor直接命令执行")
+    if cp.get("cursor_approve_mcps"):
+        notes.append("Cursor MCP")
+    if not notes:
+        return cp, ""
+    ws_short = Path(cp.get("agent_workspace_dir") or DEFAULT_AGENT_WORKSPACE_DIR).name
+    return cp, f"🛡️ 电脑端执行权限：{' · '.join(notes)}（目录: {ws_short}）"
+
+
+def _apply_parent_controls(
+    payload: dict[str, Any],
+    *,
+    advanced_token: str | None = None,
+) -> tuple[dict[str, Any], str | None]:
+    """Apply parent control updates and return (controls_dict, error_code_or_none)."""
+    tok = str(advanced_token or payload.get("advanced_token") or "").strip()
+    admin_unlocked = RUNTIME.verify_advanced_token(tok) is not None
+    passcode_configured = bool(RUNTIME.store.get_setting("advanced_passcode_hash", "").strip())
+
+    # Elevated desktop execution / MCP keys ALWAYS require an active advanced unlock token.
+    if any(k in payload for k in ELEVATED_CLI_CONTROL_KEYS) and not admin_unlocked:
+        return RUNTIME.controls.to_dict(), "advanced_unlock_required"
+    # Existing risky home / cloud / voiceprint keys require unlock once the 6-digit passcode is configured.
+    if passcode_configured and any(k in payload for k in RISKY_HOME_CONTROL_KEYS) and not admin_unlocked:
+        return RUNTIME.controls.to_dict(), "advanced_unlock_required"
+
     mode = payload.get("cloud_mode")
     if mode in ("hybrid", "offline"):
         RUNTIME.controls.cloud_mode = mode
@@ -1000,20 +1160,185 @@ def _apply_parent_controls(payload: dict[str, Any]) -> dict[str, Any]:
             pass
     if payload.get("cursor_cli_mode") in ("ask", "plan"):
         RUNTIME.controls.cursor_cli_mode = str(payload["cursor_cli_mode"])
+        if RUNTIME.controls.cursor_exec_mode in ("ask", "plan"):
+            RUNTIME.controls.cursor_exec_mode = str(payload["cursor_cli_mode"])
         cli_changed = True
+    if payload.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
+        RUNTIME.controls.codex_sandbox_mode = str(payload["codex_sandbox_mode"])
+        cli_changed = True
+    if "codex_trust_mcp" in payload:
+        RUNTIME.controls.codex_trust_mcp = bool(payload["codex_trust_mcp"])
+        cli_changed = True
+    if payload.get("cursor_exec_mode") in ("ask", "plan", "agent_safe", "agent_force"):
+        RUNTIME.controls.cursor_exec_mode = str(payload["cursor_exec_mode"])
+        if RUNTIME.controls.cursor_exec_mode in ("ask", "plan"):
+            RUNTIME.controls.cursor_cli_mode = RUNTIME.controls.cursor_exec_mode
+        cli_changed = True
+    if "cursor_approve_mcps" in payload:
+        RUNTIME.controls.cursor_approve_mcps = bool(payload["cursor_approve_mcps"])
+        cli_changed = True
+    if isinstance(payload.get("agent_workspace_dir"), str) and payload["agent_workspace_dir"].strip():
+        ws_candidate = payload["agent_workspace_dir"].strip()[:240]
+        if ws_candidate.startswith("/") and ".." not in ws_candidate.split("/"):
+            RUNTIME.controls.agent_workspace_dir = ws_candidate
+            cli_changed = True
     if cli_changed:
         RUNTIME.store.set_setting(
             "cli_params_json",
             json.dumps(RUNTIME.controls.cli_params_dict(), ensure_ascii=False),
         )
-    return RUNTIME.controls.to_dict()
+    return RUNTIME.controls.to_dict(), None
 
 
 @app.post("/api/parent/controls")
-async def update_parent_controls(payload: dict[str, Any] = Body(...)):
-    """Parent toggle for hybrid/offline mode, cloud backend, cloud turn budget, and Stage 2 vision consent."""
-    updated = _apply_parent_controls(payload)
+async def update_parent_controls(request: Request, payload: dict[str, Any] = Body(...)):
+    """Parent toggle for hybrid/offline mode, cloud backend, cloud turn budget, and advanced controls."""
+    tok = request.headers.get("X-Advanced-Token") or payload.get("advanced_token")
+    updated, err = _apply_parent_controls(payload, advanced_token=tok)
+    if err:
+        return JSONResponse({"ok": False, "error": err, "controls": updated}, status_code=403)
     return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model)})
+
+
+def _resolve_admin_member(member_id: str | None):
+    mid = str(member_id or "").strip()
+    if not mid:
+        return None
+    member = RUNTIME.store.get_member(mid)
+    if not member:
+        return None
+    if not _is_admin_member(member.member_id, member.display_name, member.role):
+        return None
+    return member
+
+
+@app.get("/api/parent/advanced/status")
+async def get_advanced_config_status(member_id: str = ""):
+    """Report whether the given member is Cedric/爸爸 and whether passcode/voiceprint unlock is ready."""
+    member = _resolve_admin_member(member_id)
+    vp_counts = RUNTIME.store.voiceprint_counts()
+    admin_vp_enrolled = False
+    for m in RUNTIME.store.list_members():
+        if _is_admin_member(m.member_id, m.display_name, m.role) and vp_counts.get(m.member_id, 0) > 0:
+            admin_vp_enrolled = True
+            break
+    return JSONResponse(
+        {
+            "ok": True,
+            "is_admin": member is not None,
+            "passcode_configured": bool(RUNTIME.store.get_setting("advanced_passcode_hash", "").strip()),
+            "voiceprint_ready": RUNTIME.speaker_id.is_model_present(),
+            "admin_voiceprint_enrolled": admin_vp_enrolled,
+            "allowed_workspaces": list(ALLOWED_WORKSPACE_PRESETS),
+        }
+    )
+
+
+@app.post("/api/parent/advanced/setup_passcode")
+async def setup_advanced_passcode(request: Request, payload: dict[str, Any] = Body(...)):
+    """Set or update the 6-digit Advanced Config passcode (separate from Pad unlock PIN)."""
+    member = _resolve_admin_member(payload.get("member_id"))
+    if not member:
+        return JSONResponse({"ok": False, "error": "admin_only"}, status_code=403)
+    new_code = str(payload.get("passcode") or "").strip()
+    if not _is_valid_six_digit_passcode(new_code):
+        return JSONResponse({"ok": False, "error": "passcode_must_be_6_digits"}, status_code=400)
+
+    existing_hash = RUNTIME.store.get_setting("advanced_passcode_hash", "").strip()
+    if existing_hash:
+        tok = request.headers.get("X-Advanced-Token") or payload.get("advanced_token")
+        cur_code = str(payload.get("current_passcode") or "").strip()
+        if not (RUNTIME.verify_advanced_token(tok) or _verify_advanced_passcode(cur_code, existing_hash)):
+            return JSONResponse({"ok": False, "error": "current_passcode_or_unlock_required"}, status_code=403)
+
+    RUNTIME.store.set_setting("advanced_passcode_hash", _hash_advanced_passcode(new_code))
+    new_tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
+    return JSONResponse(
+        {
+            "ok": True,
+            "passcode_configured": True,
+            "advanced_token": new_tok,
+            "expires_in_s": ttl_s,
+            "verified_via": "passcode_setup",
+        }
+    )
+
+
+@app.post("/api/parent/advanced/unlock")
+async def unlock_advanced_config(payload: dict[str, Any] = Body(...)):
+    """Unlock Cedric/爸爸 Advanced Config via 6-digit passcode OR local admin voiceprint."""
+    member = _resolve_admin_member(payload.get("member_id"))
+    if not member:
+        return JSONResponse({"ok": False, "error": "admin_only"}, status_code=403)
+
+    method = str(payload.get("method") or "passcode").strip().lower()
+    if method == "voiceprint":
+        audio_b64 = str(payload.get("audio_b64") or "").strip()
+        mime_type = str(payload.get("mime_type") or "audio/webm").strip()
+        if not audio_b64:
+            return JSONResponse({"ok": False, "error": "audio_required"}, status_code=400)
+        try:
+            audio_bytes = base64.b64decode(audio_b64)
+        except Exception:
+            return JSONResponse({"ok": False, "error": "invalid_audio_b64"}, status_code=400)
+        enrolled = RUNTIME.store.list_voiceprints()
+        admin_ids = {
+            m.member_id
+            for m in RUNTIME.store.list_members()
+            if _is_admin_member(m.member_id, m.display_name, m.role) and enrolled.get(m.member_id)
+        }
+        if not admin_ids:
+            return JSONResponse({"ok": False, "error": "admin_voiceprint_not_enrolled"}, status_code=400)
+        try:
+            ident = await RUNTIME.speaker_id.identify(audio_bytes, mime_type=mime_type, enrolled=enrolled)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"voiceprint_verify_failed: {exc}"}, status_code=500)
+        if not ident.matched or ident.member_id not in admin_ids:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": "voiceprint_mismatch",
+                    "score": round(float(ident.score), 3),
+                },
+                status_code=403,
+            )
+        tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
+        matched_m = RUNTIME.store.get_member(ident.member_id)
+        return JSONResponse(
+            {
+                "ok": True,
+                "advanced_token": tok,
+                "expires_in_s": ttl_s,
+                "verified_via": "voiceprint",
+                "score": round(float(ident.score), 3),
+                "matched_member": matched_m.display_name if matched_m else member.display_name,
+            }
+        )
+
+    # Default: 6-digit passcode verification
+    stored_hash = RUNTIME.store.get_setting("advanced_passcode_hash", "").strip()
+    if not stored_hash:
+        return JSONResponse({"ok": False, "error": "passcode_not_configured"}, status_code=400)
+    code = str(payload.get("passcode") or "").strip()
+    if not _is_valid_six_digit_passcode(code) or not _verify_advanced_passcode(code, stored_hash):
+        return JSONResponse({"ok": False, "error": "invalid_passcode"}, status_code=403)
+    tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
+    return JSONResponse(
+        {
+            "ok": True,
+            "advanced_token": tok,
+            "expires_in_s": ttl_s,
+            "verified_via": "passcode",
+        }
+    )
+
+
+@app.post("/api/parent/advanced/lock")
+async def lock_advanced_config(request: Request, payload: dict[str, Any] = Body(default={})):
+    """Immediately revoke an active Advanced Config unlock token."""
+    tok = request.headers.get("X-Advanced-Token") or (payload or {}).get("advanced_token")
+    RUNTIME.revoke_advanced_token(tok)
+    return JSONResponse({"ok": True})
 
 
 @app.get("/api/household/agent_ops")
@@ -1654,6 +1979,12 @@ async def _handle_turn(
             ai_prefs=active_ai_prefs,
         )
 
+        effective_cli_params, exec_audit_badge = _effective_cli_params_for_member(
+            session.member_id,
+            session.member_name,
+            session.member_role,
+        )
+
         def _spawn_slow_task() -> asyncio.Task[RouteDecision]:
             return asyncio.create_task(
                 RUNTIME.router.slow_reason(
@@ -1664,7 +1995,7 @@ async def _handle_turn(
                     codex_model=plan.codex_model or RUNTIME.controls.codex_model,
                     allow_cloud_fallback=plan.allow_cloud_fallback,
                     tool_executor=tool_executor,
-                    cli_params=RUNTIME.controls.cli_params_dict(),
+                    cli_params=effective_cli_params,
                 )
             )
 
@@ -1762,6 +2093,7 @@ async def _handle_turn(
                     "cloud_backend": deep_decision.source,
                     "reported_model": deep_decision.reported_model,
                     "agent_tool_steps": len(deep_decision.op_steps),
+                    "exec_audit": exec_audit_badge if deep_decision.source in ("codex_exec", "cursor_cli") else "",
                     "emotion": deep_decision.emotion,
                     "card": _card_to_dict(
                         deep_card,
@@ -2212,8 +2544,19 @@ async def companion_ws(ws: WebSocket):
                     session.active_task = asyncio.create_task(_do_replay(tid, replay_text, replay_emotion))
 
             elif mtype == "set_controls":
-                updated = _apply_parent_controls(msg)
-                await _send_json(ws, {"type": "controls_updated", "controls": updated})
+                updated, err = _apply_parent_controls(msg, advanced_token=msg.get("advanced_token"))
+                if err:
+                    await _send_json(
+                        ws,
+                        {
+                            "type": "advanced_lock_required",
+                            "error": err,
+                            "message": "请先通过声纹或 6 位高级密码解锁高级配置",
+                            "controls": updated,
+                        },
+                    )
+                else:
+                    await _send_json(ws, {"type": "controls_updated", "controls": updated})
 
             elif mtype == "interrupt":
                 await _cancel_active_turn(session)

@@ -89,6 +89,32 @@
   const homeL1Check = document.getElementById("homeL1Check");
   const cloudLookupCheck = document.getElementById("cloudLookupCheck");
   const voiceprintCheck = document.getElementById("voiceprintCheck");
+  const advancedGateBar = document.getElementById("advancedGateBar");
+  const advancedConfigToggleBtn = document.getElementById("advancedConfigToggleBtn");
+  const advancedLockNowBtn = document.getElementById("advancedLockNowBtn");
+  const advancedConfigPanel = document.getElementById("advancedConfigPanel");
+  const advancedUnlockStatusLine = document.getElementById("advancedUnlockStatusLine");
+  const codexSandboxSelect = document.getElementById("codexSandboxSelect");
+  const cursorExecModeSelect = document.getElementById("cursorExecModeSelect");
+  const agentWorkspaceSelect = document.getElementById("agentWorkspaceSelect");
+  const codexTrustMcpCheck = document.getElementById("codexTrustMcpCheck");
+  const cursorApproveMcpsCheck = document.getElementById("cursorApproveMcpsCheck");
+  const changePasscodeForm = document.getElementById("changePasscodeForm");
+  const newAdvancedPasscodeInput = document.getElementById("newAdvancedPasscodeInput");
+  const changePasscodeStatusLine = document.getElementById("changePasscodeStatusLine");
+  const advancedUnlockModal = document.getElementById("advancedUnlockModal");
+  const advancedModalCloseBtn = document.getElementById("advancedModalCloseBtn");
+  const advancedSetupForm = document.getElementById("advancedSetupForm");
+  const advancedSetupCode1 = document.getElementById("advancedSetupCode1");
+  const advancedSetupCode2 = document.getElementById("advancedSetupCode2");
+  const advancedUnlockMethods = document.getElementById("advancedUnlockMethods");
+  const advancedPasscodeForm = document.getElementById("advancedPasscodeForm");
+  const advancedPasscodeInput = document.getElementById("advancedPasscodeInput");
+  const advancedVoiceUnlockBtn = document.getElementById("advancedVoiceUnlockBtn");
+  const advancedVoiceUnlockHint = document.getElementById("advancedVoiceUnlockHint");
+  const advancedModalMsg = document.getElementById("advancedModalMsg");
+  let advancedUnlockToken = "";
+  let advancedUnlockTimer = null;
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
   const metaLine = document.getElementById("metaLine");
@@ -1145,6 +1171,14 @@
     if (voiceprintCheck && typeof c.voiceprint_enabled === "boolean") {
       voiceprintCheck.checked = c.voiceprint_enabled;
     }
+    if (codexSandboxSelect && c.codex_sandbox_mode) codexSandboxSelect.value = c.codex_sandbox_mode;
+    if (cursorExecModeSelect && c.cursor_exec_mode) cursorExecModeSelect.value = c.cursor_exec_mode;
+    if (codexTrustMcpCheck && typeof c.codex_trust_mcp === "boolean") codexTrustMcpCheck.checked = c.codex_trust_mcp;
+    if (cursorApproveMcpsCheck && typeof c.cursor_approve_mcps === "boolean") cursorApproveMcpsCheck.checked = c.cursor_approve_mcps;
+    if (agentWorkspaceSelect && c.agent_workspace_dir) {
+      const hasOpt = Array.from(agentWorkspaceSelect.options).some((o) => o.value === c.agent_workspace_dir);
+      if (hasOpt) agentWorkspaceSelect.value = c.agent_workspace_dir;
+    }
   }
 
   function applyAvatar(avatarId) {
@@ -1437,7 +1471,63 @@
     }
   }
 
+  function isAdminMemberObj(m) {
+    if (!m) return false;
+    if (String(m.role || "").toLowerCase() !== "parent") return false;
+    const mid = String(m.member_id || "").trim().toLowerCase();
+    const nm = String(m.display_name || m.name || "").trim().toLowerCase();
+    return mid === "dad" || mid === "m_170ab32" || nm === "cedric" || nm === "爸爸";
+  }
+
+  function lockAdvancedConfig(notifyServer = false) {
+    const prevTok = advancedUnlockToken;
+    advancedUnlockToken = "";
+    if (advancedUnlockTimer) {
+      clearTimeout(advancedUnlockTimer);
+      advancedUnlockTimer = null;
+    }
+    if (advancedConfigPanel) advancedConfigPanel.classList.add("hidden");
+    if (advancedLockNowBtn) advancedLockNowBtn.classList.add("hidden");
+    if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔐 解锁高级配置";
+    if (notifyServer && prevTok) {
+      fetch("/api/parent/advanced/lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Advanced-Token": prevTok },
+        body: JSON.stringify({ advanced_token: prevTok }),
+      }).catch(() => {});
+    }
+  }
+
+  function unlockAdvancedConfigUI(token, ttlS, viaLabel) {
+    advancedUnlockToken = token || "";
+    if (advancedUnlockTimer) clearTimeout(advancedUnlockTimer);
+    advancedUnlockTimer = setTimeout(() => {
+      lockAdvancedConfig(false);
+      if (metaLine) metaLine.textContent = "高级配置已超时自动重锁";
+    }, Math.max(60, Number(ttlS || 900)) * 1000);
+    if (advancedConfigPanel) advancedConfigPanel.classList.remove("hidden");
+    if (advancedLockNowBtn) advancedLockNowBtn.classList.remove("hidden");
+    if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔓 已解锁高级配置";
+    if (advancedUnlockStatusLine) {
+      advancedUnlockStatusLine.textContent = viaLabel || "已通过验证";
+    }
+    if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
+  }
+
+  function syncAdvancedGateVisibility() {
+    const active = membersCache.find((m) => m.member_id === activeMemberId) || null;
+    const isAdmin = isAdminMemberObj(active);
+    if (advancedGateBar) {
+      advancedGateBar.classList.toggle("hidden", !isAdmin);
+    }
+    if (!isAdmin) {
+      lockAdvancedConfig(Boolean(advancedUnlockToken));
+      if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
+    }
+  }
+
   function renderConfigMemberBar() {
+    syncAdvancedGateVisibility();
     if (!configMemberBar || !configMemberPills) return;
     const active = getActiveMemberObj();
     const isParent = active && active.role === "parent";
@@ -1761,6 +1851,12 @@
               : "已切换为本地快答 + 云端深度模式";
           break;
         }
+        case "advanced_lock_required": {
+          lockAdvancedConfig(false);
+          if (msg.controls) applyControls(msg.controls);
+          metaLine.textContent = msg.message || "请先通过声纹或 6 位高级密码解锁高级配置";
+          break;
+        }
         case "client_control": {
           if (msg.action === "volume") {
             playbackVolume = Math.max(0.2, Math.min(1.0, playbackVolume + (msg.delta || 0)));
@@ -1838,6 +1934,12 @@
           // Immediately show full reply text in the scrollable feed so pausing/interrupting voice NEVER loses text.
           if (currentReply.fullText) {
             botBubble.textContent = currentReply.fullText;
+            if (msg.exec_audit) {
+              const auditDiv = document.createElement("div");
+              auditDiv.className = "exec-audit-badge";
+              auditDiv.textContent = msg.exec_audit;
+              botBubble.appendChild(auditDiv);
+            }
             liveTurnMeta.botText = currentReply.fullText;
             liveTurnMeta.rating = 0;
             if (liveLikeBtn) liveLikeBtn.classList.remove("is-active");
@@ -2742,32 +2844,32 @@
   }
 
   visionConsentCheck.addEventListener("change", () => {
-    sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked });
+    sendJson({ type: "set_controls", vision_cloud_consent: visionConsentCheck.checked, advanced_token: advancedUnlockToken });
   });
 
   if (onkyoL1Check) {
     onkyoL1Check.addEventListener("change", () => {
-      sendJson({ type: "set_controls", onkyo_l1_enabled: onkyoL1Check.checked });
+      sendJson({ type: "set_controls", onkyo_l1_enabled: onkyoL1Check.checked, advanced_token: advancedUnlockToken });
       setTimeout(refreshOnkyoStatus, 150);
     });
   }
 
   if (homeL1Check) {
     homeL1Check.addEventListener("change", () => {
-      sendJson({ type: "set_controls", home_l1_enabled: homeL1Check.checked });
+      sendJson({ type: "set_controls", home_l1_enabled: homeL1Check.checked, advanced_token: advancedUnlockToken });
       setTimeout(refreshGatewayStatus, 150);
     });
   }
 
   if (cloudLookupCheck) {
     cloudLookupCheck.addEventListener("change", () => {
-      sendJson({ type: "set_controls", cloud_lookup_enabled: cloudLookupCheck.checked });
+      sendJson({ type: "set_controls", cloud_lookup_enabled: cloudLookupCheck.checked, advanced_token: advancedUnlockToken });
     });
   }
 
   if (voiceprintCheck) {
     voiceprintCheck.addEventListener("change", () => {
-      sendJson({ type: "set_controls", voiceprint_enabled: voiceprintCheck.checked });
+      sendJson({ type: "set_controls", voiceprint_enabled: voiceprintCheck.checked, advanced_token: advancedUnlockToken });
       setTimeout(refreshVoiceprintStatus, 150);
     });
   }
@@ -3039,6 +3141,234 @@
   [codexEffortSelect, codexTimeoutSelect, codexEphemeralCheck, cursorModelSelect, cursorModeSelect, cursorTimeoutSelect].forEach((el) => {
     if (el) el.addEventListener("change", sendCliParamControls);
   });
+
+  // Advanced-gated desktop Agent execution & MCP switches (Cedric / 爸爸 only)
+  function sendAdvancedCliControls() {
+    sendJson({
+      type: "set_controls",
+      advanced_token: advancedUnlockToken,
+      codex_sandbox_mode: codexSandboxSelect ? codexSandboxSelect.value : "read-only",
+      codex_trust_mcp: codexTrustMcpCheck ? codexTrustMcpCheck.checked : false,
+      cursor_exec_mode: cursorExecModeSelect ? cursorExecModeSelect.value : "ask",
+      cursor_approve_mcps: cursorApproveMcpsCheck ? cursorApproveMcpsCheck.checked : false,
+      agent_workspace_dir: agentWorkspaceSelect ? agentWorkspaceSelect.value : "",
+    });
+  }
+  [codexSandboxSelect, codexTrustMcpCheck, cursorExecModeSelect, cursorApproveMcpsCheck, agentWorkspaceSelect].forEach((el) => {
+    if (el) el.addEventListener("change", sendAdvancedCliControls);
+  });
+
+  async function openAdvancedUnlockDialog() {
+    if (!advancedUnlockModal) return;
+    if (advancedUnlockToken && advancedConfigPanel && !advancedConfigPanel.classList.contains("hidden")) {
+      // Already unlocked: scroll into view
+      advancedConfigPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    if (advancedModalMsg) advancedModalMsg.textContent = "";
+    if (advancedPasscodeInput) advancedPasscodeInput.value = "";
+    if (advancedSetupCode1) advancedSetupCode1.value = "";
+    if (advancedSetupCode2) advancedSetupCode2.value = "";
+    try {
+      const resp = await fetch(`/api/parent/advanced/status?member_id=${encodeURIComponent(activeMemberId)}`);
+      const st = await resp.json();
+      if (!st.is_admin) {
+        if (metaLine) metaLine.textContent = "高级配置仅限 Cedric / 爸爸角色使用";
+        return;
+      }
+      if (st.passcode_configured) {
+        if (advancedSetupForm) advancedSetupForm.classList.add("hidden");
+        if (advancedUnlockMethods) advancedUnlockMethods.classList.remove("hidden");
+        if (advancedVoiceUnlockBtn) {
+          advancedVoiceUnlockBtn.disabled = !st.admin_voiceprint_enrolled;
+          advancedVoiceUnlockBtn.textContent = st.admin_voiceprint_enrolled
+            ? "🎙️ 点击说话验证声纹（3 秒）"
+            : "🎙️ 尚未录入 Cedric/爸爸 声纹（请先用密码解锁后录制）";
+        }
+        if (advancedVoiceUnlockHint) {
+          advancedVoiceUnlockHint.textContent = st.admin_voiceprint_enrolled
+            ? "说任意一句话即可，声纹全程仅在本机校验"
+            : "解锁后可在高级配置内录入 Cedric / 爸爸 的本地声纹样本";
+        }
+        advancedUnlockModal.classList.remove("hidden");
+        setTimeout(() => { if (advancedPasscodeInput) advancedPasscodeInput.focus(); }, 60);
+      } else {
+        if (advancedSetupForm) advancedSetupForm.classList.remove("hidden");
+        if (advancedUnlockMethods) advancedUnlockMethods.classList.add("hidden");
+        advancedUnlockModal.classList.remove("hidden");
+        setTimeout(() => { if (advancedSetupCode1) advancedSetupCode1.focus(); }, 60);
+      }
+    } catch (_) {
+      if (metaLine) metaLine.textContent = "无法读取高级配置状态，请重试";
+    }
+  }
+
+  if (advancedConfigToggleBtn) {
+    advancedConfigToggleBtn.addEventListener("click", openAdvancedUnlockDialog);
+  }
+  if (advancedLockNowBtn) {
+    advancedLockNowBtn.addEventListener("click", () => {
+      lockAdvancedConfig(true);
+      if (metaLine) metaLine.textContent = "高级配置已立即锁定";
+    });
+  }
+  if (advancedModalCloseBtn) {
+    advancedModalCloseBtn.addEventListener("click", () => {
+      if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
+    });
+  }
+  if (advancedUnlockModal) {
+    advancedUnlockModal.addEventListener("click", (ev) => {
+      if (ev.target === advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
+    });
+  }
+  if (advancedSetupForm) {
+    advancedSetupForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const c1 = (advancedSetupCode1 ? advancedSetupCode1.value : "").trim();
+      const c2 = (advancedSetupCode2 ? advancedSetupCode2.value : "").trim();
+      if (!/^\d{6}$/.test(c1)) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "请输入 6 位纯数字密码";
+        return;
+      }
+      if (c1 !== c2) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "两次输入的 6 位密码不一致";
+        return;
+      }
+      try {
+        const resp = await fetch("/api/parent/advanced/setup_passcode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ member_id: activeMemberId, passcode: c1 }),
+        });
+        const d = await resp.json();
+        if (resp.ok && d.ok) {
+          unlockAdvancedConfigUI(d.advanced_token, d.expires_in_s, "已设置 6 位高级密码并解锁");
+          if (metaLine) metaLine.textContent = "6 位高级密码已设置并解锁高级配置";
+        } else {
+          if (advancedModalMsg) advancedModalMsg.textContent = `设置失败：${d.error || "请重试"}`;
+        }
+      } catch (_) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "网络请求失败，请重试";
+      }
+    });
+  }
+  if (advancedPasscodeForm) {
+    advancedPasscodeForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const code = (advancedPasscodeInput ? advancedPasscodeInput.value : "").trim();
+      if (!/^\d{6}$/.test(code)) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "请输入 6 位数字密码";
+        return;
+      }
+      try {
+        const resp = await fetch("/api/parent/advanced/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ member_id: activeMemberId, method: "passcode", passcode: code }),
+        });
+        const d = await resp.json();
+        if (resp.ok && d.ok) {
+          unlockAdvancedConfigUI(d.advanced_token, d.expires_in_s, "已通过 6 位高级密码验证");
+          if (metaLine) metaLine.textContent = "高级配置已通过 6 位密码解锁";
+        } else {
+          if (advancedModalMsg) advancedModalMsg.textContent = "6 位密码不正确，请重试";
+          if (advancedPasscodeInput) { advancedPasscodeInput.value = ""; advancedPasscodeInput.focus(); }
+        }
+      } catch (_) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "验证请求失败，请重试";
+      }
+    });
+  }
+  if (advancedVoiceUnlockBtn) {
+    advancedVoiceUnlockBtn.addEventListener("click", async () => {
+      if (advancedVoiceUnlockBtn.disabled) return;
+      advancedVoiceUnlockBtn.disabled = true;
+      advancedVoiceUnlockBtn.textContent = "🎙️ 正在听你说话（3 秒）…";
+      if (advancedModalMsg) advancedModalMsg.textContent = "";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        });
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const chunks = [];
+        proc.onaudioprocess = (ev) => {
+          chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        await new Promise((r) => setTimeout(r, 3000));
+        try { proc.disconnect(); } catch (_) {}
+        try { src.disconnect(); } catch (_) {}
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        const sr = ctx.sampleRate;
+        try { await ctx.close(); } catch (_) {}
+
+        let totalLen = 0;
+        chunks.forEach((c) => { totalLen += c.length; });
+        const merged = new Float32Array(totalLen);
+        let off = 0;
+        chunks.forEach((c) => { merged.set(c, off); off += c.length; });
+        const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
+
+        const resp = await fetch("/api/parent/advanced/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            member_id: activeMemberId,
+            method: "voiceprint",
+            mime_type: "audio/wav",
+            audio_b64: uint8ToBase64(wavBytes),
+          }),
+        });
+        const d = await resp.json();
+        if (resp.ok && d.ok) {
+          unlockAdvancedConfigUI(d.advanced_token, d.expires_in_s, `已通过本地声纹验证（${d.matched_member || "管理员"}，匹配度 ${d.score}）`);
+          if (metaLine) metaLine.textContent = `高级配置已通过声纹解锁（匹配度 ${d.score}）`;
+        } else {
+          if (advancedModalMsg) {
+            advancedModalMsg.textContent = d.error === "admin_voiceprint_not_enrolled"
+              ? "尚未录入 Cedric/爸爸 声纹，请先用 6 位密码解锁后录入"
+              : `声纹验证未通过（匹配度 ${d.score ?? "--"}），请重试或使用 6 位密码`;
+          }
+        }
+      } catch (_) {
+        if (advancedModalMsg) advancedModalMsg.textContent = "无法访问麦克风，请使用 6 位密码解锁";
+      } finally {
+        advancedVoiceUnlockBtn.disabled = false;
+        advancedVoiceUnlockBtn.textContent = "🎙️ 点击说话验证声纹（3 秒）";
+      }
+    });
+  }
+  if (changePasscodeForm) {
+    changePasscodeForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const code = (newAdvancedPasscodeInput ? newAdvancedPasscodeInput.value : "").trim();
+      if (!/^\d{6}$/.test(code)) {
+        if (changePasscodeStatusLine) changePasscodeStatusLine.textContent = "请输入 6 位纯数字";
+        return;
+      }
+      try {
+        const resp = await fetch("/api/parent/advanced/setup_passcode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Advanced-Token": advancedUnlockToken },
+          body: JSON.stringify({ member_id: activeMemberId, passcode: code, advanced_token: advancedUnlockToken }),
+        });
+        const d = await resp.json();
+        if (resp.ok && d.ok) {
+          advancedUnlockToken = d.advanced_token || advancedUnlockToken;
+          if (newAdvancedPasscodeInput) newAdvancedPasscodeInput.value = "";
+          if (changePasscodeStatusLine) changePasscodeStatusLine.textContent = "✅ 6 位高级密码已更新";
+        } else {
+          if (changePasscodeStatusLine) changePasscodeStatusLine.textContent = `更新失败：${d.error || "请先解锁"}`;
+        }
+      } catch (_) {
+        if (changePasscodeStatusLine) changePasscodeStatusLine.textContent = "请求失败，请重试";
+      }
+    });
+  }
 
   if (childQuickChips) {
     childQuickChips.addEventListener("click", (ev) => {

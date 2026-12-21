@@ -624,16 +624,29 @@ def build_codex_exec_command(
     image_paths: list[str] | None = None,
     reasoning_effort: str = SETTINGS.codex_reasoning_effort,
     ephemeral: bool = True,
+    sandbox_mode: str = "read-only",
+    trust_mcp: bool = False,
+    workspace_dir: str = "",
 ) -> list[str]:
-    """Build a read-only `codex exec` invocation."""
+    """Build a `codex exec` invocation (defaults to strict read-only sandbox)."""
+    safe_sandbox = str(sandbox_mode or "read-only").strip().lower()
+    if safe_sandbox not in ("read-only", "workspace-write", "danger-full-access"):
+        safe_sandbox = "read-only"
     cmd = [
         codex_bin,
         "exec",
         "--sandbox",
-        "read-only",
+        safe_sandbox,
     ]
+    if safe_sandbox == "workspace-write":
+        cmd.append("--approve-for-me")
+    if trust_mcp:
+        cmd.append("--trust")
     if ephemeral:
         cmd.append("--ephemeral")
+    ws_clean = str(workspace_dir or "").strip()
+    if ws_clean and Path(ws_clean).is_dir():
+        cmd.extend(["-C", ws_clean])
     cmd.extend([
         "--skip-git-repo-check",
         "--color",
@@ -657,18 +670,33 @@ def build_cursor_cli_command(
     cursor_bin: str = SETTINGS.cursor_cli_bin,
     model: str = SETTINGS.cursor_cli_model,
     mode: str = "ask",
+    approve_mcps: bool = False,
+    workspace_dir: str = "",
 ) -> list[str]:
-    """Build a read-only headless `cursor-agent` invocation (`-p --mode ask|plan`)."""
-    safe_mode = "plan" if str(mode or "").strip().lower() == "plan" else "ask"
+    """Build a headless `cursor-agent` invocation (`ask|plan` read-only, or `agent_safe|agent_force` for admin)."""
+    raw_mode = str(mode or "ask").strip().lower()
+    if raw_mode not in ("ask", "plan", "agent_safe", "agent_force"):
+        raw_mode = "ask"
     cmd = [
         cursor_bin,
         "-p",
         "--trust",
-        "--mode",
-        safe_mode,
+    ]
+    if raw_mode in ("ask", "plan"):
+        cmd.extend(["--mode", raw_mode])
+    elif raw_mode == "agent_safe":
+        cmd.append("--auto-review")
+    elif raw_mode == "agent_force":
+        cmd.append("--force")
+    if approve_mcps:
+        cmd.append("--approve-mcps")
+    ws_clean = str(workspace_dir or "").strip()
+    if ws_clean and Path(ws_clean).is_dir():
+        cmd.extend(["--workspace", ws_clean])
+    cmd.extend([
         "--output-format",
         "text",
-    ]
+    ])
     chosen = (model or "").strip()
     if chosen and chosen.lower() != "auto":
         cmd.extend(["--model", chosen])
@@ -901,6 +929,19 @@ class CognitiveRouter:
         eff = "medium" if (turn.reasoning_depth == "deep" and cfg_effort == "low") else cfg_effort
         codex_ephemeral = bool(cp.get("codex_ephemeral", True))
         codex_timeout = max(15.0, min(180.0, float(cp.get("codex_timeout_s") or SETTINGS.codex_timeout_s)))
+        sandbox_mode = str(cp.get("codex_sandbox_mode") or "read-only").strip().lower()
+        if sandbox_mode not in ("read-only", "workspace-write", "danger-full-access"):
+            sandbox_mode = "read-only"
+        trust_mcp = bool(cp.get("codex_trust_mcp", False))
+        ws_dir_str = str(cp.get("agent_workspace_dir") or "").strip()
+        effective_cwd = Path(ws_dir_str) if (ws_dir_str and Path(ws_dir_str).is_dir() and (sandbox_mode != "read-only" or trust_mcp)) else work_dir
+        if sandbox_mode != "read-only" or trust_mcp:
+            prompt = (
+                f"[管理员桌面节点权限已开启] 当前工作目录: {effective_cwd}；"
+                f"沙箱模式: {sandbox_mode}；MCP信任: {'开启' if trust_mcp else '关闭'}。"
+                "如果管理员明确要求在电脑端执行命令、检查仓库、修改文件或调用MCP，可直接执行并简洁汇报结果。\n\n"
+                + prompt
+            )
         cmd = build_codex_exec_command(
             out_file=out_path,
             codex_bin=SETTINGS.codex_bin,
@@ -908,6 +949,9 @@ class CognitiveRouter:
             image_paths=cloud_image_paths,
             reasoning_effort=eff,
             ephemeral=codex_ephemeral,
+            sandbox_mode=sandbox_mode,
+            trust_mcp=trust_mcp,
+            workspace_dir=str(effective_cwd) if (sandbox_mode != "read-only" or trust_mcp) else "",
         )
 
         proc: asyncio.subprocess.Process | None = None
@@ -917,7 +961,7 @@ class CognitiveRouter:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=str(work_dir),
+                cwd=str(effective_cwd),
                 env=child_env,
             )
             self._active_procs[session_id] = proc
@@ -1227,14 +1271,29 @@ class CognitiveRouter:
 
         cp = cli_params or {}
         cursor_model = str(cp.get("cursor_cli_model") or SETTINGS.cursor_cli_model or "auto").strip()
-        cursor_mode = str(cp.get("cursor_cli_mode") or "ask").strip().lower()
+        cursor_mode = str(cp.get("cursor_exec_mode") or cp.get("cursor_cli_mode") or "ask").strip().lower()
+        if cursor_mode not in ("ask", "plan", "agent_safe", "agent_force"):
+            cursor_mode = "ask"
+        approve_mcps = bool(cp.get("cursor_approve_mcps", False))
         cursor_timeout = max(15.0, min(180.0, float(cp.get("cursor_cli_timeout_s") or SETTINGS.cursor_cli_timeout_s)))
+        ws_dir_str = str(cp.get("agent_workspace_dir") or "").strip()
+        elevated = cursor_mode in ("agent_safe", "agent_force") or approve_mcps
+        effective_cwd = Path(ws_dir_str) if (ws_dir_str and Path(ws_dir_str).is_dir() and elevated) else work_dir
+        if elevated:
+            prompt = (
+                f"[管理员桌面节点权限已开启] 当前工作目录: {effective_cwd}；"
+                f"执行模式: {cursor_mode}；MCP自动授权: {'开启' if approve_mcps else '关闭'}。"
+                "如果管理员明确要求在电脑端执行命令、检查仓库、修改文件或调用MCP，可直接执行并简洁汇报结果。\n\n"
+                + prompt
+            )
 
         cmd = build_cursor_cli_command(
             prompt,
             cursor_bin=SETTINGS.cursor_cli_bin,
             model=cursor_model,
             mode=cursor_mode,
+            approve_mcps=approve_mcps,
+            workspace_dir=str(effective_cwd) if elevated else "",
         )
         proc: asyncio.subprocess.Process | None = None
         try:
@@ -1242,7 +1301,7 @@ class CognitiveRouter:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=str(work_dir),
+                cwd=str(effective_cwd),
                 env=child_env,
             )
             self._active_procs[session_id] = proc
