@@ -77,6 +77,13 @@ class Settings:
         os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "grok-3-mini"),
     )
     grok_api_key_env: str = os.environ.get("XIAOSHU_GROK_API_KEY_ENV", "XAI_API_KEY")
+    # Cursor CLI headless read-only backend (`cursor-agent -p --mode ask`)
+    cursor_cli_bin: str = os.environ.get(
+        "XIAOSHU_CURSOR_CLI_BIN", "/home/pallasting/.local/bin/cursor-agent"
+    )
+    cursor_cli_model: str = os.environ.get("XIAOSHU_CURSOR_CLI_MODEL", "auto")
+    cursor_cli_api_key_env: str = os.environ.get("XIAOSHU_CURSOR_CLI_API_KEY_ENV", "CURSOR_API_KEY")
+    cursor_cli_timeout_s: float = float(os.environ.get("XIAOSHU_CURSOR_CLI_TIMEOUT", "60.0"))
     # Local Qwen4-35B-A3B "deep brain" (llama-server on MI50, no key, loopback only)
     local_qwen4_api_url: str = os.environ.get(
         "XIAOSHU_LOCAL_QWEN4_URL", "http://127.0.0.1:18082/v1/chat/completions"

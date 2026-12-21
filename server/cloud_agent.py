@@ -32,7 +32,7 @@ from .household_store import HouseholdStore, memory_scope_for_member
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
-VALID_CLOUD_BACKENDS = ("auto", "local_qwen4", "codex_exec", "kilo_autofree", "grok_http")
+VALID_CLOUD_BACKENDS = ("auto", "local_qwen4", "codex_exec", "cursor_cli", "kilo_autofree", "grok_http")
 DEFAULT_CODEX_MODELS: tuple[str, ...] = (
     "gpt-6.3-astra",
     "gpt-6.2-astra",
@@ -84,6 +84,8 @@ def normalize_cloud_backend(raw: str | None) -> str:
         return "grok_http"
     if val in ("qwen4", "local", "local-qwen4"):
         return "local_qwen4"
+    if val in ("cursor", "cursor-agent", "cursor_agent", "cursor-cli"):
+        return "cursor_cli"
     if val in VALID_CLOUD_BACKENDS:
         return val
     return "codex_exec"
@@ -137,6 +139,8 @@ def allowed_github_repos(raw: str | None = None) -> set[str]:
 def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, dict[str, Any]]:
     """Return non-secret status metadata for all selectable deep/cloud backends."""
     codex_ok = Path(SETTINGS.codex_bin).exists()
+    cursor_bin_ok = Path(SETTINGS.cursor_cli_bin).exists()
+    cursor_key_ok = has_secret_env(SETTINGS.cursor_cli_api_key_env)
     grok_key_ok = has_secret_env(SETTINGS.grok_api_key_env)
     kilo_key_ok = has_secret_env(SETTINGS.kilo_api_key_env)
     codex_models = list_available_codex_models()
@@ -169,6 +173,16 @@ def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, 
             "reasoning_effort": SETTINGS.codex_reasoning_effort,
             "isolated_home": str(SETTINGS.codex_isolated_home),
             "note": "支持 GPT 全系列（含 gpt-6.3-astra / gpt-6.2-sol），已隔离 HOME 与全局 skills",
+        },
+        "cursor_cli": {
+            "id": "cursor_cli",
+            "label": f"Cursor CLI（无头只读 · {SETTINGS.cursor_cli_model}）",
+            "ready": cursor_bin_ok,
+            "model": SETTINGS.cursor_cli_model,
+            "bin": SETTINGS.cursor_cli_bin,
+            "key_env": SETTINGS.cursor_cli_api_key_env,
+            "key_configured": cursor_key_ok,
+            "note": "无头只读模式（-p --mode ask）；需先在终端执行 cursor-agent login 或在 machine.env 配置 CURSOR_API_KEY",
         },
         "kilo_autofree": {
             "id": "kilo_autofree",

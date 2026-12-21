@@ -363,6 +363,7 @@ def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
                 "auto",
                 "local_qwen4",
                 "codex_exec",
+                "cursor_cli",
                 "kilo_autofree",
                 "grok_http",
             }
@@ -471,3 +472,18 @@ def test_parent_controls_can_switch_codex_model_and_local_qwen4() -> None:
     finally:
         RUNTIME.controls.cloud_backend = orig_backend
         RUNTIME.controls.codex_model = orig_model
+
+
+def test_cursor_cli_backend_normalization_and_readonly_command() -> None:
+    from server.router import build_cursor_cli_command
+
+    assert normalize_cloud_backend("cursor_cli") == "cursor_cli"
+    assert normalize_cloud_backend("cursor") == "cursor_cli"
+    assert normalize_cloud_backend("cursor-agent") == "cursor_cli"
+
+    cmd_auto = build_cursor_cli_command("你好", cursor_bin="/usr/bin/cursor-agent", model="auto")
+    assert cmd_auto == ["/usr/bin/cursor-agent", "-p", "--mode", "ask", "--output-format", "text", "你好"]
+
+    cmd_model = build_cursor_cli_command("你好", cursor_bin="/usr/bin/cursor-agent", model="sonnet-4.5")
+    assert "--model" in cmd_model and "sonnet-4.5" in cmd_model
+    assert "--mode" in cmd_model and "ask" in cmd_model

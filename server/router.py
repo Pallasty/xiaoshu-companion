@@ -492,6 +492,28 @@ def build_codex_exec_command(
     return cmd
 
 
+def build_cursor_cli_command(
+    prompt: str,
+    *,
+    cursor_bin: str = SETTINGS.cursor_cli_bin,
+    model: str = SETTINGS.cursor_cli_model,
+) -> list[str]:
+    """Build a read-only headless `cursor-agent` invocation (`-p --mode ask`)."""
+    cmd = [
+        cursor_bin,
+        "-p",
+        "--mode",
+        "ask",
+        "--output-format",
+        "text",
+    ]
+    chosen = (model or "").strip()
+    if chosen and chosen.lower() != "auto":
+        cmd.extend(["--model", chosen])
+    cmd.append(prompt)
+    return cmd
+
+
 class CognitiveRouter:
     """Runs local MI50 fast path first, then escalates to `codex exec` (or HTTP) when needed."""
 
@@ -598,6 +620,8 @@ class CognitiveRouter:
             return await self._slow_reason_kilo_autofree(turn, reason, tool_executor=tool_executor)
         if selected == "grok_http":
             return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
+        if selected == "cursor_cli":
+            return await self._slow_reason_cursor_cli(session_id, turn, reason)
         if selected == "local_qwen4":
             decision = await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
             if decision.source == "fallback" and allow_cloud_fallback and Path(SETTINGS.codex_bin).exists():
@@ -925,6 +949,115 @@ class CognitiveRouter:
                 elapsed_ms=elapsed_ms,
                 source="fallback",
             )
+
+    async def _slow_reason_cursor_cli(
+        self,
+        session_id: str,
+        turn: TurnInput,
+        reason: str,
+    ) -> RouteDecision:
+        """Headless read-only `cursor-agent -p --mode ask` cloud backend."""
+        t0 = time.perf_counter()
+        if not Path(SETTINGS.cursor_cli_bin).exists():
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="Cursor CLI 还没有安装好，可以在家长面板切回本地 Qwen4 或 Codex 通道哦！",
+                card=None,
+                cloud_reason="missing_cursor_cli_bin",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+
+        history_lines = []
+        for item in turn.history[-6:]:
+            who = turn.member_name if item.get("role") == "user" else "小树"
+            history_lines.append(f"{who}：{item.get('content', '')}")
+        history_block = "\n".join(history_lines) if history_lines else "（新对话第一轮）"
+        role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+        mem_block = "\n".join(f"- {s}" for s in turn.memory_snippets[:6]) if turn.memory_snippets else "（暂无）"
+        brief_block = f"本地 2B 整理的上下文交接摘要：{turn.handoff_brief}\n" if turn.handoff_brief else ""
+        prompt = (
+            f"{CLOUD_SYSTEM_PROMPT}\n\n"
+            f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
+            f"{brief_block}"
+            f"相关长期记忆：\n{mem_block}\n"
+            f"近期对话：\n{history_block}\n\n"
+            f"本轮{turn.member_name}说：{turn.text}\n"
+            f"路由原因：{reason or '需要更完整清晰的讲解'}\n"
+            "请只输出 JSON 对象："
+        )
+
+        work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        child_env = dict(os.environ)
+        api_key = resolve_secret_env(SETTINGS.cursor_cli_api_key_env)
+        if api_key:
+            child_env["CURSOR_API_KEY"] = api_key
+
+        cmd = build_cursor_cli_command(
+            prompt,
+            cursor_bin=SETTINGS.cursor_cli_bin,
+            model=SETTINGS.cursor_cli_model,
+        )
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(work_dir),
+                env=child_env,
+            )
+            self._active_procs[session_id] = proc
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(),
+                timeout=SETTINGS.cursor_cli_timeout_s,
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            raw = stdout.decode("utf-8", errors="replace").strip()
+            err_txt = stderr.decode("utf-8", errors="replace").strip()
+            if proc.returncode != 0 and not raw:
+                if "Authentication required" in err_txt or "Not logged in" in err_txt:
+                    msg = "Cursor CLI 还没有登录哦，请爸爸妈妈在终端运行一次 cursor-agent login 或配置 CURSOR_API_KEY。"
+                    code = "cursor_cli_auth_required"
+                else:
+                    msg = "Cursor 云端小助手刚才没连上，我们换个简单方式一起聊吧！"
+                    code = f"cursor_cli_exit_{proc.returncode}"
+                logger.warning("cursor-agent exited %s: %s", proc.returncode, err_txt[:160])
+                return RouteDecision(
+                    route="cloud",
+                    emotion="gentle",
+                    reply=msg,
+                    card=None,
+                    cloud_reason=code,
+                    elapsed_ms=elapsed_ms,
+                    source="fallback",
+                )
+            return parse_cloud_decision(
+                raw,
+                elapsed_ms,
+                source="cursor_cli",
+                reported_model=SETTINGS.cursor_cli_model or "cursor-auto",
+            )
+        except asyncio.CancelledError:
+            await self.cancel_session_slow_path(session_id)
+            raise
+        except asyncio.TimeoutError:
+            await self.cancel_session_slow_path(session_id)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return RouteDecision(
+                route="cloud",
+                emotion="gentle",
+                reply="这个问题想得太久啦，小树先陪你聊点别的吧！",
+                card=None,
+                cloud_reason="cursor_cli_timeout",
+                elapsed_ms=elapsed_ms,
+                source="fallback",
+            )
+        finally:
+            self._active_procs.pop(session_id, None)
 
     async def _slow_reason_grok_http(
         self,
