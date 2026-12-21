@@ -124,6 +124,7 @@
   } catch (_) {}
   let membersCache = [];
   let currentUiProfile = "parent_pro";
+  let startingRecording = false;
   let recordingHoldMode = false;
   let holdPointerActive = false;
   let selectedVoiceprintMemberId = activeMemberId;
@@ -1338,15 +1339,16 @@
   }
 
   async function startRecording(opts = {}) {
-    if (recording) return;
+    if (recording || startingRecording) return;
+    startingRecording = true;
     const holdMode = Boolean(opts && opts.holdMode);
     recordingHoldMode = holdMode;
     unlockPlaybackAudio();
     stopPlayback();
-    sendJson({ type: "interrupt" });
 
+    let stream = null;
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -1355,28 +1357,53 @@
         },
       });
     } catch (err) {
+      startingRecording = false;
       recordingHoldMode = false;
+      setVisualState("idle", "gentle");
       botBubble.textContent = "请允许使用麦克风，或者点右上角齿轮用文字测试哦。";
+      if (metaLine) metaLine.textContent = `麦克风启动失败：${(err && err.message) || err || "未知错误"}`;
       return;
     }
 
     if (holdMode && !holdPointerActive) {
-      try { mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-      mediaStream = null;
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      startingRecording = false;
       recordingHoldMode = false;
+      setVisualState("idle", "happy");
+      stateLabel.textContent = "请按住绿色按钮说话，说完再松手哦！";
       return;
     }
 
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    inputSampleRate = audioCtx.sampleRate;
-    sourceNode = audioCtx.createMediaStreamSource(mediaStream);
-    procNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    try {
+      mediaStream = stream;
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      inputSampleRate = audioCtx.sampleRate;
+      sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+      procNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    } catch (err) {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      try { audioCtx && audioCtx.close(); } catch (_) {}
+      mediaStream = null;
+      audioCtx = null;
+      sourceNode = null;
+      procNode = null;
+      startingRecording = false;
+      recordingHoldMode = false;
+      setVisualState("idle", "gentle");
+      if (metaLine) metaLine.textContent = `录音初始化失败：${(err && err.message) || err || "未知错误"}`;
+      return;
+    }
 
     pcmChunks = [];
     speechDetected = false;
     silenceMs = 0;
     recordMs = 0;
     recording = true;
+    startingRecording = false;
+    sendJson({ type: "interrupt" });
 
     // Stage 2: on-demand speech-start frame capture when camera is actively open
     speechStartFrame = null;
@@ -1429,8 +1456,13 @@
   }
 
   function stopRecording(sendAudio) {
-    if (!recording) return;
+    if (!recording) {
+      startingRecording = false;
+      recordingHoldMode = false;
+      return;
+    }
     recording = false;
+    startingRecording = false;
     recordingHoldMode = false;
     stopPartialAsrLoop();
     vuFill.style.width = "0%";
@@ -1452,7 +1484,15 @@
     mediaStream = null;
     audioCtx = null;
 
-    if (!sendAudio || pcmChunks.length === 0) return;
+    if (!sendAudio || pcmChunks.length === 0) {
+      setVisualState("idle", "happy");
+      if (sendAudio && pcmChunks.length === 0) {
+        stateLabel.textContent = currentUiProfile === "hold_to_talk"
+          ? "时间太短啦，请按住多说一句再松手哦"
+          : "没有录到声音，再试一次吧！";
+      }
+      return;
+    }
 
     let totalLen = 0;
     pcmChunks.forEach((c) => { totalLen += c.length; });
@@ -2086,7 +2126,9 @@
   }
 
   if (holdTalkBtn) {
+    holdTalkBtn.addEventListener("contextmenu", (ev) => ev.preventDefault());
     holdTalkBtn.addEventListener("pointerdown", (ev) => {
+      if (ev.button && ev.button !== 0) return;
       ev.preventDefault();
       holdPointerActive = true;
       try { holdTalkBtn.setPointerCapture(ev.pointerId); } catch (_) {}
@@ -2094,15 +2136,21 @@
       startRecording({ holdMode: true });
     });
     const releaseHold = (ev) => {
-      if (!holdPointerActive) return;
+      if (!holdPointerActive && !recordingHoldMode) return;
       holdPointerActive = false;
-      try { holdTalkBtn.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (ev && ev.pointerId !== undefined) {
+        try { holdTalkBtn.releasePointerCapture(ev.pointerId); } catch (_) {}
+      }
       if (recording) {
         stopRecording(true);
       }
     };
     holdTalkBtn.addEventListener("pointerup", releaseHold);
     holdTalkBtn.addEventListener("pointercancel", releaseHold);
+    holdTalkBtn.addEventListener("lostpointercapture", releaseHold);
+    window.addEventListener("pointerup", releaseHold);
+    window.addEventListener("pointercancel", releaseHold);
+    window.addEventListener("blur", releaseHold);
   }
 
   if (quickPhotoBtn && quickPhotoInput) {
