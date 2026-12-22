@@ -2103,7 +2103,21 @@ async def _handle_turn(
                     source="intent_rule",
                 )
         else:
-            fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
+            if SETTINGS.fast_2b_enabled:
+                fast_decision: RouteDecision = await RUNTIME.router.fast_decide(turn_in)
+            else:
+                # Direct Qwen4-35B mode (2B retired): 0ms local route directly to Qwen4 or desktop CLI
+                fast_decision = RouteDecision(
+                    route="cloud",
+                    emotion="thinking",
+                    reply="",
+                    card=None,
+                    cloud_reason="direct_qwen4",
+                    elapsed_ms=0,
+                    source="direct_qwen4",
+                    target_tier="local_qwen4",
+                    handoff_brief="",
+                )
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if session.turn_seq != turn_id:
             return
@@ -2145,7 +2159,7 @@ async def _handle_turn(
                 or _explicit_video_or_search_cue
                 or _admin_desktop_cli_cue
             )
-            and fast_decision.route == "local"
+            and (fast_decision.route == "local" or fast_decision.source == "direct_qwen4")
             and (
                 force_deep
                 or bool(override_backend)
@@ -2156,13 +2170,24 @@ async def _handle_turn(
             )
             and not frames
         ):
+            _need_bridge_text = (
+                fast_decision.route == "local"
+                or _admin_desktop_cli_cue
+                or _explicit_video_or_search_cue
+                or force_deep
+                or bool(override_backend)
+            )
             fast_decision = RouteDecision(
                 route="cloud",
                 emotion="thinking",
                 reply=(
-                    "好的，我来帮你检查电脑端工作目录和权限，稍等一下！"
-                    if _admin_desktop_cli_cue
-                    else ("好的，小树帮你搜一下视频资料并认真整理，马上告诉你哦！" if _explicit_video_or_search_cue else "好的，小树认真整理一下，马上详细告诉你哦！")
+                    (
+                        "好的，我来帮你检查电脑端工作目录和权限，稍等一下！"
+                        if _admin_desktop_cli_cue
+                        else ("好的，小树帮你搜一下视频资料并认真整理，马上告诉你哦！" if _explicit_video_or_search_cue else "好的，小树认真整理一下，马上详细告诉你哦！")
+                    )
+                    if _need_bridge_text
+                    else ""
                 ),
                 card=None,
                 cloud_reason=(
@@ -2369,20 +2394,28 @@ async def _handle_turn(
             slow_task = _spawn_slow_task()
 
         try:
-            await _send_json(
-                ws,
-                {
-                    "type": "assistant_text",
-                    "text": fast_decision.reply,
-                    "route": "cloud",
-                    "phase": "bridge",
-                    "emotion": "thinking",
-                    "card": None,
-                    "elapsed_ms": fast_decision.elapsed_ms,
-                    "turn_id": turn_id,
-                },
-            )
-            await _stream_tts_reply(ws, session, turn_id, fast_decision.reply, "thinking")
+            bridge_text = (fast_decision.reply or "").strip()
+            if not bridge_text and (should_prefetch_links or plan.backend in ("codex_exec", "cursor_cli")):
+                bridge_text = (
+                    "好的，我来帮你检查电脑端工作目录和权限，稍等一下！"
+                    if plan.backend in ("codex_exec", "cursor_cli")
+                    else "好的，小树帮你搜一下资料并认真整理，马上告诉你哦！"
+                )
+            if bridge_text:
+                await _send_json(
+                    ws,
+                    {
+                        "type": "assistant_text",
+                        "text": bridge_text,
+                        "route": "cloud",
+                        "phase": "bridge",
+                        "emotion": "thinking",
+                        "card": None,
+                        "elapsed_ms": fast_decision.elapsed_ms,
+                        "turn_id": turn_id,
+                    },
+                )
+                await _stream_tts_reply(ws, session, turn_id, bridge_text, "thinking")
             if session.turn_seq != turn_id:
                 if prefetch_task is not None and not prefetch_task.done():
                     prefetch_task.cancel()

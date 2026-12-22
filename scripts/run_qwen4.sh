@@ -6,7 +6,7 @@ exec /4TNVMe3/xiaoshu-companion-runtime/src/llama.cpp/build-vulkan/bin/llama-ser
   --mmproj /4TNVMe3/xiaoshu-companion-runtime/models/qwen4-gsq-rco/mmproj-Qwen4-35B-A3B-BF16.gguf \
   --device Vulkan1 \
   -ngl 99 \
-  --n-cpu-moe 14 \
+  --n-cpu-moe 3 \
   -ot per_layer_token_embd=CPU \
   --load-mode none \
   -t 16 \

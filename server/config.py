@@ -25,7 +25,10 @@ class Settings:
         )
     )
 
-    # Local fast LLM (MI50 Vulkan llama-server)
+    # Local fast LLM (MI50 Vulkan llama-server); disabled by default so Qwen4-35B gets full MI50 VRAM
+    fast_2b_enabled: bool = (
+        os.environ.get("XIAOSHU_FAST_2B_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+    )
     fast_llm_url: str = os.environ.get(
         "XIAOSHU_FAST_LLM_URL",
         "http://127.0.0.1:18081/v1/chat/completions",
