@@ -104,6 +104,17 @@
   const cursorExecModeSelect = document.getElementById("cursorExecModeSelect");
   const agentWorkspaceSelect = document.getElementById("agentWorkspaceSelect");
   const ttsEngineModeSelect = document.getElementById("ttsEngineModeSelect");
+  const advTargetMemberSelect = document.getElementById("advTargetMemberSelect");
+  const advMemberPolicyHint = document.getElementById("advMemberPolicyHint");
+  const advMemberBackendSelect = document.getElementById("advMemberBackendSelect");
+  const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
+  const advMemberBudgetInput = document.getElementById("advMemberBudgetInput");
+  const advMemberVisionCheck = document.getElementById("advMemberVisionCheck");
+  const advMemberLookupCheck = document.getElementById("advMemberLookupCheck");
+  const advDesktopCliSection = document.getElementById("advDesktopCliSection");
+  const advDesktopCliNote = document.getElementById("advDesktopCliNote");
+  let memberAdvancedPoliciesCache = {};
+  let advSelectedMemberId = "";
   const codexTrustMcpCheck = document.getElementById("codexTrustMcpCheck");
   const cursorApproveMcpsCheck = document.getElementById("cursorApproveMcpsCheck");
   const changePasscodeForm = document.getElementById("changePasscodeForm");
@@ -872,6 +883,165 @@
     scrollBottomBtn.addEventListener("click", () => scrollFeedToBottom(true));
   }
 
+  function parseEmbeddableVideo(lk) {
+    if (!lk || !lk.url) return null;
+    if (lk.embed_url && (lk.embed_url.startsWith("https://player.bilibili.com/") || lk.embed_url.startsWith("https://www.youtube-nocookie.com/embed/"))) {
+      return { embedUrl: lk.embed_url, thumb: lk.thumb || "" };
+    }
+    const url = String(lk.url || "");
+    const mBili = url.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{6,20})/i);
+    if (mBili) {
+      return {
+        embedUrl: `https://player.bilibili.com/player.html?bvid=${mBili[1]}&page=1&high_quality=1&danmaku=0`,
+        thumb: lk.thumb || "",
+      };
+    }
+    const mYt = url.match(/(?:youtube\.com\/watch\?[^#]*\bv=|youtu\.be\/|youtube\.com\/shorts\/)([0-9A-Za-z_-]{11})/i);
+    if (mYt) {
+      return {
+        embedUrl: `https://www.youtube-nocookie.com/embed/${mYt[1]}`,
+        thumb: lk.thumb || `https://i.ytimg.com/vi/${mYt[1]}/hqdefault.jpg`,
+      };
+    }
+    return null;
+  }
+
+  function buildResourceLinkItem(lk) {
+    const isVideo = lk.kind === "video";
+    const isOverseas = lk.region === "overseas";
+    const embedInfo = isVideo ? parseEmbeddableVideo(lk) : null;
+
+    if (embedInfo) {
+      const wrap = document.createElement("div");
+      wrap.className = "inline-video-card";
+
+      const previewRow = document.createElement("div");
+      previewRow.className = "inline-video-preview-row";
+
+      const thumbBtn = document.createElement("button");
+      thumbBtn.type = "button";
+      thumbBtn.className = "inline-video-thumb-btn";
+      thumbBtn.title = "点击在聊天区内直接播放";
+      if (embedInfo.thumb) {
+        const img = document.createElement("img");
+        img.src = embedInfo.thumb;
+        img.alt = lk.title || "视频封面";
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => img.remove();
+        thumbBtn.appendChild(img);
+      }
+      const playOverlay = document.createElement("span");
+      playOverlay.className = "inline-video-play-icon";
+      playOverlay.textContent = "▶";
+      thumbBtn.appendChild(playOverlay);
+
+      const info = document.createElement("div");
+      info.className = "inline-video-info";
+
+      const badge = document.createElement("span");
+      badge.className = `card-link-badge video${isOverseas ? " overseas" : ""}`;
+      badge.textContent = `${isOverseas ? "🌍" : "📺"} ${lk.site || "推荐视频"} · 可就地播放`;
+      info.appendChild(badge);
+
+      const titleEl = document.createElement("div");
+      titleEl.className = "card-link-title";
+      titleEl.textContent = lk.title || lk.url;
+      info.appendChild(titleEl);
+
+      if (lk.meta || isOverseas) {
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-link-meta";
+        metaEl.textContent = lk.meta || "海外站点 · 需网络工具";
+        info.appendChild(metaEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "inline-video-actions";
+
+      const togglePlayBtn = document.createElement("button");
+      togglePlayBtn.type = "button";
+      togglePlayBtn.className = "mini-btn inline-video-toggle-btn";
+      togglePlayBtn.textContent = "▶ 就地播放";
+
+      const extLink = document.createElement("a");
+      extLink.className = "mini-btn inline-video-ext-btn";
+      extLink.href = lk.url;
+      extLink.target = "_blank";
+      extLink.rel = "noopener noreferrer";
+      extLink.textContent = "↗ 原站打开";
+
+      actions.appendChild(togglePlayBtn);
+      actions.appendChild(extLink);
+      info.appendChild(actions);
+
+      previewRow.appendChild(thumbBtn);
+      previewRow.appendChild(info);
+      wrap.appendChild(previewRow);
+
+      const playerSlot = document.createElement("div");
+      playerSlot.className = "inline-video-player-slot hidden";
+      wrap.appendChild(playerSlot);
+
+      const togglePlayer = () => {
+        const open = !playerSlot.classList.contains("hidden");
+        if (open) {
+          playerSlot.innerHTML = "";
+          playerSlot.classList.add("hidden");
+          togglePlayBtn.textContent = "▶ 就地播放";
+          return;
+        }
+        const iframe = document.createElement("iframe");
+        const sep = embedInfo.embedUrl.includes("?") ? "&" : "?";
+        iframe.src = `${embedInfo.embedUrl}${sep}autoplay=1`;
+        iframe.className = "inline-video-iframe";
+        iframe.allow = "autoplay; fullscreen; picture-in-picture";
+        iframe.allowFullscreen = true;
+        iframe.referrerPolicy = "no-referrer";
+        iframe.loading = "lazy";
+        playerSlot.innerHTML = "";
+        playerSlot.appendChild(iframe);
+        playerSlot.classList.remove("hidden");
+        togglePlayBtn.textContent = "✕ 收起播放";
+        scrollFeedToBottom(false);
+      };
+
+      thumbBtn.addEventListener("click", togglePlayer);
+      togglePlayBtn.addEventListener("click", togglePlayer);
+      return wrap;
+    }
+
+    const a = document.createElement("a");
+    a.className = "card-link-item";
+    a.href = lk.url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    const badge = document.createElement("span");
+    badge.className = `card-link-badge${isVideo ? " video" : ""}${isOverseas ? " overseas" : ""}`;
+    const icon = isOverseas ? "🌍" : (isVideo ? "📺" : "🔗");
+    badge.textContent = `${icon} ${lk.site || (isVideo ? "推荐视频" : "推荐阅读")}`;
+    const body = document.createElement("span");
+    body.className = "card-link-body";
+    const titleEl = document.createElement("span");
+    titleEl.className = "card-link-title";
+    titleEl.textContent = lk.title || lk.url;
+    body.appendChild(titleEl);
+    if (lk.meta || isOverseas) {
+      const metaEl = document.createElement("span");
+      metaEl.className = "card-link-meta";
+      metaEl.textContent = lk.meta || "海外站点 · 需网络工具";
+      body.appendChild(metaEl);
+    }
+    const arrowEl = document.createElement("span");
+    arrowEl.className = "card-link-arrow";
+    arrowEl.setAttribute("aria-hidden", "true");
+    arrowEl.textContent = "↗";
+    a.appendChild(badge);
+    a.appendChild(body);
+    a.appendChild(arrowEl);
+    return a;
+  }
+
   function renderCard(card) {
     const hasLinks = card && Array.isArray(card.links) && card.links.length > 0;
     const hasPoints = card && Array.isArray(card.points) && card.points.length > 0;
@@ -899,37 +1069,7 @@
       );
       if (validLinks.length > 0) {
         validLinks.forEach((lk) => {
-          const a = document.createElement("a");
-          a.className = "card-link-item";
-          a.href = lk.url;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          const isVideo = lk.kind === "video";
-          const isOverseas = lk.region === "overseas";
-          const badge = document.createElement("span");
-          badge.className = `card-link-badge${isVideo ? " video" : ""}${isOverseas ? " overseas" : ""}`;
-          const icon = isOverseas ? "🌍" : (isVideo ? "📺" : "🔗");
-          badge.textContent = `${icon} ${lk.site || (isVideo ? "推荐视频" : "推荐阅读")}`;
-          const body = document.createElement("span");
-          body.className = "card-link-body";
-          const titleEl = document.createElement("span");
-          titleEl.className = "card-link-title";
-          titleEl.textContent = lk.title || lk.url;
-          body.appendChild(titleEl);
-          if (lk.meta || isOverseas) {
-            const metaEl = document.createElement("span");
-            metaEl.className = "card-link-meta";
-            metaEl.textContent = lk.meta || "海外站点 · 需网络工具";
-            body.appendChild(metaEl);
-          }
-          const arrowEl = document.createElement("span");
-          arrowEl.className = "card-link-arrow";
-          arrowEl.setAttribute("aria-hidden", "true");
-          arrowEl.textContent = "↗";
-          a.appendChild(badge);
-          a.appendChild(body);
-          a.appendChild(arrowEl);
-          cardLinks.appendChild(a);
+          cardLinks.appendChild(buildResourceLinkItem(lk));
         });
         cardLinks.classList.remove("hidden");
       } else {
@@ -1747,7 +1887,135 @@
       advancedUnlockStatusLine.textContent = viaLabel || "已通过验证";
     }
     if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
+    loadMemberAdvancedPolicies();
   }
+
+  function populateAdvMemberSelector() {
+    if (!advTargetMemberSelect) return;
+    const prev = advSelectedMemberId || activeMemberId;
+    advTargetMemberSelect.innerHTML = "";
+    membersCache.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.member_id;
+      const roleLabel = isAdminMemberObj(m) ? "管理员" : (m.role === "parent" ? "家长" : (m.role === "child" ? "儿童" : "访客"));
+      opt.textContent = `${m.display_name || m.member_id}（${roleLabel}）`;
+      advTargetMemberSelect.appendChild(opt);
+    });
+    const exists = membersCache.some((m) => m.member_id === prev);
+    advSelectedMemberId = exists ? prev : (membersCache[0] ? membersCache[0].member_id : activeMemberId);
+    if (advSelectedMemberId) advTargetMemberSelect.value = advSelectedMemberId;
+  }
+
+  function renderSelectedMemberAdvancedPolicy() {
+    const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : activeMemberId);
+    const p = memberAdvancedPoliciesCache[mid];
+    const memberObj = membersCache.find((m) => m.member_id === mid) || null;
+    const isAdminTarget = p ? Boolean(p.is_admin) : isAdminMemberObj(memberObj);
+    if (!p) return;
+
+    if (advMemberBackendSelect) {
+      Array.from(advMemberBackendSelect.options).forEach((o) => {
+        if (o.dataset && o.dataset.adminOnly === "1") {
+          o.disabled = !isAdminTarget;
+        }
+      });
+      const hasOpt = Array.from(advMemberBackendSelect.options).some((o) => o.value === p.cloud_backend && !o.disabled);
+      advMemberBackendSelect.value = hasOpt ? p.cloud_backend : (isAdminTarget ? "auto" : "local_qwen4");
+    }
+    if (advMemberTtsSelect) {
+      const hasTts = Array.from(advMemberTtsSelect.options).some((o) => o.value === p.tts_engine_mode);
+      advMemberTtsSelect.value = hasTts ? p.tts_engine_mode : "auto";
+    }
+    if (advMemberBudgetInput) advMemberBudgetInput.value = String(p.cloud_turn_budget ?? 40);
+    if (advMemberVisionCheck) advMemberVisionCheck.checked = Boolean(p.vision_cloud_consent);
+    if (advMemberLookupCheck) advMemberLookupCheck.checked = Boolean(p.cloud_lookup_enabled);
+
+    if (advDesktopCliSection) {
+      advDesktopCliSection.classList.toggle("is-locked-non-admin", !isAdminTarget);
+      [codexSandboxSelect, cursorExecModeSelect, agentWorkspaceSelect, codexTrustMcpCheck, cursorApproveMcpsCheck].forEach((el) => {
+        if (el) el.disabled = !isAdminTarget;
+      });
+    }
+    if (advDesktopCliNote) {
+      advDesktopCliNote.textContent = isAdminTarget
+        ? `当前正编辑管理员【${memberObj ? memberObj.display_name : mid}】的电脑端执行与 MCP 权限`
+        : `【${memberObj ? memberObj.display_name : mid}】非管理员，后端强制锁定只读无 MCP，无法触发电脑端命令`;
+    }
+    if (isAdminTarget) {
+      if (codexSandboxSelect && p.codex_sandbox_mode) codexSandboxSelect.value = p.codex_sandbox_mode;
+      if (codexTrustMcpCheck) codexTrustMcpCheck.checked = Boolean(p.codex_trust_mcp);
+      if (cursorExecModeSelect && p.cursor_exec_mode) cursorExecModeSelect.value = p.cursor_exec_mode;
+      if (cursorApproveMcpsCheck) cursorApproveMcpsCheck.checked = Boolean(p.cursor_approve_mcps);
+      if (agentWorkspaceSelect && p.agent_workspace_dir) {
+        const hasWs = Array.from(agentWorkspaceSelect.options).some((o) => o.value === p.agent_workspace_dir);
+        if (hasWs) agentWorkspaceSelect.value = p.agent_workspace_dir;
+      }
+    }
+    if (advMemberPolicyHint) {
+      const mName = memberObj ? memberObj.display_name : mid;
+      advMemberPolicyHint.textContent = `当前正在编辑【${mName}】的独立策略 · 实际生效后端=${p.resolved_cloud_backend} · 实际 TTS=${p.resolved_tts_engine_mode}`;
+    }
+  }
+
+  async function loadMemberAdvancedPolicies() {
+    populateAdvMemberSelector();
+    try {
+      const resp = await fetch("/api/parent/advanced/member_policies");
+      const data = await resp.json();
+      if (data && data.ok && data.policies) {
+        memberAdvancedPoliciesCache = data.policies;
+        renderSelectedMemberAdvancedPolicy();
+      }
+    } catch (_) {}
+  }
+
+  async function saveSelectedMemberAdvancedPolicy() {
+    const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : "");
+    if (!mid || !advancedUnlockToken) return;
+    const memberObj = membersCache.find((m) => m.member_id === mid) || null;
+    const isAdminTarget = isAdminMemberObj(memberObj);
+    const body = {
+      advanced_token: advancedUnlockToken,
+      cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
+      tts_engine_mode: advMemberTtsSelect ? advMemberTtsSelect.value : "auto",
+      cloud_turn_budget: advMemberBudgetInput ? Number(advMemberBudgetInput.value || 40) : 40,
+      vision_cloud_consent: advMemberVisionCheck ? advMemberVisionCheck.checked : false,
+      cloud_lookup_enabled: advMemberLookupCheck ? advMemberLookupCheck.checked : true,
+    };
+    if (isAdminTarget) {
+      body.codex_sandbox_mode = codexSandboxSelect ? codexSandboxSelect.value : "read-only";
+      body.codex_trust_mcp = codexTrustMcpCheck ? codexTrustMcpCheck.checked : false;
+      body.cursor_exec_mode = cursorExecModeSelect ? cursorExecModeSelect.value : "ask";
+      body.cursor_approve_mcps = cursorApproveMcpsCheck ? cursorApproveMcpsCheck.checked : false;
+      body.agent_workspace_dir = agentWorkspaceSelect ? agentWorkspaceSelect.value : "";
+    }
+    try {
+      const resp = await fetch(`/api/parent/advanced/member_policies/${encodeURIComponent(mid)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Advanced-Token": advancedUnlockToken },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json();
+      if (data && data.ok && data.policy) {
+        memberAdvancedPoliciesCache[mid] = data.policy;
+        renderSelectedMemberAdvancedPolicy();
+        if (metaLine) metaLine.textContent = `已保存【${memberObj ? memberObj.display_name : mid}】的独立高级配置`;
+      } else if (resp.status === 403) {
+        lockAdvancedConfig(false);
+        if (metaLine) metaLine.textContent = "高级配置锁已过期，请重新解锁";
+      }
+    } catch (_) {}
+  }
+
+  if (advTargetMemberSelect) {
+    advTargetMemberSelect.addEventListener("change", () => {
+      advSelectedMemberId = advTargetMemberSelect.value;
+      renderSelectedMemberAdvancedPolicy();
+    });
+  }
+  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck].forEach((el) => {
+    if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
+  });
 
   function syncAdvancedGateVisibility() {
     const active = membersCache.find((m) => m.member_id === activeMemberId) || null;
@@ -2239,6 +2507,17 @@
               auditDiv.className = "exec-audit-badge";
               auditDiv.textContent = msg.exec_audit;
               botBubble.appendChild(auditDiv);
+            }
+            if (msg.card && Array.isArray(msg.card.links) && msg.card.links.length > 0) {
+              const validInline = msg.card.links.filter(
+                (lk) => lk && typeof lk.url === "string" && (lk.url.startsWith("https://") || lk.url.startsWith("http://"))
+              );
+              if (validInline.length > 0) {
+                const inlineBox = document.createElement("div");
+                inlineBox.className = "bubble-inline-links";
+                validInline.forEach((lk) => inlineBox.appendChild(buildResourceLinkItem(lk)));
+                botBubble.appendChild(inlineBox);
+              }
             }
             liveTurnMeta.botText = currentReply.fullText;
             liveTurnMeta.rating = 0;
@@ -3455,6 +3734,7 @@
       agent_workspace_dir: agentWorkspaceSelect ? agentWorkspaceSelect.value : "",
       tts_engine_mode: ttsEngineModeSelect ? ttsEngineModeSelect.value : "kokoro",
     });
+    saveSelectedMemberAdvancedPolicy();
   }
   [codexSandboxSelect, codexTrustMcpCheck, cursorExecModeSelect, cursorApproveMcpsCheck, agentWorkspaceSelect, ttsEngineModeSelect].forEach((el) => {
     if (el) el.addEventListener("change", sendAdvancedCliControls);

@@ -413,13 +413,59 @@
           </div>
           <div class="advanced-config-panel hidden" id="advancedConfigPanel">
             <div class="advanced-panel-banner">
-              <span>🔓 <strong>高级配置已解锁</strong> · 所有有风险的电脑端执行、MCP、设备与数据操作均受此锁保护（15 分钟自动重锁）</span>
+              <span>🔓 <strong>高级配置已解锁</strong> · 成员策略按人隔离，高危操作受密码/声纹锁保护（15 分钟自动重锁）</span>
               <span class="meta-line" id="advancedUnlockStatusLine">已通过验证</span>
             </div>
-            <div class="advanced-section">
+            <div class="advanced-section advanced-member-scope-bar">
               <div class="ai-prefs-header">
-                <strong>🤖 电脑端 Agent 执行权限与 MCP / 插件开关（高风险 · 仅 Cedric/爸爸提问生效）</strong>
-                <span class="meta-line">孩子与其他家庭成员在后端强制锁定只读无 MCP，无法触发电脑端命令</span>
+                <strong>🎯 按成员独立配置高级策略（每位家人互不影响）</strong>
+                <span class="meta-line" id="advMemberPolicyHint">切换上方成员即可分别定制后端、语音引擎与权限</span>
+              </div>
+              <div class="cli-params-grid">
+                <label class="cli-param-field">
+                  <span>正在配置的目标成员</span>
+                  <select id="advTargetMemberSelect"></select>
+                </label>
+                <label class="cli-param-field">
+                  <span>专属深脑推理后端 <em class="param-desc">（儿童/非管理员后端锁定无法走桌面 CLI）</em></span>
+                  <select id="advMemberBackendSelect">
+                    <option value="auto">跟随全局设置</option>
+                    <option value="local_qwen4">本地 Qwen4-35B（MI50 离线零费用）</option>
+                    <option value="kilo_autofree">云端 Kilo Free（轻快云端）</option>
+                    <option value="grok_http">云端 Grok（深度回答）</option>
+                    <option value="codex_exec" data-admin-only="1">电脑端 Codex Exec Agent（仅管理员）</option>
+                    <option value="cursor_cli" data-admin-only="1">电脑端 Cursor CLI Agent（仅管理员）</option>
+                  </select>
+                </label>
+                <label class="cli-param-field">
+                  <span>专属语音合成引擎（TTS）<em class="param-desc">（OmniVoice 走 MI50，失败自动回退 Kokoro）</em></span>
+                  <select id="advMemberTtsSelect">
+                    <option value="auto">跟随全局默认</option>
+                    <option value="kokoro">Kokoro（CPU 低延迟）</option>
+                    <option value="dual_story">双轨模式（日常 Kokoro + 讲故事 OmniVoice）</option>
+                    <option value="omnivoice">OmniVoice（MI50 高表现力）</option>
+                  </select>
+                </label>
+                <label class="cli-param-field">
+                  <span>每日云端深度问答额度 <em class="param-desc">（超额自动降级本地 Qwen4）</em></span>
+                  <input type="number" id="advMemberBudgetInput" min="0" max="500" step="5" value="40" />
+                </label>
+              </div>
+              <div class="drawer-row" style="margin-top:8px;">
+                <label class="mode-check">
+                  <input type="checkbox" id="advMemberVisionCheck" />
+                  允许该成员阶段2画面发云端
+                </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="advMemberLookupCheck" checked />
+                  允许该成员外部多轮联网查证
+                </label>
+              </div>
+            </div>
+            <div class="advanced-section" id="advDesktopCliSection">
+              <div class="ai-prefs-header">
+                <strong>🤖 电脑端 Agent 执行权限与 MCP / 插件开关（仅管理员成员可配）</strong>
+                <span class="meta-line" id="advDesktopCliNote">孩子与其他家庭成员在后端强制锁定只读无 MCP，无法触发电脑端命令</span>
               </div>
               <div class="cli-params-grid">
                 <label class="cli-param-field">
@@ -448,7 +494,7 @@
                   </select>
                 </label>
                 <label class="cli-param-field">
-                  <span>语音合成引擎（TTS）<em class="param-desc">（OmniVoice 走 MI50，失败自动回退 Kokoro）</em></span>
+                  <span>全局默认语音合成引擎 <em class="param-desc">（成员选“跟随全局默认”时生效）</em></span>
                   <select id="ttsEngineModeSelect">
                     <option value="kokoro">Kokoro（CPU 低延迟，默认）</option>
                     <option value="dual_story">双轨模式（日常 Kokoro + 讲故事 OmniVoice）</option>

@@ -43,16 +43,22 @@ def test_elevated_cli_command_builders(tmp_path: Path):
     assert "--trust" not in cmd_ro
 
     # Elevated workspace-write + MCP + workspace dir
+    # Codex CLI: --approve-for-me implies workspace-write and is mutually exclusive with --sandbox.
     cmd_rw = build_codex_exec_command(
         out_file,
         sandbox_mode="workspace-write",
         trust_mcp=True,
         workspace_dir=str(ws),
     )
-    assert cmd_rw[cmd_rw.index("--sandbox") + 1] == "workspace-write"
+    assert "--sandbox" not in cmd_rw
     assert "--approve-for-me" in cmd_rw
     assert "--trust" in cmd_rw
     assert "-C" in cmd_rw and cmd_rw[cmd_rw.index("-C") + 1] == str(ws)
+
+    # Elevated danger-full-access uses --sandbox danger-full-access without --approve-for-me
+    cmd_full = build_codex_exec_command(out_file, sandbox_mode="danger-full-access")
+    assert cmd_full[cmd_full.index("--sandbox") + 1] == "danger-full-access"
+    assert "--approve-for-me" not in cmd_full
 
     # Default read-only Cursor CLI
     cur_ro = build_cursor_cli_command("hello")

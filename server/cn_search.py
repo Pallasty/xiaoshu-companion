@@ -321,6 +321,44 @@ def infer_site_and_kind(url: str, default_kind: str = "article") -> tuple[str, s
     return host.replace("www.", "")[:24] or "网页", default_kind
 
 
+_BILI_BVID_RE = re.compile(r"bilibili\.com/video/(BV[0-9A-Za-z]{6,20})", re.IGNORECASE)
+_YT_ID_RE = re.compile(
+    r"(?:youtube\.com/watch\?[^#]*\bv=|youtu\.be/|youtube\.com/shorts/)([0-9A-Za-z_-]{11})",
+    re.IGNORECASE,
+)
+
+
+def extract_video_embed_info(url: str) -> tuple[str, str]:
+    """Return (embed_url, fallback_thumb_url) for iframe-embeddable videos (Bilibili / YouTube)."""
+    raw = str(url or "").strip()
+    m_bili = _BILI_BVID_RE.search(raw)
+    if m_bili:
+        bvid = m_bili.group(1)
+        return (
+            f"https://player.bilibili.com/player.html?bvid={bvid}&page=1&high_quality=1&danmaku=0",
+            "",
+        )
+    m_yt = _YT_ID_RE.search(raw)
+    if m_yt:
+        vid = m_yt.group(1)
+        return (
+            f"https://www.youtube-nocookie.com/embed/{vid}",
+            f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+        )
+    return "", ""
+
+
+def _sanitize_thumb_url(raw_thumb: str) -> str:
+    s = str(raw_thumb or "").strip()
+    if s.startswith("//"):
+        s = "https:" + s
+    elif s.startswith("http://"):
+        s = "https://" + s[len("http://"):]
+    if not s.startswith("https://") or len(s) > 400:
+        return ""
+    return s
+
+
 def filter_card_links(
     raw_links: Any,
     *,
@@ -377,16 +415,22 @@ def filter_card_links(
         if region == "overseas" and "网络工具" not in meta:
             meta = f"需网络工具 · {meta}" if meta else "海外站点 · 需网络工具"
 
-        out.append(
-            {
-                "title": title,
-                "url": url,
-                "site": site,
-                "kind": kind,
-                "meta": meta[:36],
-                "region": region,
-            }
-        )
+        embed_url, fallback_thumb = extract_video_embed_info(url)
+        thumb = _sanitize_thumb_url(str(item.get("thumb") or "")) or fallback_thumb
+
+        entry: dict[str, str] = {
+            "title": title,
+            "url": url,
+            "site": site,
+            "kind": kind,
+            "meta": meta[:36],
+            "region": region,
+        }
+        if thumb:
+            entry["thumb"] = thumb
+        if embed_url:
+            entry["embed_url"] = embed_url
+        out.append(entry)
         seen_urls.add(url)
         if len(out) >= max_items:
             break
@@ -463,16 +507,21 @@ async def search_bilibili_videos(
         author = _clean_text(str(it.get("author") or ""), max_len=16)
         duration = _clean_text(str(it.get("duration") or ""), max_len=10)
         meta_parts = [p for p in (author, duration) if p]
-        out.append(
-            {
-                "title": title,
-                "url": video_url,
-                "site": "B站",
-                "kind": "video",
-                "meta": " · ".join(meta_parts),
-                "region": "cn",
-            }
-        )
+        thumb = _sanitize_thumb_url(str(it.get("pic") or ""))
+        embed_url, _ = extract_video_embed_info(video_url)
+        rec: dict[str, str] = {
+            "title": title,
+            "url": video_url,
+            "site": "B站",
+            "kind": "video",
+            "meta": " · ".join(meta_parts),
+            "region": "cn",
+        }
+        if thumb:
+            rec["thumb"] = thumb
+        if embed_url:
+            rec["embed_url"] = embed_url
+        out.append(rec)
         if len(out) >= limit:
             break
     return out

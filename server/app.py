@@ -1072,6 +1072,105 @@ async def parent_status():
     )
 
 
+def _load_member_advanced_overrides() -> dict[str, dict[str, Any]]:
+    raw = RUNTIME.store.get_setting("member_advanced_controls_json", "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {str(k): v for k, v in parsed.items() if isinstance(v, dict)}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_member_advanced_overrides(overrides: dict[str, dict[str, Any]]) -> None:
+    RUNTIME.store.set_setting(
+        "member_advanced_controls_json",
+        json.dumps(overrides, ensure_ascii=False),
+    )
+
+
+def _effective_member_advanced_policy(
+    member_id: str,
+    member_name: str = "",
+    member_role: str = "",
+) -> dict[str, Any]:
+    """Return effective member-scoped advanced policy (role-safe defaults + per-member overrides)."""
+    is_admin = _is_admin_member(member_id, member_name, member_role)
+    role_norm = str(member_role or "").strip().lower()
+    is_child_or_guest = role_norm in ("child", "guest")
+
+    # Role-safe defaults: children never inherit desktop coding CLIs by accident.
+    policy: dict[str, Any] = {
+        "member_id": member_id,
+        "is_admin": is_admin,
+        "cloud_backend": "local_qwen4" if is_child_or_guest else "auto",
+        "tts_engine_mode": "auto",  # "auto" (follow global) | "kokoro" | "dual_story" | "omnivoice"
+        "vision_cloud_consent": False if is_child_or_guest else RUNTIME.controls.vision_cloud_consent,
+        "cloud_lookup_enabled": RUNTIME.controls.cloud_lookup_enabled,
+        "cloud_turn_budget": RUNTIME.controls.cloud_turn_budget,
+        "codex_sandbox_mode": RUNTIME.controls.codex_sandbox_mode if is_admin else "read-only",
+        "codex_trust_mcp": RUNTIME.controls.codex_trust_mcp if is_admin else False,
+        "cursor_exec_mode": RUNTIME.controls.cursor_exec_mode if is_admin else "ask",
+        "cursor_approve_mcps": RUNTIME.controls.cursor_approve_mcps if is_admin else False,
+        "agent_workspace_dir": RUNTIME.controls.agent_workspace_dir if is_admin else "",
+    }
+
+    ov = _load_member_advanced_overrides().get(member_id) or {}
+    raw_backend = str(ov.get("cloud_backend") or "").strip().lower()
+    if raw_backend == "auto":
+        policy["cloud_backend"] = "auto"
+    elif raw_backend:
+        norm_b = normalize_cloud_backend(raw_backend)
+        if norm_b in VALID_CLOUD_BACKENDS:
+            # Non-admin members cannot be assigned desktop coding CLIs via member policy.
+            if not is_admin and norm_b in ("codex_exec", "cursor_cli"):
+                policy["cloud_backend"] = "local_qwen4"
+            else:
+                policy["cloud_backend"] = norm_b
+
+    raw_tts = str(ov.get("tts_engine_mode") or "").strip().lower()
+    if raw_tts == "auto" or raw_tts in TTS_ENGINE_MODES:
+        policy["tts_engine_mode"] = raw_tts
+
+    if "vision_cloud_consent" in ov:
+        policy["vision_cloud_consent"] = bool(ov["vision_cloud_consent"])
+    if "cloud_lookup_enabled" in ov:
+        policy["cloud_lookup_enabled"] = bool(ov["cloud_lookup_enabled"])
+    if "cloud_turn_budget" in ov:
+        try:
+            policy["cloud_turn_budget"] = max(0, min(500, int(ov["cloud_turn_budget"])))
+        except (TypeError, ValueError):
+            pass
+
+    if is_admin:
+        if ov.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
+            policy["codex_sandbox_mode"] = str(ov["codex_sandbox_mode"])
+        if "codex_trust_mcp" in ov:
+            policy["codex_trust_mcp"] = bool(ov["codex_trust_mcp"])
+        if ov.get("cursor_exec_mode") in ("ask", "plan", "agent_safe", "agent_force"):
+            policy["cursor_exec_mode"] = str(ov["cursor_exec_mode"])
+        if "cursor_approve_mcps" in ov:
+            policy["cursor_approve_mcps"] = bool(ov["cursor_approve_mcps"])
+        ws_val = str(ov.get("agent_workspace_dir") or "").strip()
+        if ws_val.startswith("/") and ".." not in ws_val.split("/"):
+            policy["agent_workspace_dir"] = ws_val[:240]
+
+    # Resolved convenience values for runtime dispatch
+    policy["resolved_cloud_backend"] = (
+        RUNTIME.controls.cloud_backend if policy["cloud_backend"] == "auto" else policy["cloud_backend"]
+    )
+    if not is_admin and policy["resolved_cloud_backend"] in ("codex_exec", "cursor_cli"):
+        # Prevent non-admin family members from accidentally hitting admin coding CLIs when global backend changes.
+        policy["resolved_cloud_backend"] = "local_qwen4"
+    policy["resolved_tts_engine_mode"] = (
+        RUNTIME.controls.tts_engine_mode if policy["tts_engine_mode"] == "auto" else policy["tts_engine_mode"]
+    )
+    return policy
+
+
 def _effective_cli_params_for_member(
     member_id: str,
     member_name: str,
@@ -1086,6 +1185,13 @@ def _effective_cli_params_for_member(
         cp["cursor_approve_mcps"] = False
         cp["agent_workspace_dir"] = ""
         return cp, ""
+
+    mp = _effective_member_advanced_policy(member_id, member_name, member_role)
+    cp["codex_sandbox_mode"] = mp["codex_sandbox_mode"]
+    cp["codex_trust_mcp"] = mp["codex_trust_mcp"]
+    cp["cursor_exec_mode"] = mp["cursor_exec_mode"]
+    cp["cursor_approve_mcps"] = mp["cursor_approve_mcps"]
+    cp["agent_workspace_dir"] = mp["agent_workspace_dir"] or DEFAULT_AGENT_WORKSPACE_DIR
 
     notes: list[str] = []
     sb = cp.get("codex_sandbox_mode", "read-only")
@@ -1366,6 +1472,75 @@ async def lock_advanced_config(request: Request, payload: dict[str, Any] = Body(
     return JSONResponse({"ok": True})
 
 
+@app.get("/api/parent/advanced/member_policies")
+async def get_member_advanced_policies():
+    """Return member-scoped advanced policies for every household member."""
+    policies: dict[str, dict[str, Any]] = {}
+    for m in RUNTIME.store.list_members():
+        policies[m.member_id] = _effective_member_advanced_policy(m.member_id, m.display_name, m.role)
+    return JSONResponse({"ok": True, "policies": policies})
+
+
+@app.post("/api/parent/advanced/member_policies/{member_id}")
+async def update_member_advanced_policy(
+    member_id: str,
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+):
+    """Update one household member's isolated advanced policy (requires Cedric/爸爸 unlock token)."""
+    tok = str(request.headers.get("X-Advanced-Token") or payload.get("advanced_token") or "").strip()
+    if RUNTIME.verify_advanced_token(tok) is None:
+        return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
+    member = RUNTIME.store.get_member(member_id)
+    if not member:
+        return JSONResponse({"ok": False, "error": "member_not_found"}, status_code=404)
+
+    is_admin = _is_admin_member(member.member_id, member.display_name, member.role)
+    overrides = _load_member_advanced_overrides()
+    cur = dict(overrides.get(member_id) or {})
+
+    if "cloud_backend" in payload:
+        raw_b = str(payload.get("cloud_backend") or "").strip().lower()
+        if raw_b == "auto":
+            cur["cloud_backend"] = "auto"
+        else:
+            norm_b = normalize_cloud_backend(raw_b)
+            if norm_b in VALID_CLOUD_BACKENDS:
+                cur["cloud_backend"] = "local_qwen4" if (not is_admin and norm_b in ("codex_exec", "cursor_cli")) else norm_b
+    if "tts_engine_mode" in payload:
+        raw_t = str(payload.get("tts_engine_mode") or "").strip().lower()
+        if raw_t == "auto" or raw_t in TTS_ENGINE_MODES:
+            cur["tts_engine_mode"] = raw_t
+    if "vision_cloud_consent" in payload:
+        cur["vision_cloud_consent"] = bool(payload["vision_cloud_consent"])
+    if "cloud_lookup_enabled" in payload:
+        cur["cloud_lookup_enabled"] = bool(payload["cloud_lookup_enabled"])
+    if "cloud_turn_budget" in payload:
+        try:
+            cur["cloud_turn_budget"] = max(0, min(500, int(payload["cloud_turn_budget"])))
+        except (TypeError, ValueError):
+            pass
+
+    if is_admin:
+        if payload.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
+            cur["codex_sandbox_mode"] = str(payload["codex_sandbox_mode"])
+        if "codex_trust_mcp" in payload:
+            cur["codex_trust_mcp"] = bool(payload["codex_trust_mcp"])
+        if payload.get("cursor_exec_mode") in ("ask", "plan", "agent_safe", "agent_force"):
+            cur["cursor_exec_mode"] = str(payload["cursor_exec_mode"])
+        if "cursor_approve_mcps" in payload:
+            cur["cursor_approve_mcps"] = bool(payload["cursor_approve_mcps"])
+        if isinstance(payload.get("agent_workspace_dir"), str) and payload["agent_workspace_dir"].strip():
+            ws_val = payload["agent_workspace_dir"].strip()[:240]
+            if ws_val.startswith("/") and ".." not in ws_val.split("/"):
+                cur["agent_workspace_dir"] = ws_val
+
+    overrides[member_id] = cur
+    _save_member_advanced_overrides(overrides)
+    effective = _effective_member_advanced_policy(member.member_id, member.display_name, member.role)
+    return JSONResponse({"ok": True, "member_id": member_id, "policy": effective})
+
+
 @app.get("/api/household/agent_ops")
 async def list_agent_ops(member_id: str | None = None, limit: int = 40):
     """Return recent cloud-agent tool operations and AB memory sync status."""
@@ -1477,7 +1652,12 @@ async def _stream_tts_reply(
 
     voice = session.voice
     speed = session.tts_speed
-    chosen_engine = _resolve_tts_engine_for_turn(RUNTIME.controls.tts_engine_mode, text)
+    member_adv_tts = _effective_member_advanced_policy(
+        session.member_id,
+        session.member_name,
+        session.member_role,
+    )["resolved_tts_engine_mode"]
+    chosen_engine = _resolve_tts_engine_for_turn(member_adv_tts, text)
     speaking_announced = False
     next_task: asyncio.Task[tuple[bytes, int]] | None = None
 
@@ -1853,11 +2033,16 @@ async def _handle_turn(
         if len(child_text) > max_in_chars:
             child_text = child_text[:max_in_chars]
         active_av = AVATARS_BY_ID.get(session.avatar_id)
+        member_adv = _effective_member_advanced_policy(
+            session.member_id,
+            session.member_name,
+            session.member_role,
+        )
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
             vision_frames=frames,
-            allow_cloud_vision=RUNTIME.controls.vision_cloud_consent,
+            allow_cloud_vision=bool(member_adv["vision_cloud_consent"]),
             member_id=session.member_id,
             member_name=session.member_name,
             member_role=session.member_role,
@@ -1865,7 +2050,7 @@ async def _handle_turn(
             avatar_name=active_av.name if active_av else "小树",
             avatar_persona=active_av.persona_hint if active_av else "",
             memory_snippets=memory_snippets,
-            allow_external_lookup=RUNTIME.controls.cloud_lookup_enabled,
+            allow_external_lookup=bool(member_adv["cloud_lookup_enabled"]),
             max_lookup_steps=SETTINGS.cloud_max_lookup_steps,
             onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
             onkyo_volume_cap_enabled=SETTINGS.onkyo_volume_cap_enabled,
@@ -1909,13 +2094,23 @@ async def _handle_turn(
         if session.turn_seq != turn_id:
             return
 
-        # Respect per-member deep reasoning / explicit force_deep / storytelling & knowledge escalation
+        # Respect per-member deep reasoning / explicit force_deep / storytelling, video search & desktop escalation
         _story_or_knowledge_cue = any(
             kw in child_text
             for kw in (
                 "讲个故事", "讲故事", "讲一个", "睡前故事", "睡前小故事",
                 "冷笑话", "笑话", "成语", "为什么", "原理", "怎么回事",
                 "区别", "解释一下", "科普", "十万个为什么", "百科", "数到",
+            )
+        )
+        _explicit_video_or_search_cue = (
+            (turn_in.recommend_links_enabled or turn_in.web_search_enabled)
+            and any(
+                kw in child_text
+                for kw in (
+                    "找视频", "搜视频", "看视频", "推荐视频", "视频", "B站", "b站",
+                    "搜索", "搜一下", "查一下", "查资料", "找资料", "找链接", "推荐网站",
+                )
             )
         )
         _admin_desktop_cli_cue = _is_admin_member(
@@ -1937,6 +2132,7 @@ async def _handle_turn(
                 or turn_in.reasoning_depth == "deep"
                 or turn_in.output_length_mode == "400"
                 or _story_or_knowledge_cue
+                or _explicit_video_or_search_cue
                 or _admin_desktop_cli_cue
             )
             and fast_decision.route == "local"
@@ -1944,6 +2140,7 @@ async def _handle_turn(
                 force_deep
                 or bool(override_backend)
                 or _admin_desktop_cli_cue
+                or _explicit_video_or_search_cue
                 or (_story_or_knowledge_cue and len(child_text) >= 4)
                 or len(child_text) >= 10
             )
@@ -1952,12 +2149,20 @@ async def _handle_turn(
             fast_decision = RouteDecision(
                 route="cloud",
                 emotion="thinking",
-                reply="好的，我来帮你检查电脑端工作目录和权限，稍等一下！" if _admin_desktop_cli_cue else "好的，小树认真整理一下，马上详细告诉你哦！",
+                reply=(
+                    "好的，我来帮你检查电脑端工作目录和权限，稍等一下！"
+                    if _admin_desktop_cli_cue
+                    else ("好的，小树帮你搜一下视频资料并认真整理，马上告诉你哦！" if _explicit_video_or_search_cue else "好的，小树认真整理一下，马上详细告诉你哦！")
+                ),
                 card=None,
                 cloud_reason=(
                     "admin_desktop_cli_escalate"
                     if _admin_desktop_cli_cue
-                    else ("force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"))
+                    else (
+                        "video_search_escalate"
+                        if _explicit_video_or_search_cue
+                        else ("force_deep" if force_deep else ("story_knowledge_escalate" if _story_or_knowledge_cue else "member_deep_reasoning"))
+                    )
                 ),
                 elapsed_ms=fast_decision.elapsed_ms,
                 source=fast_decision.source,
@@ -1966,11 +2171,12 @@ async def _handle_turn(
                 handoff_brief=fast_decision.handoff_brief or child_text[:120],
             )
 
-        cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= RUNTIME.controls.cloud_turn_budget
+        member_budget = int(member_adv.get("cloud_turn_budget", RUNTIME.controls.cloud_turn_budget))
+        cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= member_budget
         effective_backend = (
             normalize_cloud_backend(override_backend)
             if override_backend
-            else RUNTIME.controls.cloud_backend
+            else str(member_adv["resolved_cloud_backend"])
         )
         plan = resolve_dispatch_target(
             fast_decision,

@@ -51,11 +51,15 @@ FAST_SYSTEM_PROMPT = """你是“小树”，既是温暖聪明的具身小伙�
   "handoff_brief": "仅当 tier 不是 fast_2b 时填写：用1到2句精炼中文补全指代、提炼本轮真实问题与最相关的历史/记忆要点（不超过120字），直接回答时留空"
 }
 
-四档策略路由规则：
+四档策略路由规则与明确能力边界：
+0. 【硬性能力边界】你（fast_2b）没有联网搜索、找视频、读取电脑本地目录/任务或执行终端命令的能力！严禁编造视频或谎称无法完成；凡属以下情形必须转交深脑（tier 不能为 fast_2b）：
+   - 用户要求找视频、搜视频、看某主题视频、查百科、查最新资料/新闻 -> 必须设 route="cloud", tier="local_qwen4"；
+   - 家长要求查看电脑节点、工作目录、开发任务、代码、服务日志、端口或执行 CLI/MCP -> 必须设 route="cloud", tier="cloud_flagship"。
 1. fast_2b（route="local"）：日常问候、情绪安慰、简单常识、趣味短互动、简单算术、直接能看清的物体/绘本/画作描述 -> 直接在 reply 里给出温暖通俗的回答；若附带画面，给出 card_kind="vision" 小卡片。
-2. local_qwen4（route="cloud"）：常规科学原理科普、睡前短故事、多轮故事接龙、常规知识解释 -> 优先交给本地深脑 Qwen4（离线零费用）。
+   - 注意人称区分：当用户说“给你改名字 / 以后叫你 X”时，是给“小树自己”起新昵称，应回应“好呀，以后我就叫 X 啦”，不要错把用户叫成 X。
+2. local_qwen4（route="cloud"）：找视频/搜科普资料、常规科学原理科普、睡前短故事、多轮故事接龙、常规知识解释 -> 优先交给本地深脑 Qwen4（离线零费用）。
 3. cloud_fast（route="cloud"）：需要更好文风表达、中等复杂度比较分析、或需要外部百科/查证的多步问题 -> 交给轻快云端模型。
-4. cloud_flagship（route="cloud"）：复杂多步数学/作业题拆解、长篇定制创作、系统学习计划、家长专业深度问答、或需要高难度推理 -> 交给云端旗舰模型。
+4. cloud_flagship（route="cloud"）：复杂多步数学/作业题拆解、长篇定制创作、系统学习计划、家长专业深度问答、电脑节点/开发任务/代码排错 -> 交给云端旗舰模型。
 5. 只要 tier 不是 fast_2b：reply 必须是简短友好的过渡语（不超过20字，例如：“这个问题真棒，小树认真想一下哦！”），emotion 选 "thinking"，并尽量在 handoff_brief 里写清整理后的问题要点。
 6. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
 
@@ -628,18 +632,19 @@ def build_codex_exec_command(
     trust_mcp: bool = False,
     workspace_dir: str = "",
 ) -> list[str]:
-    """Build a `codex exec` invocation (defaults to strict read-only sandbox)."""
+    """Build a `codex exec` invocation (defaults to strict read-only sandbox).
+
+    Note: Codex CLI treats `--approve-for-me` (which implies workspace-write sandbox)
+    as mutually exclusive with `--sandbox <MODE>`, so never emit both together.
+    """
     safe_sandbox = str(sandbox_mode or "read-only").strip().lower()
     if safe_sandbox not in ("read-only", "workspace-write", "danger-full-access"):
         safe_sandbox = "read-only"
-    cmd = [
-        codex_bin,
-        "exec",
-        "--sandbox",
-        safe_sandbox,
-    ]
+    cmd = [codex_bin, "exec"]
     if safe_sandbox == "workspace-write":
         cmd.append("--approve-for-me")
+    else:
+        cmd.extend(["--sandbox", safe_sandbox])
     if trust_mcp:
         cmd.append("--trust")
     if ephemeral:
