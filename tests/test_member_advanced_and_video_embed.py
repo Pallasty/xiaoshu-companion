@@ -67,14 +67,44 @@ def test_member_advanced_policy_isolation_and_gate() -> None:
     assert policies["dad"]["resolved_cloud_backend"] == "codex_exec"
     assert policies["dad"]["resolved_tts_engine_mode"] == "kokoro"
 
-    # Even if global backend switches to cursor_cli, child stays safely on local_qwen4
+    # Even if global backend switches to cursor_cli, child stays safely on local_qwen4 while desktop_agent_enabled=False
     prev_global = RUNTIME.controls.cloud_backend
     try:
         RUNTIME.controls.cloud_backend = "cursor_cli"
         eff_child = _effective_member_advanced_policy("child", "小朋友", "child")
+        assert eff_child["desktop_agent_enabled"] is False
         assert eff_child["resolved_cloud_backend"] == "local_qwen4"
     finally:
         RUNTIME.controls.cloud_backend = prev_global
+
+    # Parent explicitly enables desktop_agent_enabled for child to learn coding
+    r_child_code = client.post(
+        "/api/parent/advanced/member_policies/child",
+        headers={"X-Advanced-Token": tok},
+        json={
+            "desktop_agent_enabled": True,
+            "cloud_backend": "cursor_cli",
+            "cursor_exec_mode": "ask",
+            "codex_sandbox_mode": "read-only",
+        },
+    )
+    assert r_child_code.status_code == 200
+    cp2 = r_child_code.json()["policy"]
+    assert cp2["desktop_agent_enabled"] is True
+    assert cp2["resolved_cloud_backend"] == "cursor_cli"
+    assert cp2["cursor_exec_mode"] == "ask"
+
+    # Turning the switch back off immediately restores read-only / local_qwen4 protection
+    r_child_off = client.post(
+        "/api/parent/advanced/member_policies/child",
+        headers={"X-Advanced-Token": tok},
+        json={"desktop_agent_enabled": False},
+    )
+    assert r_child_off.status_code == 200
+    cp3 = r_child_off.json()["policy"]
+    assert cp3["desktop_agent_enabled"] is False
+    assert cp3["resolved_cloud_backend"] == "local_qwen4"
+    assert cp3["codex_sandbox_mode"] == "read-only"
 
 
 def test_video_embed_and_thumbnail_passthrough() -> None:

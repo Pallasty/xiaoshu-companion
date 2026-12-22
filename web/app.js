@@ -111,6 +111,7 @@
   const advMemberBudgetInput = document.getElementById("advMemberBudgetInput");
   const advMemberVisionCheck = document.getElementById("advMemberVisionCheck");
   const advMemberLookupCheck = document.getElementById("advMemberLookupCheck");
+  const advMemberDesktopAgentCheck = document.getElementById("advMemberDesktopAgentCheck");
   const advDesktopCliSection = document.getElementById("advDesktopCliSection");
   const advDesktopCliNote = document.getElementById("advDesktopCliNote");
   let memberAdvancedPoliciesCache = {};
@@ -1910,17 +1911,18 @@
     const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : activeMemberId);
     const p = memberAdvancedPoliciesCache[mid];
     const memberObj = membersCache.find((m) => m.member_id === mid) || null;
-    const isAdminTarget = p ? Boolean(p.is_admin) : isAdminMemberObj(memberObj);
+    const canDesktop = p ? Boolean(p.desktop_agent_enabled) : isAdminMemberObj(memberObj);
     if (!p) return;
 
+    if (advMemberDesktopAgentCheck) advMemberDesktopAgentCheck.checked = canDesktop;
     if (advMemberBackendSelect) {
       Array.from(advMemberBackendSelect.options).forEach((o) => {
         if (o.dataset && o.dataset.adminOnly === "1") {
-          o.disabled = !isAdminTarget;
+          o.disabled = !canDesktop;
         }
       });
       const hasOpt = Array.from(advMemberBackendSelect.options).some((o) => o.value === p.cloud_backend && !o.disabled);
-      advMemberBackendSelect.value = hasOpt ? p.cloud_backend : (isAdminTarget ? "auto" : "local_qwen4");
+      advMemberBackendSelect.value = hasOpt ? p.cloud_backend : (canDesktop ? "auto" : "local_qwen4");
     }
     if (advMemberTtsSelect) {
       const hasTts = Array.from(advMemberTtsSelect.options).some((o) => o.value === p.tts_engine_mode);
@@ -1931,17 +1933,17 @@
     if (advMemberLookupCheck) advMemberLookupCheck.checked = Boolean(p.cloud_lookup_enabled);
 
     if (advDesktopCliSection) {
-      advDesktopCliSection.classList.toggle("is-locked-non-admin", !isAdminTarget);
+      advDesktopCliSection.classList.toggle("is-locked-non-admin", !canDesktop);
       [codexSandboxSelect, cursorExecModeSelect, agentWorkspaceSelect, codexTrustMcpCheck, cursorApproveMcpsCheck].forEach((el) => {
-        if (el) el.disabled = !isAdminTarget;
+        if (el) el.disabled = !canDesktop;
       });
     }
     if (advDesktopCliNote) {
-      advDesktopCliNote.textContent = isAdminTarget
-        ? `当前正编辑管理员【${memberObj ? memberObj.display_name : mid}】的电脑端执行与 MCP 权限`
-        : `【${memberObj ? memberObj.display_name : mid}】非管理员，后端强制锁定只读无 MCP，无法触发电脑端命令`;
+      advDesktopCliNote.textContent = canDesktop
+        ? `已为【${memberObj ? memberObj.display_name : mid}】开放电脑端编程 Agent，可独立配置沙箱、MCP 与工作目录`
+        : `【${memberObj ? memberObj.display_name : mid}】当前未开放编程 Agent（勾选上方「允许该成员使用电脑端编程 Agent」即可按需开放）`;
     }
-    if (isAdminTarget) {
+    if (canDesktop) {
       if (codexSandboxSelect && p.codex_sandbox_mode) codexSandboxSelect.value = p.codex_sandbox_mode;
       if (codexTrustMcpCheck) codexTrustMcpCheck.checked = Boolean(p.codex_trust_mcp);
       if (cursorExecModeSelect && p.cursor_exec_mode) cursorExecModeSelect.value = p.cursor_exec_mode;
@@ -1973,16 +1975,17 @@
     const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : "");
     if (!mid || !advancedUnlockToken) return;
     const memberObj = membersCache.find((m) => m.member_id === mid) || null;
-    const isAdminTarget = isAdminMemberObj(memberObj);
+    const canDesktop = advMemberDesktopAgentCheck ? advMemberDesktopAgentCheck.checked : isAdminMemberObj(memberObj);
     const body = {
       advanced_token: advancedUnlockToken,
+      desktop_agent_enabled: canDesktop,
       cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
       tts_engine_mode: advMemberTtsSelect ? advMemberTtsSelect.value : "auto",
       cloud_turn_budget: advMemberBudgetInput ? Number(advMemberBudgetInput.value || 40) : 40,
       vision_cloud_consent: advMemberVisionCheck ? advMemberVisionCheck.checked : false,
       cloud_lookup_enabled: advMemberLookupCheck ? advMemberLookupCheck.checked : true,
     };
-    if (isAdminTarget) {
+    if (canDesktop) {
       body.codex_sandbox_mode = codexSandboxSelect ? codexSandboxSelect.value : "read-only";
       body.codex_trust_mcp = codexTrustMcpCheck ? codexTrustMcpCheck.checked : false;
       body.cursor_exec_mode = cursorExecModeSelect ? cursorExecModeSelect.value : "ask";
@@ -2013,7 +2016,7 @@
       renderSelectedMemberAdvancedPolicy();
     });
   }
-  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck].forEach((el) => {
+  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advMemberDesktopAgentCheck].forEach((el) => {
     if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
   });
 

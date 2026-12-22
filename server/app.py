@@ -1102,10 +1102,11 @@ def _effective_member_advanced_policy(
     role_norm = str(member_role or "").strip().lower()
     is_child_or_guest = role_norm in ("child", "guest")
 
-    # Role-safe defaults: children never inherit desktop coding CLIs by accident.
+    # Role-safe defaults: children start with desktop_agent_enabled=False until parent opts in.
     policy: dict[str, Any] = {
         "member_id": member_id,
         "is_admin": is_admin,
+        "desktop_agent_enabled": is_admin,
         "cloud_backend": "local_qwen4" if is_child_or_guest else "auto",
         "tts_engine_mode": "auto",  # "auto" (follow global) | "kokoro" | "dual_story" | "omnivoice"
         "vision_cloud_consent": False if is_child_or_guest else RUNTIME.controls.vision_cloud_consent,
@@ -1119,14 +1120,17 @@ def _effective_member_advanced_policy(
     }
 
     ov = _load_member_advanced_overrides().get(member_id) or {}
+    if "desktop_agent_enabled" in ov:
+        policy["desktop_agent_enabled"] = bool(ov["desktop_agent_enabled"])
+    can_desktop_cli = bool(policy["desktop_agent_enabled"])
+
     raw_backend = str(ov.get("cloud_backend") or "").strip().lower()
     if raw_backend == "auto":
         policy["cloud_backend"] = "auto"
     elif raw_backend:
         norm_b = normalize_cloud_backend(raw_backend)
         if norm_b in VALID_CLOUD_BACKENDS:
-            # Non-admin members cannot be assigned desktop coding CLIs via member policy.
-            if not is_admin and norm_b in ("codex_exec", "cursor_cli"):
+            if not can_desktop_cli and norm_b in ("codex_exec", "cursor_cli"):
                 policy["cloud_backend"] = "local_qwen4"
             else:
                 policy["cloud_backend"] = norm_b
@@ -1145,7 +1149,7 @@ def _effective_member_advanced_policy(
         except (TypeError, ValueError):
             pass
 
-    if is_admin:
+    if can_desktop_cli:
         if ov.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
             policy["codex_sandbox_mode"] = str(ov["codex_sandbox_mode"])
         if "codex_trust_mcp" in ov:
@@ -1157,13 +1161,19 @@ def _effective_member_advanced_policy(
         ws_val = str(ov.get("agent_workspace_dir") or "").strip()
         if ws_val.startswith("/") and ".." not in ws_val.split("/"):
             policy["agent_workspace_dir"] = ws_val[:240]
+    else:
+        policy["codex_sandbox_mode"] = "read-only"
+        policy["codex_trust_mcp"] = False
+        policy["cursor_exec_mode"] = "ask"
+        policy["cursor_approve_mcps"] = False
+        policy["agent_workspace_dir"] = ""
 
     # Resolved convenience values for runtime dispatch
     policy["resolved_cloud_backend"] = (
         RUNTIME.controls.cloud_backend if policy["cloud_backend"] == "auto" else policy["cloud_backend"]
     )
-    if not is_admin and policy["resolved_cloud_backend"] in ("codex_exec", "cursor_cli"):
-        # Prevent non-admin family members from accidentally hitting admin coding CLIs when global backend changes.
+    if not can_desktop_cli and policy["resolved_cloud_backend"] in ("codex_exec", "cursor_cli"):
+        # Members without desktop_agent_enabled stay safely on local_qwen4 when global backend changes.
         policy["resolved_cloud_backend"] = "local_qwen4"
     policy["resolved_tts_engine_mode"] = (
         RUNTIME.controls.tts_engine_mode if policy["tts_engine_mode"] == "auto" else policy["tts_engine_mode"]
@@ -1178,7 +1188,8 @@ def _effective_cli_params_for_member(
 ) -> tuple[dict[str, Any], str]:
     """Return member-isolated CLI params + optional desktop execution audit badge."""
     cp = RUNTIME.controls.cli_params_dict()
-    if not _is_admin_member(member_id, member_name, member_role):
+    mp = _effective_member_advanced_policy(member_id, member_name, member_role)
+    if not mp.get("desktop_agent_enabled"):
         cp["codex_sandbox_mode"] = "read-only"
         cp["codex_trust_mcp"] = False
         cp["cursor_exec_mode"] = "plan" if cp.get("cursor_cli_mode") == "plan" else "ask"
@@ -1186,7 +1197,6 @@ def _effective_cli_params_for_member(
         cp["agent_workspace_dir"] = ""
         return cp, ""
 
-    mp = _effective_member_advanced_policy(member_id, member_name, member_role)
     cp["codex_sandbox_mode"] = mp["codex_sandbox_mode"]
     cp["codex_trust_mcp"] = mp["codex_trust_mcp"]
     cp["cursor_exec_mode"] = mp["cursor_exec_mode"]
@@ -1499,6 +1509,10 @@ async def update_member_advanced_policy(
     overrides = _load_member_advanced_overrides()
     cur = dict(overrides.get(member_id) or {})
 
+    if "desktop_agent_enabled" in payload:
+        cur["desktop_agent_enabled"] = bool(payload["desktop_agent_enabled"])
+    can_desktop_cli = bool(cur.get("desktop_agent_enabled", is_admin))
+
     if "cloud_backend" in payload:
         raw_b = str(payload.get("cloud_backend") or "").strip().lower()
         if raw_b == "auto":
@@ -1506,7 +1520,7 @@ async def update_member_advanced_policy(
         else:
             norm_b = normalize_cloud_backend(raw_b)
             if norm_b in VALID_CLOUD_BACKENDS:
-                cur["cloud_backend"] = "local_qwen4" if (not is_admin and norm_b in ("codex_exec", "cursor_cli")) else norm_b
+                cur["cloud_backend"] = "local_qwen4" if (not can_desktop_cli and norm_b in ("codex_exec", "cursor_cli")) else norm_b
     if "tts_engine_mode" in payload:
         raw_t = str(payload.get("tts_engine_mode") or "").strip().lower()
         if raw_t == "auto" or raw_t in TTS_ENGINE_MODES:
@@ -1521,7 +1535,7 @@ async def update_member_advanced_policy(
         except (TypeError, ValueError):
             pass
 
-    if is_admin:
+    if can_desktop_cli:
         if payload.get("codex_sandbox_mode") in ("read-only", "workspace-write", "danger-full-access"):
             cur["codex_sandbox_mode"] = str(payload["codex_sandbox_mode"])
         if "codex_trust_mcp" in payload:
@@ -2113,11 +2127,7 @@ async def _handle_turn(
                 )
             )
         )
-        _admin_desktop_cli_cue = _is_admin_member(
-            session.member_id,
-            session.member_name,
-            session.member_role,
-        ) and any(
+        _admin_desktop_cli_cue = bool(member_adv.get("desktop_agent_enabled")) and any(
             kw in child_text.lower()
             for kw in (
                 "目录", "文件夹", "路径", "电脑", "节点", "任务", "开发",
