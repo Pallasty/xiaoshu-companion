@@ -103,6 +103,7 @@
   const codexSandboxSelect = document.getElementById("codexSandboxSelect");
   const cursorExecModeSelect = document.getElementById("cursorExecModeSelect");
   const agentWorkspaceSelect = document.getElementById("agentWorkspaceSelect");
+  const ttsEngineModeSelect = document.getElementById("ttsEngineModeSelect");
   const codexTrustMcpCheck = document.getElementById("codexTrustMcpCheck");
   const cursorApproveMcpsCheck = document.getElementById("cursorApproveMcpsCheck");
   const changePasscodeForm = document.getElementById("changePasscodeForm");
@@ -1408,6 +1409,10 @@
     if (agentWorkspaceSelect && c.agent_workspace_dir) {
       const hasOpt = Array.from(agentWorkspaceSelect.options).some((o) => o.value === c.agent_workspace_dir);
       if (hasOpt) agentWorkspaceSelect.value = c.agent_workspace_dir;
+    }
+    if (ttsEngineModeSelect && c.tts_engine_mode) {
+      const hasOpt = Array.from(ttsEngineModeSelect.options).some((o) => o.value === c.tts_engine_mode);
+      if (hasOpt) ttsEngineModeSelect.value = c.tts_engine_mode;
     }
   }
 
@@ -3448,9 +3453,10 @@
       cursor_exec_mode: cursorExecModeSelect ? cursorExecModeSelect.value : "ask",
       cursor_approve_mcps: cursorApproveMcpsCheck ? cursorApproveMcpsCheck.checked : false,
       agent_workspace_dir: agentWorkspaceSelect ? agentWorkspaceSelect.value : "",
+      tts_engine_mode: ttsEngineModeSelect ? ttsEngineModeSelect.value : "kokoro",
     });
   }
-  [codexSandboxSelect, codexTrustMcpCheck, cursorExecModeSelect, cursorApproveMcpsCheck, agentWorkspaceSelect].forEach((el) => {
+  [codexSandboxSelect, codexTrustMcpCheck, cursorExecModeSelect, cursorApproveMcpsCheck, agentWorkspaceSelect, ttsEngineModeSelect].forEach((el) => {
     if (el) el.addEventListener("change", sendAdvancedCliControls);
   });
 

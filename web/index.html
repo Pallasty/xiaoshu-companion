@@ -447,6 +447,14 @@
                     <option value="/Data/CascadeProjects">CascadeProjects（全部项目根目录）</option>
                   </select>
                 </label>
+                <label class="cli-param-field">
+                  <span>语音合成引擎（TTS）<em class="param-desc">（OmniVoice 走 MI50，失败自动回退 Kokoro）</em></span>
+                  <select id="ttsEngineModeSelect">
+                    <option value="kokoro">Kokoro（CPU 低延迟，默认）</option>
+                    <option value="dual_story">双轨模式（日常 Kokoro + 讲故事 OmniVoice）</option>
+                    <option value="omnivoice">OmniVoice（MI50 高表现力）</option>
+                  </select>
+                </label>
                 <label class="toggle-pill advanced-risk-pill">
                   <input type="checkbox" id="codexTrustMcpCheck" />
                   <span>🔌 允许 Codex 信任项目与调用 MCP / 插件</span>

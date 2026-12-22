@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
+import os
 import re
 import time
+import urllib.request
 import wave
 from collections import OrderedDict
 from pathlib import Path
@@ -25,6 +28,10 @@ SILENCE_THRESHOLD_DBFS = -45.0
 SILENCE_THRESHOLD_AMP = 10.0 ** (SILENCE_THRESHOLD_DBFS / 20.0)
 PHRASE_CACHE_MAX_CHARS = 40
 PHRASE_CACHE_MAXSIZE = 128
+
+TTS_ENGINE_MODES = ("kokoro", "dual_story", "omnivoice")
+DEFAULT_OMNIVOICE_URL = os.environ.get("XIAOSHU_OMNIVOICE_URL", "http://127.0.0.1:18083/v1/audio/speech")
+OMNIVOICE_TIMEOUT_S = float(os.environ.get("XIAOSHU_OMNIVOICE_TIMEOUT_S", "25"))
 
 AVAILABLE_VOICES = (
     "zf_xiaoxiao",
@@ -285,11 +292,37 @@ class LocalMandarinTtsEngine:
 
         return wav_bytes, elapsed_ms
 
+    def _synthesize_omnivoice_sync(self, text: str) -> tuple[bytes, int]:
+        payload = json.dumps({
+            "input": text,
+            "response_format": "wav",
+            "seed": 42,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            DEFAULT_OMNIVOICE_URL,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(req, timeout=OMNIVOICE_TIMEOUT_S) as resp:
+            wav_bytes = resp.read()
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        if not wav_bytes.startswith(b"RIFF") or len(wav_bytes) < 64:
+            raise ValueError(f"Invalid OmniVoice WAV payload ({len(wav_bytes)} bytes)")
+        return wav_bytes, elapsed_ms
+
     async def synthesize(
         self,
         text: str,
         voice: str | None = None,
         speed: float | None = None,
+        *,
+        engine: str = "kokoro",
     ) -> tuple[bytes, int]:
+        if engine == "omnivoice":
+            try:
+                return await asyncio.to_thread(self._synthesize_omnivoice_sync, text)
+            except Exception as exc:
+                logger.warning("OmniVoice synthesis failed (%s); falling back to Kokoro", exc)
         async with self._lock:
             return await asyncio.to_thread(self._synthesize_sync, text, voice, speed)

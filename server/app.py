@@ -51,7 +51,7 @@ from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .speaker_id import LocalSpeakerIdEngine
-from .tts import AVAILABLE_VOICES, LocalMandarinTtsEngine
+from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .vision import VisionFrame, parse_ws_images
 from .weather import geocode_city, home_location_configured
 
@@ -84,6 +84,7 @@ RISKY_HOME_CONTROL_KEYS = frozenset({
     "home_l1_enabled",
     "cloud_lookup_enabled",
     "voiceprint_enabled",
+    "tts_engine_mode",
 })
 
 
@@ -130,6 +131,7 @@ class ParentControls:
     home_l1_enabled: bool = False  # Stage B: Parent gate for non-AVR L1 home devices (HA/MQTT lights/scenes)
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
+    tts_engine_mode: str = "kokoro"  # "kokoro" | "dual_story" | "omnivoice"
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
     # Codex Exec & Cursor CLI runtime parameters (human-friendly parent controls)
     codex_reasoning_effort: str = SETTINGS.codex_reasoning_effort  # "low" | "medium" | "high"
@@ -171,6 +173,7 @@ class ParentControls:
             "home_l1_enabled": self.home_l1_enabled,
             "cloud_lookup_enabled": self.cloud_lookup_enabled,
             "voiceprint_enabled": self.voiceprint_enabled,
+            "tts_engine_mode": self.tts_engine_mode,
             "cloud_turn_budget": self.cloud_turn_budget,
             **self.cli_params_dict(),
         }
@@ -255,6 +258,9 @@ class CompanionRuntime:
         elif self.store.voiceprint_counts():
             # Restore enabled state automatically if parent already enrolled local voiceprints
             self.controls.voiceprint_enabled = True
+        tts_mode_saved = self.store.get_setting("tts_engine_mode", "").strip().lower()
+        if tts_mode_saved in TTS_ENGINE_MODES:
+            self.controls.tts_engine_mode = tts_mode_saved
         # Restore persisted Codex Exec / Cursor CLI runtime parameters if present
         raw_cli = self.store.get_setting("cli_params_json", "").strip()
         if raw_cli:
@@ -1144,6 +1150,11 @@ def _apply_parent_controls(
         enabled = bool(payload["voiceprint_enabled"])
         RUNTIME.controls.voiceprint_enabled = enabled
         RUNTIME.store.set_setting("voiceprint_enabled", "1" if enabled else "0")
+    if "tts_engine_mode" in payload:
+        raw_tts_mode = str(payload["tts_engine_mode"] or "").strip().lower()
+        if raw_tts_mode in TTS_ENGINE_MODES:
+            RUNTIME.controls.tts_engine_mode = raw_tts_mode
+            RUNTIME.store.set_setting("tts_engine_mode", raw_tts_mode)
     if "cloud_turn_budget" in payload:
         try:
             budget = int(payload["cloud_turn_budget"])
@@ -1436,6 +1447,23 @@ async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:
     await ws.send_json(payload)
 
 
+_STORY_TTS_CUES = (
+    "从前", "很久很久以前", "睡前", "童话", "小故事", "讲一个", "讲个故事",
+    "晚安", "萤火虫", "小青蛙", "小兔子", "小熊", "魔法", "森林里",
+)
+
+
+def _resolve_tts_engine_for_turn(mode: str, text: str) -> str:
+    norm = str(mode or "kokoro").strip().lower()
+    if norm == "omnivoice":
+        return "omnivoice"
+    if norm == "dual_story":
+        stripped = (text or "").strip()
+        if len(stripped) >= 60 and any(cue in stripped for cue in _STORY_TTS_CUES):
+            return "omnivoice"
+    return "kokoro"
+
+
 async def _stream_tts_reply(
     ws: WebSocket,
     session: SessionRecord,
@@ -1449,15 +1477,21 @@ async def _stream_tts_reply(
 
     voice = session.voice
     speed = session.tts_speed
+    chosen_engine = _resolve_tts_engine_for_turn(RUNTIME.controls.tts_engine_mode, text)
     speaking_announced = False
     next_task: asyncio.Task[tuple[bytes, int]] | None = None
+
+    def _synth_chunk(chunk_text: str) -> asyncio.Task[tuple[bytes, int]]:
+        if chosen_engine == "kokoro":
+            return asyncio.create_task(RUNTIME.tts.synthesize(chunk_text, voice=voice, speed=speed))
+        return asyncio.create_task(
+            RUNTIME.tts.synthesize(chunk_text, voice=voice, speed=speed, engine=chosen_engine)
+        )
 
     try:
         if session.turn_seq != turn_id:
             return
-        next_task = asyncio.create_task(
-            RUNTIME.tts.synthesize(chunks[0], voice=voice, speed=speed)
-        )
+        next_task = _synth_chunk(chunks[0])
 
         for idx, chunk in enumerate(chunks):
             if session.turn_seq != turn_id:
@@ -1473,9 +1507,7 @@ async def _stream_tts_reply(
             except Exception as exc:
                 logger.warning("TTS synthesis failed for chunk %r: %s", chunk, exc)
                 if idx + 1 < len(chunks) and session.turn_seq == turn_id:
-                    next_task = asyncio.create_task(
-                        RUNTIME.tts.synthesize(chunks[idx + 1], voice=voice, speed=speed)
-                    )
+                    next_task = _synth_chunk(chunks[idx + 1])
                 continue
 
             if session.turn_seq != turn_id:
@@ -1483,9 +1515,7 @@ async def _stream_tts_reply(
 
             # Pre-synthesize the next chunk concurrently while sending the current chunk.
             if idx + 1 < len(chunks):
-                next_task = asyncio.create_task(
-                    RUNTIME.tts.synthesize(chunks[idx + 1], voice=voice, speed=speed)
-                )
+                next_task = _synth_chunk(chunks[idx + 1])
 
             if not speaking_announced:
                 session.state = "speaking"
@@ -1504,6 +1534,7 @@ async def _stream_tts_reply(
                     "total": len(chunks),
                     "text": chunk,
                     "emotion": emotion,
+                    "tts_engine": chosen_engine,
                     "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
                     "elapsed_ms": tts_ms,
                 },
