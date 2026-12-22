@@ -62,19 +62,51 @@ def parse_ws_images(raw_images: Any) -> list[VisionFrame]:
     return frames
 
 
+def describe_frame_sequence(frames: list[VisionFrame]) -> str:
+    """Build a concise Chinese temporal/spatial framing note for 1 or 2 captured frames."""
+    usable = frames[:MAX_FRAMES_PER_TURN]
+    if not usable:
+        return ""
+    if len(usable) == 1:
+        return "（附带 1 张现场画面）"
+    f0, f1 = usable[0], usable[1]
+    tag_labels = {
+        "before": "操作前/画面1",
+        "after": "操作后/画面2",
+        "speech_start": "开口时画面",
+        "speech_end": "说完时画面",
+        "snap": "现场画面",
+        "photo": "上传照片",
+    }
+    l0 = tag_labels.get(f0.tag, "画面1")
+    l1 = tag_labels.get(f1.tag, "画面2")
+    if l0 == l1:
+        l0, l1 = "第1张（较早/对比前）", "第2张（较新/对比后）"
+    dt_hint = ""
+    if f0.ts_ms > 0 and f1.ts_ms > f0.ts_ms:
+        dt_s = round((f1.ts_ms - f0.ts_ms) / 1000.0, 1)
+        if dt_s <= 600:
+            dt_hint = f"，间隔约 {dt_s} 秒"
+    return (
+        f"（附带 2 张按顺序拍摄的现场画面：第 1 张为「{l0}」，第 2 张为「{l1}」{dt_hint}。"
+        "请先仔细比较两张画面中的物体位置、文字与状态变化，再结合用户问题回答）"
+    )
+
+
 def build_openai_multimodal_content(text: str, frames: list[VisionFrame]) -> str | list[dict[str, Any]]:
     """Build OpenAI-compatible multimodal content array for llama-server (mmproj) or HTTP VLM."""
     if not frames:
         return text
     parts: list[dict[str, Any]] = []
-    for f in frames[:MAX_FRAMES_PER_TURN]:
+    usable = frames[:MAX_FRAMES_PER_TURN]
+    for f in usable:
         parts.append(
             {
                 "type": "image_url",
                 "image_url": {"url": f"data:{f.mime_type};base64,{f.b64}"},
             }
         )
-    frame_note = f"（附带 {len(frames[:MAX_FRAMES_PER_TURN])} 张现场画面）"
+    frame_note = describe_frame_sequence(usable)
     parts.append({"type": "text", "text": f"{frame_note}\n{text}"})
     return parts
 

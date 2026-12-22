@@ -439,6 +439,14 @@ class HouseholdStore:
                 conn.execute("ALTER TABLE turns ADD COLUMN feedback_rating INTEGER NOT NULL DEFAULT 0")
             if "feedback_note" not in turn_cols:
                 conn.execute("ALTER TABLE turns ADD COLUMN feedback_note TEXT NOT NULL DEFAULT ''")
+            # Idempotent migration: RUA-SFT inspired per-step quality & train_worth columns on agent_ops.
+            op_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(agent_ops)").fetchall()}
+            if "step_quality" not in op_cols:
+                conn.execute("ALTER TABLE agent_ops ADD COLUMN step_quality TEXT NOT NULL DEFAULT 'valid_tool'")
+            if "train_worth" not in op_cols:
+                conn.execute("ALTER TABLE agent_ops ADD COLUMN train_worth INTEGER NOT NULL DEFAULT 1")
+            if "recovery_hint" not in op_cols:
+                conn.execute("ALTER TABLE agent_ops ADD COLUMN recovery_hint TEXT NOT NULL DEFAULT ''")
             count = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
             if count == 0:
                 now = int(time.time())
@@ -1010,6 +1018,9 @@ class HouseholdStore:
         elapsed_ms: int = 0,
         ab_synced: bool = False,
         ab_key: str = "",
+        step_quality: str = "valid_tool",
+        train_worth: int = 1,
+        recovery_hint: str = "",
     ) -> int:
         now = int(time.time())
         with self._lock, self._connect() as conn:
@@ -1018,8 +1029,8 @@ class HouseholdStore:
                 INSERT INTO agent_ops (
                     member_id, session_id, backend, model, tool_name,
                     args_summary, result_summary, status, elapsed_ms,
-                    ab_synced, ab_key, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ab_synced, ab_key, step_quality, train_worth, recovery_hint, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     member_id,
@@ -1033,6 +1044,9 @@ class HouseholdStore:
                     int(elapsed_ms),
                     1 if ab_synced else 0,
                     (ab_key or "")[:120],
+                    (step_quality or "valid_tool")[:32],
+                    1 if train_worth else 0,
+                    (recovery_hint or "")[:240],
                     now,
                 ),
             )
@@ -1084,6 +1098,9 @@ class HouseholdStore:
                 "result_summary": str(r["result_summary"]),
                 "status": str(r["status"]),
                 "elapsed_ms": int(r["elapsed_ms"]),
+                "step_quality": str(r["step_quality"]) if "step_quality" in r.keys() else "valid_tool",
+                "train_worth": int(r["train_worth"]) if "train_worth" in r.keys() else 1,
+                "recovery_hint": str(r["recovery_hint"]) if "recovery_hint" in r.keys() else "",
                 "ab_synced": bool(r["ab_synced"]),
                 "ab_key": str(r["ab_key"]),
                 "created_at": int(r["created_at"]),

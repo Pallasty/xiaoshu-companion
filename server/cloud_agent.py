@@ -270,6 +270,18 @@ async def verify_kilo_free_model(
     return True, "ok"
 
 
+READ_ONLY_OBSERVATION_TOOLS = frozenset({
+    "ab_memory_search",
+    "github_read",
+    "home_status",
+    "weather_forecast",
+    "kid_encyclopedia",
+    "cn_web_video_search",
+    "parent_fs_read",
+    "parent_node_tasks",
+})
+
+
 @dataclass
 class AgentOpStep:
     tool_name: str
@@ -277,6 +289,58 @@ class AgentOpStep:
     result_summary: str
     status: str = "ok"
     elapsed_ms: int = 0
+    step_quality: str = "valid_tool"  # valid_observation | valid_tool | recovery | redundant_retry | failed
+    train_worth: int = 1  # 1 = useful supervised step (decoupled from final turn outcome), 0 = mask out
+    recovery_hint: str = ""
+
+
+def classify_step_and_recovery(
+    *,
+    tool_name: str,
+    args_summary: str,
+    result: dict[str, Any],
+    status: str,
+    prior_steps: list[AgentOpStep],
+) -> tuple[str, int, str]:
+    """PyRUA + RUA-SFT inspired per-step evidence verification & supervision classification.
+
+    Decouples per-step usefulness (`train_worth` 0/1) from final episode success and
+    emits a concise recovery hint to prevent blind retries on identical arguments.
+    """
+    same_prior = any(
+        s.tool_name == tool_name and s.args_summary == args_summary
+        for s in prior_steps
+    )
+    if same_prior:
+        return (
+            "redundant_retry",
+            0,
+            "检测到与前一步参数完全相同的重复调用；请勿盲目重试，请调整参数、检查前置证据或直接基于已有证据作答。",
+        )
+
+    ok_flag = status == "ok" and result.get("ok") is not False
+    if not ok_flag:
+        err_text = str(result.get("error") or status or "").strip()
+        if status == "rejected" or "白名单" in err_text or "权限" in err_text or "拒绝" in err_text:
+            hint = "当前操作超出权限或白名单边界，禁止重试；请直接向用户说明限制或改用允许的只读查询/提案工具。"
+        else:
+            hint = f"上一步工具未获得有效结果（{err_text[:80] or status}）；如需重试请先修改参数或换一种验证手段，最多补试一次。"
+        return "failed", 0, hint
+
+    prev_had_failure = bool(
+        prior_steps
+        and prior_steps[-1].step_quality in ("failed", "redundant_retry")
+    )
+    if prev_had_failure:
+        return "recovery", 1, ""
+
+    if tool_name in READ_ONLY_OBSERVATION_TOOLS:
+        # Empty search result is still a valid observation, just advise broadening or summarizing.
+        if result.get("count") == 0 or (isinstance(result.get("links"), list) and len(result["links"]) == 0 and result.get("count") is None):
+            return "valid_observation", 1, "本次检索返回空结果；如需再查请更换关键词，否则直接结合常识作答。"
+        return "valid_observation", 1, ""
+
+    return "valid_tool", 1, ""
 
 
 @dataclass
@@ -899,9 +963,25 @@ async def run_openai_compatible_agent(
                 fn_name = str(fn.get("name") or "")
                 fn_args = fn.get("arguments") or "{}"
                 tool_res, step = await tool_executor.execute(fn_name, fn_args)
+                step_quality, train_worth, recovery_hint = classify_step_and_recovery(
+                    tool_name=step.tool_name,
+                    args_summary=step.args_summary,
+                    result=tool_res if isinstance(tool_res, dict) else {},
+                    status=step.status,
+                    prior_steps=steps,
+                )
+                step.step_quality = step_quality
+                step.train_worth = train_worth
+                step.recovery_hint = recovery_hint
                 steps.append(step)
-                # FreeHand-style explicit step-budget meter so the model knows when to stop and summarize.
+                # Explicit step-budget + PyRUA-style evidence verification feedback so the model
+                # verifies state changes and avoids blind retries.
                 tool_payload = dict(tool_res)
+                tool_payload["_verification"] = {
+                    "step_quality": step_quality,
+                    "evidence_ok": step_quality in ("valid_observation", "valid_tool", "recovery"),
+                    "recovery_hint": recovery_hint,
+                }
                 tool_payload["_budget"] = {
                     "remaining_tool_rounds": max(0, rounds_left - 1),
                     "steps_used": len(steps),
@@ -955,6 +1035,8 @@ async def record_and_sync_op_logs(
             result_summary=turn_summary[:320],
             status=turn_status,
             elapsed_ms=turn_elapsed_ms,
+            step_quality="valid_tool" if turn_status == "ok" else "failed",
+            train_worth=1 if turn_status == "ok" else 0,
         )
     ]
     recorded_ids: list[int] = []
@@ -971,6 +1053,9 @@ async def record_and_sync_op_logs(
                 result_summary=step.result_summary,
                 status=step.status,
                 elapsed_ms=step.elapsed_ms,
+                step_quality=step.step_quality,
+                train_worth=step.train_worth,
+                recovery_hint=step.recovery_hint,
             )
             recorded_ids.append(op_id)
         if ab is not None:

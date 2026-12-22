@@ -1092,10 +1092,23 @@
     }
   }
 
+  function appendPendingVisionFrame(frame) {
+    if (!frame) return;
+    if (pendingVisionFrames.length === 0) {
+      pendingVisionFrames = [{ ...frame, tag: "before" }];
+    } else if (pendingVisionFrames.length === 1) {
+      pendingVisionFrames = [pendingVisionFrames[0], { ...frame, tag: "after" }];
+    } else {
+      pendingVisionFrames = [pendingVisionFrames[0], { ...frame, tag: "after" }];
+    }
+    renderPendingPhotos();
+  }
+
   function renderPendingPhotos() {
     if (!pendingPhotoBar) return;
     if (pendingVisionFrames.length === 0) {
       pendingPhotoBar.classList.add("hidden");
+      if (askPhotoNowBtn) askPhotoNowBtn.textContent = "✨ 直接问小树";
       return;
     }
     const last = pendingVisionFrames[pendingVisionFrames.length - 1];
@@ -1103,7 +1116,12 @@
       pendingPhotoThumb.src = `data:${last.mime_type};base64,${last.b64}`;
     }
     if (pendingPhotoLabel) {
-      pendingPhotoLabel.textContent = `已准备 ${pendingVisionFrames.length} 张画面，说话或点右侧发送给小树`;
+      pendingPhotoLabel.textContent = pendingVisionFrames.length >= 2
+        ? "已准备 2 张前后对比画面，点击即可分析变化！"
+        : "已准备 1 张画面（再拍 1 张可做前后变化对比）";
+    }
+    if (askPhotoNowBtn) {
+      askPhotoNowBtn.textContent = pendingVisionFrames.length >= 2 ? "🔍 对比两张图" : "✨ 直接问小树";
     }
     pendingPhotoBar.classList.remove("hidden");
   }
@@ -1218,8 +1236,7 @@
             setVisualState("thinking", "curious");
             sendJson({ type: "text_turn", text: autoAskPrompt, images: [frame] });
           } else {
-            pendingVisionFrames = [frame];
-            renderPendingPhotos();
+            appendPendingVisionFrame(frame);
           }
         }
       };
@@ -4052,9 +4069,10 @@
     snapFrameBtn.addEventListener("click", () => {
       const cap = captureVideoFrame("snap");
       if (cap) {
-        pendingVisionFrames = [cap.frame];
-        renderPendingPhotos();
-        metaLine.textContent = "已拍下 1 张画面，点“直接问小树”或按住说话吧";
+        appendPendingVisionFrame(cap.frame);
+        metaLine.textContent = pendingVisionFrames.length >= 2
+          ? "已拍下前后 2 张对比画面，点“对比两张图”或说话让小树找变化吧"
+          : "已拍下第 1 张画面，可直接问小树，或再拍 1 张做前后对比";
       }
     });
   }
@@ -4078,9 +4096,16 @@
       stopPlayback();
       const imgs = pendingVisionFrames.slice(0, 2);
       clearPendingPhotos();
-      beginNewUserTurn(`[📷×${imgs.length}] 请帮我看看这张图！`);
+      const isCompare = imgs.length >= 2;
+      beginNewUserTurn(isCompare ? "[📷×2 前后对比] 请帮我看看这两张画面发生了什么变化！" : "[📷×1] 请帮我看看这张图！");
       setVisualState("thinking", "curious");
-      sendJson({ type: "text_turn", text: "请看看这张画面，用小朋友听得懂的话告诉我你看到了什么！", images: imgs });
+      sendJson({
+        type: "text_turn",
+        text: isCompare
+          ? "请仔细对比这两张按顺序拍下的画面，告诉我哪些物体位置、数字或状态发生了变化，并用清晰易懂的话总结出来！"
+          : "请看看这张画面，用小朋友听得懂的话告诉我你看到了什么！",
+        images: imgs,
+      });
     });
   }
 
