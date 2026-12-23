@@ -78,7 +78,7 @@ elif [ -x "$QWEN4_BIN" ] && [ -f "$QWEN4_MODEL_PATH" ]; then
     --device "Vulkan${VK_IDX}" -ngl 99 \
     --n-cpu-moe "$QWEN4_N_CPU_MOE" -ot per_layer_token_embd=CPU \
     --load-mode none -t "$QWEN4_THREADS" --poll 0 \
-    -c 8192 -np 1 -ctk q8_0 -ctv q8_0 --image-max-tokens 768 -fa on --jinja --reasoning-format none \
+    -c 8192 -np 1 -ctk q8_0 -ctv q8_0 --image-max-tokens 1024 -fa on --jinja --reasoning-format none \
     --host 127.0.0.1 --port 18082 --alias qwen4 \
     > "$LOG_DIR/qwen4-server.log" 2>&1 &
   echo $! > "$PID_DIR/qwen4-server.pid"

@@ -15,7 +15,7 @@ exec /4TNVMe3/xiaoshu-companion-runtime/src/llama.cpp/build-vulkan/bin/llama-ser
   -np 1 \
   -ctk q8_0 \
   -ctv q8_0 \
-  --image-max-tokens 768 \
+  --image-max-tokens 1024 \
   -fa on \
   --jinja \
   --reasoning-format none \

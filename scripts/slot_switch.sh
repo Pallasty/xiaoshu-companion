@@ -73,7 +73,7 @@ start_qwen4() {
       --mmproj "$QWEN4_MMPROJ" \
       --device Vulkan1 -ngl 99 --n-cpu-moe 3 -ot per_layer_token_embd=CPU \
       --load-mode none -t 16 --poll 0 -c 8192 -np 1 -ctk q8_0 -ctv q8_0 \
-      --image-max-tokens 768 -fa on --jinja --reasoning-format none \
+      --image-max-tokens 1024 -fa on --jinja --reasoning-format none \
       --host 127.0.0.1 --port 18082 --alias qwen4 \
       > "$LOG_DIR/qwen4-server.log" 2>&1 &
     echo $! > "$QWEN4_PID_FILE"
