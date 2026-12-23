@@ -148,31 +148,47 @@ html, body {
 }
 
 .route-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
   background: #fef3c7;
   color: #92400e;
+  border: 1px solid rgba(245, 158, 11, 0.28);
   font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
+  font-weight: 700;
+  padding: 5px 12px;
   border-radius: 999px;
+  letter-spacing: 0.01em;
 }
 .route-badge.cloud {
   background: #dbeafe;
   color: #1e40af;
+  border-color: rgba(59, 130, 246, 0.28);
 }
 
 .icon-btn {
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.72);
   background: var(--card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-radius: 50%;
   width: 44px;
   height: 44px;
-  font-size: 20px;
+  font-size: 19px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   box-shadow: var(--shadow);
   flex-shrink: 0;
+  transition: transform 0.14s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.icon-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+.icon-btn:active {
+  transform: scale(0.95);
 }
 
 .avatar-zone {
@@ -487,18 +503,19 @@ body[data-thinking-motion="minimal"][data-state="thinking"] .vu-fill {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-height: 148px;
   max-height: 44dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 10px 10px 12px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.42);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  padding: 12px 14px 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  scrollbar-width: thin;
 }
 .chat-history,
 .live-turn {
@@ -2560,48 +2577,64 @@ body[data-theme="aurora"] .drawer-tab.is-active {
 .inline-video-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.inline-video-card:hover {
+  border-color: var(--accent);
 }
 .inline-video-preview-row {
   display: flex;
-  gap: 10px;
-  align-items: stretch;
+  gap: 12px;
+  align-items: center;
 }
 .inline-video-thumb-btn {
   position: relative;
-  flex: 0 0 132px;
-  height: 76px;
+  flex: 0 0 144px;
+  aspect-ratio: 16 / 9;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   padding: 0;
   cursor: pointer;
   background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
 }
 .inline-video-thumb-btn img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 0.22s ease;
+}
+.inline-video-thumb-btn:hover img {
+  transform: scale(1.04);
 }
 .inline-video-play-icon {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.76);
+  backdrop-filter: blur(4px);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 15px;
   padding-left: 2px;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+.inline-video-thumb-btn:hover .inline-video-play-icon {
+  transform: scale(1.1);
+  background: var(--accent);
 }
 .inline-video-info {
   flex: 1;

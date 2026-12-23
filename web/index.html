@@ -309,6 +309,15 @@
             <button type="submit">保存城市</button>
             <span class="meta-line" id="homeCityStatus">天气城市：未设置</span>
           </form>
+          <form class="member-add-form" id="memberAddForm">
+            <input id="newMemberName" type="text" placeholder="新增家庭成员称呼（如：小明/爷爷）" maxlength="16" autocomplete="off" />
+            <select id="newMemberRole">
+              <option value="child">儿童</option>
+              <option value="parent">家长</option>
+              <option value="guest">访客</option>
+            </select>
+            <button type="submit">添加成员</button>
+          </form>
           <div class="drawer-row avatar-picker-row">
             <span id="avatarPickerLabel">小树形象：</span>
             <div class="avatar-picker" id="avatarPicker" role="radiogroup" aria-labelledby="avatarPickerLabel"></div>
@@ -628,15 +637,6 @@
               <button class="mini-btn" id="viewHistoryBtn" type="button">查看当前成员</button>
             </div>
             <div class="history-list hidden" id="historyList"></div>
-            <form class="member-add-form" id="memberAddForm">
-              <input id="newMemberName" type="text" placeholder="新增成员称呼（如：小明/爷爷）" maxlength="16" autocomplete="off" />
-              <select id="newMemberRole">
-                <option value="child">儿童</option>
-                <option value="parent">家长</option>
-                <option value="guest">访客</option>
-              </select>
-              <button type="submit">添加</button>
-            </form>
             <div class="drawer-row">
               <span class="meta-line" id="memoryStatsLine">AB 长期记忆（family:*）：点右侧查看</span>
               <button class="mini-btn" id="viewMemoriesBtn" type="button">查看长期记忆</button>
