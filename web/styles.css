@@ -2837,6 +2837,112 @@ body[data-theme="aurora"] .advanced-risk-pill {
   color: #fef3c7 !important;
 }
 
+/* ===== 阶段一：具身生命感（自然眨眼图层 + 思考气泡轨迹 + 声波呼吸环） ===== */
+.avatar-rig {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center 80%;
+}
+.avatar-face-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.avatar-face-overlay .eye-lid {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center top;
+  transform: scaleY(0.05);
+  transition: transform 0.085s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.06s ease;
+}
+.avatar-face-overlay .eye-lash {
+  opacity: 0;
+  fill: none;
+  stroke-linecap: round;
+  transition: opacity 0.07s ease;
+}
+.avatar-rig.is-blinking .avatar-face-overlay .eye-lid {
+  opacity: 0.96;
+  transform: scaleY(1);
+}
+.avatar-rig.is-blinking .avatar-face-overlay .eye-lash {
+  opacity: 0.85;
+}
+/* 让整个 avatar-rig（含 PNG + 眨眼 SVG 图层）同步执行呼吸/思考/说话动画 */
+body[data-state="idle"] .avatar-rig { animation: breathe 3.4s ease-in-out infinite; }
+body[data-state="listening"] .avatar-rig { transform: scale(1.03); transition: transform 0.25s ease; }
+body[data-state="thinking"] .avatar-rig { animation: sway 1.6s ease-in-out infinite; }
+body[data-state="thinking"][data-stage="searching"] .avatar-rig { animation: searchPeek 1.5s ease-in-out infinite; }
+body[data-state="thinking"][data-stage="deep_thinking"] .avatar-rig { animation: deepThinkBob 2.0s ease-in-out infinite; }
+body[data-state="thinking"][data-stage="organizing"] .avatar-rig { animation: organizeLift 0.95s ease-in-out infinite; }
+body[data-state="speaking"] .avatar-rig { animation: bounceSpeak 0.65s ease-in-out infinite; }
+body[data-state="idle"] .avatar-rig .linglian-avatar,
+body[data-state="thinking"] .avatar-rig .linglian-avatar,
+body[data-state="speaking"] .avatar-rig .linglian-avatar {
+  animation: none;
+}
+
+/* 思考时右上角柔和浮现的思考小气泡轨迹 */
+.thought-dots {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 5px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+  z-index: 4;
+}
+.thought-dots span {
+  display: block;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.72;
+  box-shadow: 0 0 10px var(--accent-soft);
+}
+.thought-dots span:nth-child(1) { width: 6px; height: 6px; }
+.thought-dots span:nth-child(2) { width: 9px; height: 9px; margin-left: 8px; }
+.thought-dots span:nth-child(3) { width: 13px; height: 13px; margin-left: 16px; }
+body[data-state="thinking"] .thought-dots {
+  opacity: 1;
+}
+body[data-state="thinking"] .thought-dots span {
+  animation: thoughtFloat 1.5s ease-in-out infinite;
+}
+body[data-state="thinking"] .thought-dots span:nth-child(2) { animation-delay: 0.22s; }
+body[data-state="thinking"] .thought-dots span:nth-child(3) { animation-delay: 0.44s; }
+@keyframes thoughtFloat {
+  0%, 100% { transform: translateY(0) scale(0.9); opacity: 0.42; }
+  50% { transform: translateY(-5px) scale(1.12); opacity: 0.95; }
+}
+
+/* 聆听 / 说话时的柔和外扩声波光环 */
+.voice-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+body[data-state="listening"] .voice-ring,
+body[data-state="speaking"] .voice-ring {
+  animation: voiceRipple 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+@keyframes voiceRipple {
+  0% { transform: scale(0.86); opacity: 0.55; }
+  100% { transform: scale(1.24); opacity: 0; }
+}
+
 /* Per-member advanced policy scope & inline chat video preview/player */
 .advanced-member-scope-bar {
   background: #f0fdf4;

@@ -259,7 +259,66 @@
   const onkyoLine = document.getElementById("onkyoLine");
   const gatewayLine = document.getElementById("gatewayLine");
   const linglianAvatarImg = document.getElementById("linglianAvatar");
+  const avatarRig = document.getElementById("avatarRig");
+  const avatarBlinkGroup = document.getElementById("avatarBlinkGroup");
   const avatarHalo = document.getElementById("avatarHalo");
+
+  // Phase 1: Per-avatar natural blink eye coordinates (viewBox 0..100) + local eyelid tone
+  const AVATAR_EYE_RIGS = {
+    xiaoshu:  { lx: 45.7, ly: 44.3, lrx: 3.8, lry: 4.6, rx: 65.8, ry: 44.5, rrx: 4.0, rry: 4.6, lid: "#d9c2f0", lash: "#4a2c59" },
+    linglian: { lx: 45.7, ly: 44.3, lrx: 3.8, lry: 4.6, rx: 65.8, ry: 44.5, rrx: 4.0, rry: 4.6, lid: "#d9c2f0", lash: "#4a2c59" },
+    yuya:     { lx: 41.2, ly: 52.7, lrx: 3.8, lry: 3.6, rx: 58.8, ry: 51.4, rrx: 3.8, rry: 3.6, lid: "#f0eee0", lash: "#4d3522" },
+    xinghe:   { lx: 43.2, ly: 32.8, lrx: 3.2, lry: 3.2, rx: 56.8, ry: 31.8, rrx: 3.2, rry: 3.2, lid: "#2d8f8b", lash: "#0b2e33" },
+    yunshu:   { lx: 44.9, ly: 39.6, lrx: 4.4, lry: 4.2, rx: 61.5, ry: 37.3, rrx: 4.4, rry: 4.0, lid: "#e8d6bc", lash: "#4b3621" },
+    xinghang: { lx: 42.0, ly: 40.6, lrx: 3.6, lry: 3.8, rx: 53.5, ry: 41.4, rrx: 3.4, rry: 3.8, lid: "#f5e8d6", lash: "#2b3048" },
+    longya:   { lx: 45.1, ly: 33.4, lrx: 4.0, lry: 4.4, rx: 57.2, ry: 35.8, rrx: 3.6, rry: 3.8, lid: "#b8c768", lash: "#3a451a" },
+    qinyun:   { lx: 40.4, ly: 39.5, lrx: 3.0, lry: 3.2, rx: 53.1, ry: 36.8, rrx: 3.2, rry: 3.2, lid: "#f2e5cb", lash: "#384b44" },
+    jixin:    { lx: 43.5, ly: 42.2, lrx: 2.8, lry: 3.0, rx: 56.5, ry: 42.2, rrx: 2.8, rry: 3.0, lid: "#2e5c3e", lash: "#152b1e" },
+    helv:     { lx: 42.6, ly: 46.3, lrx: 3.6, lry: 4.6, rx: 64.1, ry: 45.5, rrx: 3.6, rry: 4.8, lid: "#a8ccb0", lash: "#2c4635" },
+    yesui:    { lx: 39.6, ly: 45.9, lrx: 4.0, lry: 5.8, rx: 61.1, ry: 44.3, rrx: 3.8, rry: 5.4, lid: "#7372be", lash: "#241d4a" },
+    paotuan:  { lx: 37.5, ly: 45.7, lrx: 4.8, lry: 3.8, rx: 64.5, ry: 45.3, rrx: 4.8, rry: 3.8, lid: "#f5b8c8", lash: "#592b3a" },
+    mianer:   { lx: 43.0, ly: 44.5, lrx: 4.6, lry: 3.6, rx: 67.2, ry: 40.4, rrx: 4.4, rry: 3.6, lid: "#fce8c9", lash: "#5e4328" },
+    lurong:   { lx: 37.3, ly: 45.7, lrx: 4.6, lry: 3.6, rx: 60.7, ry: 42.4, rrx: 4.4, rry: 3.6, lid: "#d1e4df", lash: "#29464d" },
+    taoqiu:   { lx: 36.1, ly: 46.5, lrx: 4.6, lry: 3.8, rx: 61.1, ry: 43.0, rrx: 4.4, rry: 3.8, lid: "#fbd1a4", lash: "#5e3622" },
+    dengdou:  { lx: 36.0, ly: 36.0, lrx: 4.6, lry: 4.4, rx: 58.8, ry: 40.2, rrx: 4.6, rry: 4.2, lid: "#e6c97a", lash: "#523a16" },
+  };
+  let blinkTimerId = null;
+
+  function renderAvatarBlinkRig(avatarId) {
+    if (!avatarBlinkGroup) return;
+    const rig = AVATAR_EYE_RIGS[avatarId];
+    if (!rig) {
+      avatarBlinkGroup.innerHTML = "";
+      return;
+    }
+    const mkEye = (cx, cy, rx, ry) => (
+      `<ellipse class="eye-lid" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${rig.lid}"/>` +
+      `<path class="eye-lash" d="M ${(cx - rx * 0.72).toFixed(1)} ${(cy + ry * 0.12).toFixed(1)} Q ${cx} ${(cy + ry * 0.55).toFixed(1)} ${(cx + rx * 0.72).toFixed(1)} ${(cy + ry * 0.12).toFixed(1)}" stroke="${rig.lash}" stroke-width="1.15"/>`
+    );
+    avatarBlinkGroup.innerHTML = mkEye(rig.lx, rig.ly, rig.lrx, rig.lry) + mkEye(rig.rx, rig.ry, rig.rrx, rig.rry);
+  }
+
+  function scheduleNextBlink() {
+    if (blinkTimerId) clearTimeout(blinkTimerId);
+    const delay = 2800 + Math.random() * 3400;
+    blinkTimerId = setTimeout(() => {
+      if (avatarRig && avatarBlinkGroup && avatarBlinkGroup.childNodes.length > 0 && document.body.dataset.state !== "stopped") {
+        avatarRig.classList.add("is-blinking");
+        setTimeout(() => {
+          avatarRig.classList.remove("is-blinking");
+          // 20% chance of a natural double-blink
+          if (Math.random() < 0.2) {
+            setTimeout(() => {
+              avatarRig.classList.add("is-blinking");
+              setTimeout(() => avatarRig.classList.remove("is-blinking"), 135);
+            }, 140);
+          }
+        }, 155);
+      }
+      scheduleNextBlink();
+    }, delay);
+  }
+  scheduleNextBlink();
   const memberSelect = document.getElementById("memberSelect");
   const memberPill = memberSelect ? memberSelect.closest(".member-pill") : null;
   const vpToast = document.getElementById("vpToast");
@@ -1702,6 +1761,7 @@
       // Xidengpu Lotus Friend PNG sprite + authentic theme palette & halo glow
       linglianAvatarImg.src = preset.image_url;
       linglianAvatarImg.alt = preset.label || known;
+      renderAvatarBlinkRig(known);
       document.querySelectorAll(".linglian-avatar[data-avatar]").forEach((el) => {
         el.classList.toggle("hidden", el !== linglianAvatarImg);
       });

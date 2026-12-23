@@ -54,10 +54,17 @@
       <section class="avatar-zone" id="avatarZone" aria-label="小树（铃帘形象），点击可打断">
         <div class="halo" id="avatarHalo"></div>
         <div class="linglian-stage">
+          <div class="voice-ring" aria-hidden="true"></div>
+          <div class="thought-dots" aria-hidden="true"><span></span><span></span><span></span></div>
           <span class="sparkle s1" aria-hidden="true">✦</span>
           <span class="sparkle s2" aria-hidden="true">✧</span>
           <span class="sparkle s3" aria-hidden="true">✦</span>
-          <img class="linglian-avatar" id="linglianAvatar" data-avatar="xiaoshu" src="/static/linglian.png" alt="小树 · 铃帘形象" />
+          <div class="avatar-rig" id="avatarRig">
+            <img class="linglian-avatar" id="linglianAvatar" data-avatar="xiaoshu" src="/static/linglian.png" alt="小树 · 铃帘形象" />
+            <svg class="avatar-face-overlay" id="avatarFaceOverlay" viewBox="0 0 100 100" aria-hidden="true">
+              <g class="eye-lid-group" id="avatarBlinkGroup"></g>
+            </svg>
+          </div>
           <svg class="linglian-avatar preset-avatar hidden" data-avatar="sunflower" viewBox="0 0 200 200" role="img" aria-label="暖阳向日葵">
             <g>
               <ellipse cx="100" cy="46" rx="17" ry="30" fill="#fbbf24"/>
