@@ -34,9 +34,29 @@ def render(unit: str, source: str) -> str:
         "ExecStartPre=/usr/bin/test -s %h/.agent-bridge-secure/data/agent-bridge/state.db",
         "ExecStartPre=/usr/bin/test -O %h/.agent-bridge-secure/data/agent-bridge/state.db",
     ]
+    if unit == REPLAY:
+        # Reset old inline provider credentials. Keep the later gte.conf embedding profile.
+        lines = lines[:1] + ["Environment="] + lines[1:]
+        lines += [
+            "Environment=OPENAI_BASE_URL=http://127.0.0.1:18082/v1",
+            "Environment=AGENT_BRIDGE_LLM_PROVIDER=openai AGENT_BRIDGE_LLM_MODEL=qwen4",
+            "Environment=AGENT_BRIDGE_LLM_FALLBACK=0",
+            "UnsetEnvironment=OPENAI_API_KEY ANTHROPIC_API_KEY HTTP_PROXY HTTPS_PROXY ALL_PROXY",
+            "IPAddressDeny=any", "IPAddressAllow=localhost",
+            "TimeoutStartSec=200", "UMask=0077", "StandardOutput=journal", "StandardError=journal",
+            "ExecStart=", "ExecStart=/usr/bin/python3 -I -B %h/.agent-bridge-secure/maintenance/replay_local.py",
+        ]
     if unit == DECAY:
         lines += ["ExecStart=", *("ExecStart=" + cmd for cmd in commands)]
     return "\n".join(lines) + "\n"
+
+
+def install_file(dest: Path, body: str) -> None:
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", dir=dest.parent, delete=False) as tmp:
+        tmp.write(body)
+    os.replace(tmp.name, dest)
 
 
 def main() -> None:
@@ -53,16 +73,22 @@ def main() -> None:
         dest = root / (unit + ".d") / "70-ab-private-store.conf"
         body = render(unit, (root / unit).read_text())
         if dest.exists():
-            if dest.read_text() != body:
+            if dest.read_text() == body:
+                continue
+            # Only upgrade our exact prior path-only drop-in.
+            if unit != REPLAY or dest.read_text() != "\n".join(
+                    line for line in body.splitlines()[:6] if line != "Environment=") + "\n":
                 raise FileExistsError(dest)
-            continue
         pending[dest] = body
+    wrapper = home / ".agent-bridge-secure/maintenance/replay_local.py"
+    if args.install:
+        wrapper.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        install_file(wrapper, Path(__file__).with_name(wrapper.name).read_text())
     for dest, body in pending.items():
         print(dest)
         if args.install:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            with dest.open("x") as output:
-                output.write(body)
+            install_file(dest, body)
     if args.install:
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
 

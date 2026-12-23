@@ -46,6 +46,16 @@ def check() -> dict[str, bool]:
             and commands.count("ignore_errors=no") == n and "ignore_errors=yes" not in commands
             and prop(name + ".timer", "ActiveState") == "active"
         )
+        if suffix == "dream-replay":
+            deployed = home / ".agent-bridge-secure/maintenance/replay_local.py"
+            result["local_only"] = (
+                "OPENAI_BASE_URL=http://127.0.0.1:18082/v1" in env
+                and "AGENT_BRIDGE_LLM_FALLBACK=0" in env
+                and "AGENT_BRIDGE_LLM_MODEL=qwen4" in env
+                and not any(k.startswith("OPENAI_API_KEY=") for k in env)
+                and str(deployed) in commands
+                and deployed.read_bytes() == Path(__file__).with_name(deployed.name).read_bytes()
+            )
     # Unauthenticated loopback liveness only. No redirect, credentials, or member endpoints.
     client = http.client.HTTPSConnection("127.0.0.1", 8443, timeout=5,
                                          context=ssl._create_unverified_context())

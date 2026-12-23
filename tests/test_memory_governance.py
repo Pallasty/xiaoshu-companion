@@ -125,3 +125,32 @@ def test_direct_qwen_turn_no_raw_audit(tmp_path: Path) -> None:
         ]
         for body, in conn.execute("SELECT content FROM memories WHERE kind='companion_op_log'"):
             assert "synthetic-answer" not in body and "闲聊" not in body
+
+
+def test_local_replay_reports_semantic_failure() -> None:
+    from scripts.replay_local import classify
+
+    picked = "after dedupe + size guard: 2 clusters to summarize\n"
+    written = "done — 1 summary memories written"
+    reject = "  apply failed: faithfulness gate rejected (score below threshold)\n"
+    success, metrics = classify(picked + reject + written, 0)
+    assert success and metrics["rejected"] == metrics["written"] == 1
+    assert not classify(picked + "  LLM consolidation failed: parsing\n" + written, 0)[0]
+    assert not classify(picked + written, 0)[0]
+    assert not classify(picked + reject + written, 1)[0]
+    assert not classify("", 0)[0]
+    assert classify("after dedupe + size guard: 0 clusters to summarize", 0)[0]
+
+
+def test_maintenance_preserves_checks_without_silent_failure() -> None:
+    from scripts.ab_maintenance import DECAY, REPLAY, STEPS, render
+
+    prefix = "ExecStart=-%h/.local/bin/agent-bridge.real dream "
+    body = render(DECAY, "\n".join(prefix + step for step in STEPS))
+    assert "ExecStart=-" not in body and body.count("ExecStart=") == len(STEPS) + 1
+    assert "AGENT_BRIDGE_DB=%h/.agent-bridge-secure/data/agent-bridge/state.db" in body
+    with pytest.raises(ValueError):
+        render(DECAY, prefix + "decay-unused")
+    local = render(REPLAY, prefix + "replay")
+    assert "AGENT_BRIDGE_LLM_FALLBACK=0" in local and "127.0.0.1:18082" in local
+    assert "IPAddressDeny=any" in local and "replay_local.py" in local
