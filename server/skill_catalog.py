@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -12,7 +13,7 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .ab_bridge import FAMILY_SHARED_SCOPE, AgentBridgeAdapter
 from .household_store import HouseholdStore
@@ -224,7 +225,8 @@ class SkillCoach:
         self.locks = {skill: asyncio.Lock() for skill in SKILLS}
 
     async def answer(self, ab: AgentBridgeAdapter, store: HouseholdStore, text: str,
-                     reserve: Callable[[], bool], *, public: bool = False) -> Answer | None:
+                     reserve: Callable[[], bool], *, public: bool = False,
+                     anti_patterns: Any | None = None) -> Answer | None:
         clean = text.strip().rstrip("。！？?!")
         if clean in {"你学会了什么", "你有哪些共享技能", "共享技能目录", "你学会了什么新本领"}:
             examples = [item.example for name, item in SKILLS.items()
@@ -260,7 +262,30 @@ class SkillCoach:
                                 raw = await teach(name)
                             except (OSError, TimeoutError, UnicodeError):
                                 raw = ""
-                            await asyncio.to_thread(publish_skill, ab, name, raw)
+                            vetoed = (
+                                bool(raw)
+                                and anti_patterns is not None
+                                and await asyncio.to_thread(anti_patterns.check_veto, name, raw) is not None
+                            )
+                            published = False if vetoed else await asyncio.to_thread(publish_skill, ab, name, raw)
+                            if raw and not vetoed and not published and anti_patterns is not None and not validated(name, raw):
+                                try:
+                                    from .skill_contracts import AntiPattern
+
+                                    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+                                    await asyncio.to_thread(
+                                        anti_patterns.record,
+                                        AntiPattern(
+                                            pattern_id=f"ap_{name}_{digest[:12]}",
+                                            skill_id=name,
+                                            failure_signature="teacher_validation_failed",
+                                            attribution="teacher_output_rejected_by_rubric",
+                                            remedy="reject_invalid_plan_and_keep_verified_only",
+                                            payload_sha256=digest,
+                                        ),
+                                    )
+                                except Exception:
+                                    pass
                             _, plan = await asyncio.to_thread(inspect_skill, ab, name)
                     finally:
                         await asyncio.to_thread(store.finish_skill, key, owner, asked and not plan)

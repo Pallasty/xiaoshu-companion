@@ -57,6 +57,8 @@ from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .skill_catalog import SkillCoach, directory
+from .skill_contracts import AntiPatternRegistry, SkillContractStore
+from .bitemporal_memory import BitemporalFamilyMemory
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
@@ -284,6 +286,9 @@ class CompanionRuntime:
             SETTINGS.household_db_path,
             retention_days=SETTINGS.raw_history_retention_days,
         )
+        self.skill_contracts = SkillContractStore(self.store.db_path)
+        self.skill_anti_patterns = AntiPatternRegistry(self.store.db_path)
+        self.bitemporal = BitemporalFamilyMemory(self.store.db_path)
         self.controls = ParentControls()
         vp_saved = self.store.get_setting("voiceprint_enabled", "").strip().lower()
         if vp_saved in ("1", "true", "yes"):
@@ -672,6 +677,36 @@ def household_skills() -> dict[str, Any]:
     return {"catalog": directory(RUNTIME.ab), "member": RUNTIME.store.skill_summary(),
             "public": RUNTIME.store.skill_summary("public"),
             "pedagogy": RUNTIME.store.pedagogy_summary()}
+
+
+@app.get("/api/household/members/{member_id}/growth_timeline")
+def member_growth_timeline(member_id: str, limit: int = 50) -> JSONResponse:
+    """Read-only bi-temporal growth timeline for one household member (never touches dev DB)."""
+    mid = (member_id or "").strip().lower()
+    scope = f"family:member:{mid}"
+    if not is_valid_family_scope(scope):
+        return JSONResponse({"ok": False, "error": "invalid member_id"}, status_code=400)
+    capped = max(1, min(200, int(limit)))
+    timeline = RUNTIME.bitemporal.growth_timeline(scope, limit=capped)
+    return JSONResponse({
+        "ok": True,
+        "member_id": mid,
+        "scope": scope,
+        "items": [
+            {
+                "fact_key": item.fact_key,
+                "category": item.category,
+                "topic": item.topic,
+                "content": item.content,
+                "status": item.status,
+                "t_valid_from": item.t_valid_from,
+                "t_valid_until": item.t_valid_until,
+                "evidence_count": item.evidence_count,
+                "supersedes_key": item.supersedes_key,
+            }
+            for item in timeline
+        ],
+    })
 
 
 @app.get("/api/household/members")
@@ -2505,8 +2540,11 @@ async def _handle_turn(
             if not direct and resource.kind == "practice":
                 direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
         elif not frames and not session.game_context and active_member_obj and not mixed_help(child_text):
-            direct = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, child_text,
-                                                 lambda: reserve("public_skill_enabled"))
+            direct = await RUNTIME.skills.answer(
+                RUNTIME.ab, RUNTIME.store, child_text,
+                lambda: reserve("public_skill_enabled"),
+                anti_patterns=RUNTIME.skill_anti_patterns,
+            )
             if not direct:
                 direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
                                                       lambda: reserve("public_method_enabled"))
@@ -2517,7 +2555,7 @@ async def _handle_turn(
                     or not (session.authorized() or voice_owner == bound_id)):
                 return
             private = await personal_answer(RUNTIME.ab, candidate or child_text, bound_id, session.member_role,
-                                             mode)
+                                             mode, bitemporal=RUNTIME.bitemporal)
             if (not candidate and not session.game_context and private_cue(child_text)
                     and (not private or private[1] == "history_only")
                     and (proposal := await suggest(child_text, session.member_role, mode))):

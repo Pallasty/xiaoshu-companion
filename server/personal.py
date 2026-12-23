@@ -30,7 +30,8 @@ def _active(path: str, scope: str) -> list[tuple[str, str, tuple[str, str]]]:
 
 
 async def personal_answer(ab: AgentBridgeAdapter, text: str, member: str,
-                          role: str, mode: object) -> tuple[str, str] | None:
+                          role: str, mode: object,
+                          bitemporal: object | None = None) -> tuple[str, str] | None:
     """Automatic memory never edits a manual note, a sibling or a shared record."""
     scope = f"family:member:{member}"
     fact = durable_fact(text, role, mode)
@@ -60,6 +61,16 @@ async def personal_answer(ab: AgentBridgeAdapter, text: str, member: str,
                 if not ok:
                     return "没能完整更新这条偏好。", "unavailable"
             if matches:
+                if bitemporal is not None and target:
+                    try:
+                        await asyncio.to_thread(
+                            bitemporal.withdraw_fact,
+                            scope=scope,
+                            category=target[0],
+                            topic=target[1],
+                        )
+                    except Exception:
+                        pass
                 return "好的，已取消这条自动保存的喜好。", "withdrawn"
             return "没有找到这条自动保存的喜好。", "recall_miss"
         if matches:
@@ -71,4 +82,15 @@ async def personal_answer(ab: AgentBridgeAdapter, text: str, member: str,
                                              tags=["local_preference"])
         if not ok:
             return "这次没能存入长期记忆。", "unavailable"
+        if bitemporal is not None and target:
+            try:
+                await asyncio.to_thread(
+                    bitemporal.record_fact,
+                    scope=scope,
+                    category=target[0],
+                    topic=target[1],
+                    content=fact,
+                )
+            except Exception:
+                pass
         return "记好了，" + fact.replace("我", "你", 1) + "。", "updated" if prior else "saved"
