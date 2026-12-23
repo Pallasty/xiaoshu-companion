@@ -3355,6 +3355,7 @@ AVATAR_PRESETS: tuple[dict[str, str], ...] = (
             "bg_bottom": spec.bg_bottom,
             "halo_rgb": spec.halo_rgb,
             "tagline": spec.tagline,
+            "expressions": dict(spec.expressions),
         }
         for spec in AVATAR_CATALOG
     ),

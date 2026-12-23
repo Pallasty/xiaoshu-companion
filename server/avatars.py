@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -18,6 +18,7 @@ class AvatarSpec:
     tagline: str
     persona_hint: str
     default_voice: str = "zf_xiaoxiao"
+    expressions: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -31,6 +32,7 @@ class AvatarSpec:
             "tagline": self.tagline,
             "persona_hint": self.persona_hint,
             "default_voice": self.default_voice,
+            "expressions": dict(self.expressions),
         }
 
 
@@ -156,6 +158,11 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="瓷玉新芽光灵，温润澄澈，最擅长温暖陪伴与自然启蒙",
         persona_hint="你此刻以“玉芽”光灵形象陪伴大家，温润清澈、好奇亲和，像清晨带露的新芽一样温和解答每个问题。",
         default_voice="zf_xiaoxiao",
+        expressions={
+            "thinking": "/static/avatars/expressions/yuya_thinking.png",
+            "happy": "/static/avatars/expressions/yuya_happy.png",
+            "curious": "/static/avatars/expressions/yuya_curious.png",
+        },
     ),
     AvatarSpec(
         avatar_id="xinghe",
@@ -168,6 +175,11 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="极光翡翠星核精灵，沉静睿智，专为工作台与深度思考而生",
         persona_hint="你此刻以“星核”极光精灵形象陪伴大家，沉静利落、条理清晰，擅长工程技术、系统推演与深度问答。",
         default_voice="zm_yunxi",
+        expressions={
+            "thinking": "/static/avatars/expressions/xinghe_thinking.png",
+            "happy": "/static/avatars/expressions/xinghe_happy.png",
+            "curious": "/static/avatars/expressions/xinghe_curious.png",
+        },
     ),
     AvatarSpec(
         avatar_id="chayun",
@@ -180,6 +192,11 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="手捧暖茶露的茶云小灵，舒缓贴心，最适合长辈与慢时光",
         persona_hint="你此刻以“茶云”小精灵形象陪伴大家，从容温厚、语气温柔舒缓，善于生活百科、养生与闲话家常。",
         default_voice="zf_xiaoni",
+        expressions={
+            "thinking": "/static/avatars/expressions/chayun_thinking.png",
+            "happy": "/static/avatars/expressions/chayun_happy.png",
+            "curious": "/static/avatars/expressions/chayun_curious.png",
+        },
     ),
     AvatarSpec(
         avatar_id="yunshu",
@@ -216,6 +233,11 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="背长嫩绿蕨芽的小恐龙精灵，活泼勇敢，最懂恐龙与远古自然",
         persona_hint="你此刻以“龙芽”小恐龙精灵形象陪伴大家，元气满满、乐观勇敢，擅长讲恐龙百科、自然探险和趣味故事。",
         default_voice="zf_xiaoxiao",
+        expressions={
+            "thinking": "/static/avatars/expressions/longya_thinking.png",
+            "happy": "/static/avatars/expressions/longya_happy.png",
+            "curious": "/static/avatars/expressions/longya_curious.png",
+        },
     ),
     AvatarSpec(
         avatar_id="qinyun",

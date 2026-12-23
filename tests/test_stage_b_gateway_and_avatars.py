@@ -35,12 +35,18 @@ def test_all_nine_xidengpu_avatars_have_assets_and_api_exposure():
         rel = spec.image_url.removeprefix("/static/")
         asset = web_dir / rel
         assert asset.exists() and asset.stat().st_size > 10_000, f"missing sprite: {asset}"
+        for expr_key, expr_url in spec.expressions.items():
+            expr_asset = web_dir / expr_url.removeprefix("/static/")
+            assert expr_asset.exists() and expr_asset.stat().st_size > 10_000, f"missing expr {expr_key}: {expr_asset}"
 
     client = TestClient(app)
     resp = client.get("/api/avatars")
     assert resp.status_code == 200
     avatars = resp.json()["avatars"]
     assert expected_ids.issubset({a["id"] for a in avatars})
+    by_id = {a["id"]: a for a in avatars}
+    for flagship in ("yuya", "xinghe", "longya", "chayun"):
+        assert set(by_id[flagship].get("expressions", {}).keys()) == {"thinking", "happy", "curious"}
 
 
 def test_xidengpu_avatar_selection_persists_and_injects_persona(legacy_2b):

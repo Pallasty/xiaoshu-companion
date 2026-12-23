@@ -728,10 +728,60 @@
     }
   }
 
+  // Phase 3: State- & emotion-driven multi-expression sprite switching + zero-flicker preloading
+  const preloadedExprUrls = new Set();
+  let currentExprKey = "idle";
+
+  function preloadAvatarExpressions(preset) {
+    if (!preset || !preset.expressions) return;
+    Object.values(preset.expressions).forEach((url) => {
+      if (url && !preloadedExprUrls.has(url)) {
+        preloadedExprUrls.add(url);
+        const img = new Image();
+        img.src = url;
+      }
+    });
+  }
+
+  function resolveAvatarExpressionKey(state, emotion) {
+    if (state === "thinking") return "thinking";
+    if (state === "listening" || emotion === "curious") return "curious";
+    if (state === "speaking") {
+      if (emotion === "calm" || emotion === "gentle") return "idle";
+      return "happy";
+    }
+    return "idle";
+  }
+
+  function syncAvatarExpressionSprite(state, emotion) {
+    if (!linglianAvatarImg) return;
+    const preset = avatarPresets.find((p) => p.id === currentAvatarId);
+    if (!preset || !preset.image_url) return;
+    const exprs = preset.expressions || {};
+    const wanted = resolveAvatarExpressionKey(state || document.body.dataset.state || "idle", emotion || document.body.dataset.emotion || "happy");
+    const targetUrl = (wanted !== "idle" && exprs[wanted]) ? exprs[wanted] : preset.image_url;
+    const effectiveKey = (wanted !== "idle" && exprs[wanted]) ? wanted : "idle";
+
+    if (linglianAvatarImg.getAttribute("src") !== targetUrl) {
+      linglianAvatarImg.src = targetUrl;
+      if (avatarRig && effectiveKey !== currentExprKey) {
+        avatarRig.classList.remove("expr-swap");
+        void avatarRig.offsetWidth;
+        avatarRig.classList.add("expr-swap");
+      }
+    }
+    currentExprKey = effectiveKey;
+    // Pause idle eyelid blink overlay whenever showing an alternate expression sprite (eye geometry differs)
+    if (avatarBlinkGroup) {
+      avatarBlinkGroup.style.display = (effectiveKey === "idle") ? "" : "none";
+    }
+  }
+
   function setVisualState(state, emotion = "happy", opts = null) {
     const prevState = document.body.dataset.state || "";
     document.body.dataset.state = state;
     document.body.dataset.emotion = emotion || "happy";
+    syncAvatarExpressionSprite(state, emotion);
     if (state === "thinking") {
       const stage = (opts && opts.stage) || currentThinkingStage || "routing";
       const backend = (opts && opts.backend) || (stage === currentThinkingStage ? currentThinkingBackend : "");
@@ -1953,6 +2003,8 @@
     }
     renderAvatarBlinkRig(known);
     renderAvatarSignatureFx(known);
+    preloadAvatarExpressions(preset);
+    syncAvatarExpressionSprite(document.body.dataset.state || "idle", document.body.dataset.emotion || "happy");
     if (avatarPicker) {
       avatarPicker.querySelectorAll(".avatar-choice").forEach((btn) => {
         const on = btn.dataset.avatar === known;

@@ -3042,6 +3042,15 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
   100% { transform: translateY(-10px) scale(1.12); opacity: 0; }
 }
 
+.avatar-rig.expr-swap .linglian-avatar {
+  animation: exprPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes exprPop {
+  0% { transform: scale(0.965); }
+  55% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
 /* Per-member advanced policy scope & inline chat video preview/player */
 .advanced-member-scope-bar {
   background: #f0fdf4;
