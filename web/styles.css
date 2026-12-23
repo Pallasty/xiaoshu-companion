@@ -1494,32 +1494,30 @@ body[data-ui-profile="child_easy"] {
   box-shadow: 0 12px 24px rgba(24, 128, 81, 0.24);
 }
 
-/* Child Easy playful pastel chips & jelly buttons */
+/* Child Easy refined storybook glass chips & harmonious buttons */
 .stage[data-ui-profile="child_easy"] .bubble {
   border-radius: 24px;
   font-size: 18px;
 }
-.stage[data-ui-profile="child_easy"] .quick-chip:nth-child(1) {
-  background: linear-gradient(135deg, #f3e8ff, #e9d5ff);
-  color: #5b21b6;
-}
-.stage[data-ui-profile="child_easy"] .quick-chip:nth-child(2) {
-  background: linear-gradient(135deg, #e0f2fe, #bae6fd);
-  color: #0369a1;
-}
+.stage[data-ui-profile="child_easy"] .quick-chip:nth-child(1),
+.stage[data-ui-profile="child_easy"] .quick-chip:nth-child(2),
 .stage[data-ui-profile="child_easy"] .quick-chip:nth-child(3) {
-  background: linear-gradient(135deg, #fef3c7, #fde68a);
-  color: #92400e;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.07);
 }
 .stage[data-ui-profile="child_easy"] #talkBtn {
-  border-radius: 26px;
-  background: linear-gradient(135deg, #34d399, #10b981);
-  box-shadow: 0 12px 24px rgba(16, 185, 129, 0.28);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #22c55e, #059669);
+  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.28);
 }
 .stage[data-ui-profile="child_easy"] #quickPhotoBtn {
-  border-radius: 26px;
-  background: linear-gradient(135deg, #a78bfa, #6366f1);
-  box-shadow: 0 12px 24px rgba(99, 102, 241, 0.26);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fffbeb, #fef3c7);
+  color: #92400e;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.14);
 }
 
 /* Profile: parent_pro — full workbench */
@@ -2630,7 +2628,27 @@ body[data-theme="aurora"] .visual-card {
   box-shadow: 0 16px 38px rgba(2, 6, 23, 0.42);
 }
 
-/* 底部悬浮交互岛（Floating Glass Dock） */
+.halo {
+  filter: blur(22px);
+}
+/* 统一设置抽屉内所有下拉框的精致外观（修复个人长期记忆原生方框下拉） */
+.parent-drawer select {
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+body[data-theme="aurora"] .parent-drawer select {
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.30);
+}
+
+/* 底部悬浮交互岛（Floating Glass Dock）与和谐配色：主按钮聚焦“说话”，辅助按钮退居柔和玻璃质感 */
 .controls {
   padding: 8px 10px;
   border-radius: 999px;
@@ -2641,12 +2659,57 @@ body[data-theme="aurora"] .visual-card {
   box-shadow: 0 16px 38px rgba(15, 23, 42, 0.09);
 }
 body[data-theme="aurora"] .controls {
-  background: rgba(15, 23, 42, 0.80);
-  border-color: rgba(148, 163, 184, 0.20);
-  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.55);
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.58);
 }
 .controls button {
   border-radius: 999px;
+}
+.quick-photo-btn,
+.vision-btn,
+body[data-theme="storybook"] .quick-photo-btn {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+}
+body[data-theme="aurora"] .quick-photo-btn,
+body[data-theme="aurora"] .vision-btn {
+  background: rgba(30, 41, 59, 0.90);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: none;
+}
+.stop-btn {
+  background: rgba(254, 226, 226, 0.90);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.08);
+}
+body[data-theme="aurora"] .stop-btn {
+  background: rgba(127, 29, 29, 0.46);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  box-shadow: none;
+}
+.quick-chip,
+.quick-chip[data-chip="story"],
+.quick-chip[data-chip="weather"],
+.quick-chip[data-chip="why"],
+body[data-theme="storybook"] .quick-chip {
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+  font-weight: 600;
+}
+body[data-theme="aurora"] .quick-chip {
+  background: rgba(30, 41, 59, 0.78);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
 }
 
 /* ===== 家长抽屉：平板/宽屏改为右侧滑出式磨砂面板（Slide-over Glass Sheet） ===== */
@@ -2753,8 +2816,10 @@ body[data-theme="aurora"] .drawer-tab:hover:not(.is-active) {
   color: #f1f5f9;
 }
 body[data-theme="aurora"] .drawer-tab.is-active {
+  background: var(--accent);
   color: #052e16;
   font-weight: 700;
+  box-shadow: 0 4px 14px rgba(52, 211, 153, 0.28);
 }
 
 /* 风险开关：改用精致左琥珀竖条（accent bar），告别刺眼全红底块 */
