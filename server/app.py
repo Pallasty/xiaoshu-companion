@@ -53,6 +53,12 @@ from .safety import check_child_input, match_instant_command, split_sentences_fo
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .vision import VisionFrame, parse_ws_images
+from .vision_lenses import (
+    choose_lenses_with_rsi,
+    classify_vision_scene,
+    format_lens_badge,
+    lens_combo_key,
+)
 from .weather import geocode_city, home_location_configured
 
 logging.basicConfig(
@@ -777,6 +783,35 @@ async def clear_household_history(member_id: str | None = None):
     )
 
 
+_TURN_VISION_LENS_META: dict[int, tuple[str, str, int]] = {}
+
+
+def _remember_turn_vision_lens(db_turn_id: int, scene_type: str, lens_combo: str, elapsed_ms: int) -> None:
+    if db_turn_id <= 0 or not scene_type or not lens_combo:
+        return
+    if len(_TURN_VISION_LENS_META) >= 200:
+        oldest = next(iter(_TURN_VISION_LENS_META))
+        _TURN_VISION_LENS_META.pop(oldest, None)
+    _TURN_VISION_LENS_META[db_turn_id] = (scene_type, lens_combo, max(0, int(elapsed_ms)))
+
+
+@app.get("/api/vision/lenses")
+async def get_vision_lenses_status():
+    """Inspect current objective RSI vision-lens statistics and active scene->lens choices."""
+    stats = RUNTIME.store.list_vision_lens_stats()
+    scenes = ("homework_ocr", "chart_table", "two_frame_delta", "ui_verify", "general_scene")
+    active = {}
+    for sc in scenes:
+        combo, src = choose_lenses_with_rsi(sc, stats)
+        active[sc] = {
+            "lenses": list(combo),
+            "combo_key": lens_combo_key(combo),
+            "badge": format_lens_badge(combo),
+            "source": src,
+        }
+    return JSONResponse({"ok": True, "active_policy": active, "stats": stats})
+
+
 @app.post("/api/household/turns/{turn_id}/feedback")
 async def rate_household_turn(turn_id: int, payload: dict[str, Any] = Body(...)):
     """Save user thumbs-up (+1) or needs-improvement (-1) rating for a specific turn."""
@@ -788,7 +823,20 @@ async def rate_household_turn(turn_id: int, payload: dict[str, Any] = Body(...))
     ok = RUNTIME.store.rate_turn(turn_id, rating, note)
     if not ok:
         return JSONResponse({"ok": False, "error": "未找到对应的历史回复"}, status_code=404)
-    return JSONResponse({"ok": True, "turn_id": turn_id, "rating": 1 if rating > 0 else (-1 if rating < 0 else 0)})
+    norm_rating = 1 if rating > 0 else (-1 if rating < 0 else 0)
+    # Objective member feedback feeds bounded RSI vision-lens selection when applicable.
+    if norm_rating != 0 and turn_id in _TURN_VISION_LENS_META:
+        sc, combo, el_ms = _TURN_VISION_LENS_META.pop(turn_id)
+        try:
+            RUNTIME.store.record_vision_lens_outcome(
+                scene_type=sc,
+                lens_combo=combo,
+                success=(norm_rating > 0),
+                elapsed_ms=el_ms,
+            )
+        except Exception as exc:
+            logger.debug("Failed to record vision-lens feedback: %s", exc)
+    return JSONResponse({"ok": True, "turn_id": turn_id, "rating": norm_rating})
 
 
 @app.delete("/api/household/turns/{turn_id}")
@@ -2078,6 +2126,7 @@ async def _handle_turn(
             child_safe_filter_enabled=bool(active_ai_prefs.get("child_safe_filter_enabled", session.member_role == "child")),
             resource_sites=list(active_ai_prefs.get("resource_sites") or active_ai_prefs.get("cn_video_sites") or []),
             cn_video_sites=list(active_ai_prefs.get("cn_video_sites") or []),
+            vision_lens_stats=RUNTIME.store.list_vision_lens_stats() if frames else [],
         )
         intent = classify_tool_intent(child_text)
         if intent is not None and not frames:
@@ -2424,6 +2473,11 @@ async def _handle_turn(
                 return
 
             session.state = "thinking"
+            deep_stage_label = ""
+            if frames and plan.backend == "local_qwen4":
+                _sc = classify_vision_scene(child_text, frames)
+                _combo, _ = choose_lenses_with_rsi(_sc, turn_in.vision_lens_stats)
+                deep_stage_label = f"🔍 佩戴「{format_lens_badge(_combo)}」解析画面…"
             if prefetch_task is not None:
                 if not prefetch_task.done():
                     await _send_json(
@@ -2452,6 +2506,7 @@ async def _handle_turn(
                         stage="deep_thinking",
                         emotion="thinking",
                         backend=plan.backend,
+                        stage_label=deep_stage_label,
                     ),
                 )
                 slow_task = _spawn_slow_task()
@@ -2463,6 +2518,7 @@ async def _handle_turn(
                         stage="deep_thinking",
                         emotion="thinking",
                         backend=plan.backend,
+                        stage_label=deep_stage_label,
                     ),
                 )
 
@@ -2512,6 +2568,7 @@ async def _handle_turn(
                     "phase": "deep",
                     "cloud_backend": deep_decision.source,
                     "reported_model": deep_decision.reported_model,
+                    "vision_lens_badge": deep_decision.vision_lens_badge,
                     "agent_tool_steps": len(deep_decision.op_steps),
                     "exec_audit": exec_audit_badge if deep_decision.source in ("codex_exec", "cursor_cli") else "",
                     "emotion": deep_decision.emotion,
@@ -2539,6 +2596,13 @@ async def _handle_turn(
                 deep_decision.elapsed_ms,
                 t_turn_start,
             )
+            if deep_decision.vision_scene and deep_decision.vision_lens_combo:
+                _remember_turn_vision_lens(
+                    db_turn_id,
+                    deep_decision.vision_scene,
+                    deep_decision.vision_lens_combo,
+                    deep_decision.elapsed_ms,
+                )
             try:
                 log_id = RUNTIME.store.record_routing_log(
                     session_id=session.session_id,

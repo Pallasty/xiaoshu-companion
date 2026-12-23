@@ -20,6 +20,7 @@ import argparse
 import base64
 import json
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -208,17 +209,60 @@ def score_answer(answer: str, required_groups: tuple[tuple[str, ...], ...]) -> t
     return (len(missing) == 0), missing
 
 
-def run_eval(endpoint: str, model: str, max_tokens: int, timeout_s: float, *, no_think: bool = False) -> dict[str, Any]:
+def run_eval(
+    endpoint: str,
+    model: str,
+    max_tokens: int,
+    timeout_s: float,
+    *,
+    no_think: bool = False,
+    with_lenses: bool = False,
+    record_rsi_db: str = "",
+) -> dict[str, Any]:
     url = endpoint.rstrip("/") + "/chat/completions"
     results: list[dict[str, Any]] = []
     passed = 0
 
+    store = None
+    if with_lenses or record_rsi_db:
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from server.vision import VisionFrame
+        from server.vision_lenses import apply_vision_lenses
+        if record_rsi_db:
+            from server.household_store import HouseholdStore
+            store = HouseholdStore(Path(record_rsi_db))
+    else:
+        VisionFrame = None
+        apply_vision_lenses = None
+
     for case in CASES:
         content: list[dict[str, Any]] = []
-        for frag in case.html_frames:
+        vframes = []
+        for idx, frag in enumerate(case.html_frames):
             b64 = render_html_to_b64_png(frag)
             content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-        content.append({"type": "text", "text": case.prompt})
+            if VisionFrame is not None:
+                vframes.append(
+                    VisionFrame(
+                        b64=b64,
+                        mime_type="image/png",
+                        tag=f"frame_{idx + 1}",
+                    )
+                )
+
+        lens_report = None
+        prompt_text = case.prompt
+        effective_no_think = no_think
+        if with_lenses and apply_vision_lenses is not None:
+            stats_rows = store.list_vision_lens_stats() if store is not None else []
+            lens_report = apply_vision_lenses(case.prompt, vframes, stats_rows=stats_rows)
+            if lens_report.prompt_augmentation:
+                prompt_text = f"{case.prompt}\n\n{lens_report.prompt_augmentation}"
+            effective_no_think = not lens_report.enable_thinking
+
+        content.append({"type": "text", "text": prompt_text})
 
         payload: dict[str, Any] = {
             "model": model,
@@ -229,7 +273,7 @@ def run_eval(endpoint: str, model: str, max_tokens: int, timeout_s: float, *, no
             "max_tokens": max_tokens,
             "temperature": 0.1,
         }
-        if no_think:
+        if effective_no_think:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         req = urllib.request.Request(
             url,
@@ -249,9 +293,17 @@ def run_eval(endpoint: str, model: str, max_tokens: int, timeout_s: float, *, no
         except Exception as exc:
             error = str(exc)
         elapsed_s = round(time.perf_counter() - t0, 2)
+        total_ms = int(round(elapsed_s * 1000)) + (lens_report.preprocess_ms if lens_report is not None else 0)
         ok, missing = (False, ["error"]) if error else score_answer(answer, case.required_keywords)
         if ok:
             passed += 1
+        if store is not None and lens_report is not None:
+            store.record_vision_lens_outcome(
+                scene_type=lens_report.scene_type,
+                lens_combo=lens_report.lens_combo_key,
+                success=ok,
+                elapsed_ms=total_ms,
+            )
         rec = {
             "case_id": case.case_id,
             "category": case.category,
@@ -259,6 +311,11 @@ def run_eval(endpoint: str, model: str, max_tokens: int, timeout_s: float, *, no
             "passed": ok,
             "missing": missing,
             "elapsed_s": elapsed_s,
+            "preprocess_ms": lens_report.preprocess_ms if lens_report is not None else 0,
+            "vision_scene": lens_report.scene_type if lens_report is not None else "",
+            "vision_lenses": list(lens_report.lenses) if lens_report is not None else [],
+            "vision_lens_badge": lens_report.lens_badge if lens_report is not None else "",
+            "enable_thinking": not effective_no_think,
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
             "answer": answer[:220],
@@ -266,12 +323,14 @@ def run_eval(endpoint: str, model: str, max_tokens: int, timeout_s: float, *, no
         }
         results.append(rec)
         status = "PASS" if ok else "FAIL"
-        print(f"[{status}] {case.case_id} ({case.category}, {len(case.html_frames)}f) {elapsed_s}s | missing={missing}")
+        lens_tag = f" | lenses={lens_report.lens_badge} ({lens_report.preprocess_ms}ms)" if lens_report is not None else ""
+        print(f"[{status}] {case.case_id} ({case.category}, {len(case.html_frames)}f) {elapsed_s}s{lens_tag} | missing={missing}")
         print(f"       -> {answer[:140].replace(chr(10), ' ')}")
 
     summary = {
         "endpoint": endpoint,
         "model": model,
+        "with_lenses": with_lenses,
         "passed": passed,
         "total": len(CASES),
         "pass_rate": round(passed / max(1, len(CASES)), 4),
@@ -288,10 +347,20 @@ def main() -> None:
     parser.add_argument("--max-tokens", type=int, default=220)
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--no-think", action="store_true")
+    parser.add_argument("--with-lenses", action="store_true", help="Enable CPU vision lenses + RSI policy")
+    parser.add_argument("--record-rsi-db", default="", help="Optional SQLite DB path to record objective RSI outcomes")
     parser.add_argument("--out-json", default="")
     args = parser.parse_args()
 
-    summary = run_eval(args.endpoint, args.model, args.max_tokens, args.timeout, no_think=args.no_think)
+    summary = run_eval(
+        args.endpoint,
+        args.model,
+        args.max_tokens,
+        args.timeout,
+        no_think=args.no_think,
+        with_lenses=args.with_lenses,
+        record_rsi_db=args.record_rsi_db,
+    )
     print(f"\nSUMMARY: {summary['passed']}/{summary['total']} ({summary['pass_rate']*100:.1f}%), avg={summary['avg_elapsed_s']}s")
     if args.out_json:
         Path(args.out_json).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

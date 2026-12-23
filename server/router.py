@@ -30,6 +30,7 @@ from .config import SETTINGS
 from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
 from .vision import VisionFrame, build_openai_multimodal_content, cleanup_paths, materialize_ephemeral_frames
+from .vision_lenses import apply_vision_lenses
 
 logger = logging.getLogger("xiaoshu.router")
 
@@ -120,6 +121,8 @@ class TurnInput:
     resource_sites: list[str] = field(default_factory=list)
     cn_video_sites: list[str] = field(default_factory=list)
     prefetched_cn_links: list[dict[str, str]] = field(default_factory=list)
+    # Objective RSI stats for automatic vision-lens selection on local VLM turns
+    vision_lens_stats: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,9 @@ class RouteDecision:
     op_steps: tuple[AgentOpStep, ...] = ()
     target_tier: str = ""  # "fast_2b" | "local_qwen4" | "cloud_fast" | "cloud_flagship" (empty = infer from route)
     handoff_brief: str = ""
+    vision_scene: str = ""
+    vision_lens_combo: str = ""
+    vision_lens_badge: str = ""
 
 
 @dataclass(frozen=True)
@@ -1037,6 +1043,8 @@ class CognitiveRouter:
         *,
         compact_local: bool = False,
         include_tool_hint: bool = True,
+        allow_local_vision: bool = False,
+        vision_augmentation: str = "",
     ) -> list[dict[str, Any]]:
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
         mem_cap = 4 if compact_local else 6
@@ -1058,7 +1066,8 @@ class CognitiveRouter:
                 "拿到结果后再用孩子能听懂的话回答；工具失败或没有结果时，如实告诉孩子，不要编造。"
             )
         vision_privacy_note = ""
-        if turn.vision_frames and not turn.allow_cloud_vision:
+        can_send_vision = bool(turn.vision_frames and (allow_local_vision or turn.allow_cloud_vision))
+        if turn.vision_frames and not can_send_vision:
             vision_privacy_note = (
                 "\n画面隐私保护说明：本轮有现场图片，但家长尚未开启画面上云开关，图片仅留在本地 MI50。"
             )
@@ -1090,7 +1099,9 @@ class CognitiveRouter:
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
         user_text = f"{turn.text}\n（路由原因：{reason or '需要更完整清晰的讲解'}）"
-        if turn.vision_frames and turn.allow_cloud_vision:
+        if vision_augmentation:
+            user_text = f"{user_text}\n\n{vision_augmentation}"
+        if can_send_vision:
             messages.append({"role": "user", "content": build_openai_multimodal_content(user_text, turn.vision_frames)})
         else:
             messages.append({"role": "user", "content": user_text})
@@ -1183,11 +1194,39 @@ class CognitiveRouter:
                 or any(k in text_low for k in _tool_cues)
             )
         )
+        lens_report = None
+        if turn.vision_frames:
+            lens_report = await asyncio.to_thread(
+                apply_vision_lenses,
+                turn.text,
+                turn.vision_frames,
+                stats_rows=turn.vision_lens_stats,
+            )
+            logger.info(
+                "Vision lenses selected: scene=%s lenses=%s source=%s preprocess=%dms ocr_lines=%d",
+                lens_report.scene_type,
+                lens_report.lens_combo_key,
+                lens_report.policy_source,
+                lens_report.preprocess_ms,
+                lens_report.ocr_line_count,
+            )
+
         messages = self._build_cloud_messages(
             turn,
             reason,
             compact_local=True,
             include_tool_hint=needs_tools,
+            allow_local_vision=True,
+            vision_augmentation=lens_report.prompt_augmentation if lens_report else "",
+        )
+        enable_thinking = bool(lens_report and lens_report.enable_thinking)
+        extra_body: dict[str, Any] = (
+            {"chat_template_kwargs": {"enable_thinking": True}}
+            if enable_thinking
+            else {
+                "reasoning_effort": "off",
+                "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "off"},
+            }
         )
         try:
             agent_res = await run_openai_compatible_agent(
@@ -1199,14 +1238,10 @@ class CognitiveRouter:
                 enable_tools=needs_tools,
                 max_steps=turn.max_lookup_steps,
                 tool_executor=tool_executor,
-                # Companion replies must not spend time on hidden reasoning.
-                extra_body={
-                    "reasoning_effort": "off",
-                    "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "off"},
-                },
+                extra_body=extra_body,
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            return parse_cloud_decision(
+            parsed = parse_cloud_decision(
                 agent_res.raw_content,
                 elapsed_ms,
                 source="local_qwen4",
@@ -1218,6 +1253,26 @@ class CognitiveRouter:
                 child_safe_only=turn.child_safe_filter_enabled,
                 allowed_sites=turn.resource_sites or None,
             )
+            if lens_report is not None:
+                return RouteDecision(
+                    route=parsed.route,
+                    emotion=parsed.emotion,
+                    reply=parsed.reply,
+                    card=parsed.card,
+                    cloud_reason=parsed.cloud_reason,
+                    elapsed_ms=parsed.elapsed_ms,
+                    source=parsed.source,
+                    memory_note=parsed.memory_note,
+                    proposal=parsed.proposal,
+                    reported_model=parsed.reported_model,
+                    op_steps=parsed.op_steps,
+                    target_tier=parsed.target_tier,
+                    handoff_brief=parsed.handoff_brief,
+                    vision_scene=lens_report.scene_type,
+                    vision_lens_combo=lens_report.lens_combo_key,
+                    vision_lens_badge=lens_report.lens_badge,
+                )
+            return parsed
         except Exception as exc:
             logger.warning("Local Qwen4 call failed: %s", exc)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)

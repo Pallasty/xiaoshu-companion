@@ -383,6 +383,17 @@ class HouseholdStore:
                     updated_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS vision_lens_stats (
+                    scene_type TEXT NOT NULL,
+                    lens_combo TEXT NOT NULL,
+                    success_count INTEGER NOT NULL DEFAULT 0,
+                    fail_count INTEGER NOT NULL DEFAULT 0,
+                    total_elapsed_ms INTEGER NOT NULL DEFAULT 0,
+                    avg_elapsed_ms REAL NOT NULL DEFAULT 0.0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (scene_type, lens_combo)
+                );
+
                 CREATE TABLE IF NOT EXISTS routing_logs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL,
@@ -1124,6 +1135,80 @@ class HouseholdStore:
                 """,
                 (key, value, now),
             )
+
+    def record_vision_lens_outcome(
+        self,
+        *,
+        scene_type: str,
+        lens_combo: str,
+        success: bool,
+        elapsed_ms: int = 0,
+    ) -> dict[str, Any]:
+        """Record one objective visual-lens outcome to drive bounded RSI lens selection."""
+        scene = (scene_type or "general_scene").strip()[:48]
+        combo = (lens_combo or "bare").strip()[:64]
+        ms = max(0, int(elapsed_ms))
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT success_count, fail_count, total_elapsed_ms FROM vision_lens_stats WHERE scene_type = ? AND lens_combo = ?",
+                (scene, combo),
+            ).fetchone()
+            prev_ok = int(row["success_count"]) if row else 0
+            prev_fail = int(row["fail_count"]) if row else 0
+            prev_ms = int(row["total_elapsed_ms"]) if row else 0
+            new_ok = prev_ok + (1 if success else 0)
+            new_fail = prev_fail + (0 if success else 1)
+            new_total_ms = prev_ms + ms
+            total = max(1, new_ok + new_fail)
+            avg_ms = round(new_total_ms / float(total), 1)
+            conn.execute(
+                """
+                INSERT INTO vision_lens_stats (
+                    scene_type, lens_combo, success_count, fail_count,
+                    total_elapsed_ms, avg_elapsed_ms, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(scene_type, lens_combo) DO UPDATE SET
+                    success_count = excluded.success_count,
+                    fail_count = excluded.fail_count,
+                    total_elapsed_ms = excluded.total_elapsed_ms,
+                    avg_elapsed_ms = excluded.avg_elapsed_ms,
+                    updated_at = excluded.updated_at
+                """,
+                (scene, combo, new_ok, new_fail, new_total_ms, avg_ms, now),
+            )
+            return {
+                "scene_type": scene,
+                "lens_combo": combo,
+                "success_count": new_ok,
+                "fail_count": new_fail,
+                "avg_elapsed_ms": avg_ms,
+                "updated_at": now,
+            }
+
+    def list_vision_lens_stats(self, *, scene_type: str | None = None) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            if scene_type:
+                rows = conn.execute(
+                    "SELECT * FROM vision_lens_stats WHERE scene_type = ? ORDER BY updated_at DESC",
+                    (scene_type.strip()[:48],),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM vision_lens_stats ORDER BY scene_type ASC, updated_at DESC"
+                ).fetchall()
+        return [
+            {
+                "scene_type": str(r["scene_type"]),
+                "lens_combo": str(r["lens_combo"]),
+                "success_count": int(r["success_count"]),
+                "fail_count": int(r["fail_count"]),
+                "total_elapsed_ms": int(r["total_elapsed_ms"]),
+                "avg_elapsed_ms": float(r["avg_elapsed_ms"]),
+                "updated_at": int(r["updated_at"]),
+            }
+            for r in rows
+        ]
 
     def get_home_location(self) -> tuple[str, float | None, float | None]:
         city = self.get_setting("home_city", "").strip()
