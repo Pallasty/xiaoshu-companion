@@ -57,6 +57,7 @@ from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .skill_catalog import SkillCoach, directory
+from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
@@ -271,6 +272,7 @@ class CompanionRuntime:
         self.coach = PublicCoach()
         self.methods = MethodCoach()
         self.skills = SkillCoach()
+        self.pedagogy_state = PedagogyGuardState()
         self.onkyo = OnkyoEiscpClient()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
@@ -668,7 +670,8 @@ async def home_gateway_action(payload: dict[str, Any] = Body(...)):
 @app.get("/api/household/skills")
 def household_skills() -> dict[str, Any]:
     return {"catalog": directory(RUNTIME.ab), "member": RUNTIME.store.skill_summary(),
-            "public": RUNTIME.store.skill_summary("public")}
+            "public": RUNTIME.store.skill_summary("public"),
+            "pedagogy": RUNTIME.store.pedagogy_summary()}
 
 
 @app.get("/api/household/members")
@@ -2568,6 +2571,35 @@ async def _handle_turn(
             vision_lens_stats=RUNTIME.store.list_vision_lens_stats() if frames else [],
         )
         intent = classify_tool_intent(child_text)
+        if not direct and not frames and session.member_role == "child":
+            topic_key = (
+                session.last_public_topic
+                or (session.game_context.scene if session.game_context else "")
+                or "general_study"
+            )
+            ped = evaluate_child_turn(
+                child_text,
+                role=session.member_role,
+                session_id=session.session_id,
+                member_id=session.member_id,
+                topic_key=topic_key,
+                state=RUNTIME.pedagogy_state,
+            )
+            try:
+                RUNTIME.store.record_pedagogy_signal(
+                    audience="child",
+                    direct_answer_request=ped.direct_answer_request,
+                    autonomous_attempt=ped.attempt_recorded,
+                    hint_given=ped.action == "scaffold" and ped.hint_level > 0,
+                    budget_exhausted=ped.action == "budget_exhausted",
+                    affective_input_flag=bool(ped.affective_flags),
+                )
+            except Exception:
+                pass
+            if ped.action in ("require_attempt", "budget_exhausted") and ped.reply:
+                direct = Answer(ped.reply, f"pedagogy:{ped.action}")
+            elif ped.prompt_injection:
+                turn_in.pedagogy_prompt_injection = ped.prompt_injection
         if intent == INTENT_MEMORY and not direct and not frames:
             direct = Answer("没有找到能确认的记录。可以说“我喜欢什么”或“我在学什么”。",
                             "memory_clarify")
@@ -2738,6 +2770,19 @@ async def _handle_turn(
                 reply_text = fast_decision.reply
                 phase = "direct"
                 route_tag = f"local:{direct.source}" if direct else "local"
+
+            if session.member_role == "child":
+                pf = filter_child_reply(reply_text, role=session.member_role)
+                if pf.modified:
+                    reply_text = pf.text
+                    try:
+                        RUNTIME.store.record_pedagogy_signal(
+                            audience="child",
+                            affective_output_flag=True,
+                            turn_increment=0,
+                        )
+                    except Exception:
+                        pass
 
             session.last_reply = reply_text
             session.last_emotion = fast_decision.emotion
@@ -3023,13 +3068,26 @@ async def _handle_turn(
                     kind=deep_card.kind,
                     links=[],
                 )
-            session.last_reply = deep_decision.reply
+            final_deep_reply = deep_decision.reply
+            if session.member_role == "child":
+                pf = filter_child_reply(final_deep_reply, role=session.member_role)
+                if pf.modified:
+                    final_deep_reply = pf.text
+                    try:
+                        RUNTIME.store.record_pedagogy_signal(
+                            audience="child",
+                            affective_output_flag=True,
+                            turn_increment=0,
+                        )
+                    except Exception:
+                        pass
+            session.last_reply = final_deep_reply
             session.last_emotion = deep_decision.emotion
             await _send_json(
                 ws,
                 {
                     "type": "assistant_text",
-                    "text": deep_decision.reply,
+                    "text": final_deep_reply,
                     "route": "cloud",
                     "phase": "deep",
                     "cloud_backend": deep_decision.source,
@@ -3052,14 +3110,14 @@ async def _handle_turn(
             if stream_tts is not None and stream_tts.enqueued_count > 0:
                 await stream_tts.finish()
             else:
-                await _stream_tts_reply(ws, session, turn_id, deep_decision.reply, deep_decision.emotion)
+                await _stream_tts_reply(ws, session, turn_id, final_deep_reply, deep_decision.emotion)
             if session.turn_seq != turn_id:
                 return
-            _append_history(session, child_text, deep_decision.reply)
+            _append_history(session, child_text, final_deep_reply)
             db_turn_id = _record_turn_summary(
                 session,
                 child_text,
-                deep_decision.reply,
+                final_deep_reply,
                 f"cloud:{deep_decision.source}",
                 asr_ms,
                 deep_decision.elapsed_ms,
@@ -3208,6 +3266,7 @@ def _members_payload() -> list[dict[str, Any]]:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
+        RUNTIME.pedagogy_state.clear_session(session.session_id)
         session.portrait.clear()
         session.private_member = ""
         session.private_until = 0.0
@@ -3396,10 +3455,15 @@ async def companion_ws(ws: WebSocket):
                                       "history_token": session.history_token,
                                       "member_id": session.member_id, "expires_in_s": 900})
                 continue
-            if mtype in {"set_voice", "set_avatar", "set_ui_profile", "set_ai_prefs"} and (
+            if mtype == "set_ai_prefs" and (
                 not session.authorized() or (msg.get("member_id") and msg["member_id"] != session.member_id)
             ):
                 await _send_json(ws, {"type": "error", "message": "请先解锁对应成员的个人设置。"})
+                continue
+            if mtype in {"set_voice", "set_avatar", "set_ui_profile"} and (
+                msg.get("member_id") and msg["member_id"] != session.member_id
+            ):
+                await _send_json(ws, {"type": "error", "message": "目标成员与当前会话不一致。"})
                 continue
             if mtype == "hello":
                 name = str(msg.get("device_name") or "").strip()[:40]

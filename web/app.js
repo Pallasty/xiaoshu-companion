@@ -1992,6 +1992,7 @@
 
   const skillResources = document.getElementById("skillResources");
   const skillSummary = document.getElementById("skillSummary");
+  const pedagogySummary = document.getElementById("pedagogySummary");
   const skillCatalog = document.getElementById("skillCatalog");
   async function loadSkills() {
     const grant = advancedUnlockToken;
@@ -1999,7 +2000,7 @@
     try {
       const response = await privateFetch("/api/household/skills");
       if (!response.ok) throw Error("unavailable");
-      const {catalog, member, public: visitors} = await response.json();
+      const {catalog, member, public: visitors, pedagogy} = await response.json();
       if (grant !== advancedUnlockToken) return;
       const rate = n => n === null ? "暂无样本" : Math.round(n * 1000) / 10 + "%";
       skillSummary.textContent = [
@@ -2008,6 +2009,14 @@
         "求助 " + member.asks + " 次，重复求助 " + rate(member.repeat_rate),
         "公开模式另计 " + visitors.attempts + " 次"
       ].join("\n");
+      if (pedagogySummary && pedagogy) {
+        const trendLabel = {normal: "正常", watch: "观察", attention_suggested: "建议家长关注"}[pedagogy.trend_level] || pedagogy.trend_level;
+        pedagogySummary.textContent =
+          "儿童反代劳护栏（近 " + pedagogy.days + " 天）· 趋势：" + trendLabel +
+          " · 对话 " + pedagogy.turns + " 轮 · 自主尝试 " + pedagogy.autonomous_attempts +
+          " · 直接要答案 " + pedagogy.direct_answer_requests + " · 情感边界提醒 " +
+          (pedagogy.affective_input_flags + pedagogy.affective_output_flags);
+      }
       const state = {ready:"可用",blocked:"停用",missing:"未学习",invalid:"未通过校验",expired:"已到期"};
       const labels = {guide:"指导",knowledge:"知识",experience:"经验",practice:"练习",capability:"计算",conversion:"换算"};
       skillResources.textContent = catalog.filter(s => !s.measured)
@@ -2029,6 +2038,7 @@
 
   function lockAdvancedConfig(notifyServer = false) {
     skillSummary.textContent = "";
+    if (pedagogySummary) pedagogySummary.textContent = "";
     skillCatalog.textContent = "";
     skillResources.textContent = "";
     const prevTok = advancedUnlockToken;
@@ -2581,6 +2591,11 @@
         case "avatar_updated": {
           if (!msg.member_id || msg.member_id === activeMemberId) {
             applyAvatar(msg.avatar_id);
+            const prefHint = document.getElementById("memberPrefHint");
+            const matched = avatarPresets.find((p) => p.id === msg.avatar_id);
+            if (prefHint && matched) {
+              prefHint.textContent = `已自动保存「${matched.label}」形象到当前成员`;
+            }
           }
           if (Array.isArray(msg.members)) membersCache = msg.members;
           break;
