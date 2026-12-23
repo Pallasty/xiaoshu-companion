@@ -94,7 +94,7 @@ def test_codex_exec_command_uses_readonly_ephemeral():
     assert cmd[-1] == "-"
 
 
-def test_websocket_dual_path_and_stop():
+def test_websocket_dual_path_and_stop(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
 
     fast_cloud = RouteDecision(
@@ -158,7 +158,7 @@ def test_instant_commands_skip_llm():
     assert match_instant_command("为什么天空是蓝色的？") is None
 
 
-def test_websocket_instant_commands_offline_mode_and_meter(tmp_path, monkeypatch):
+def test_websocket_instant_commands_offline_mode_and_meter(legacy_2b, tmp_path, monkeypatch):
     from server.household_store import HouseholdStore
 
     monkeypatch.setattr(RUNTIME, "store", HouseholdStore(tmp_path / "household.db"))
@@ -406,7 +406,7 @@ def test_household_store_isolation_and_30d_retention(tmp_path):
     assert len(store.list_turns(member_id="dad")) == 1
 
 
-def test_websocket_member_switch_and_household_rest_api():
+def test_websocket_member_switch_and_household_rest_api(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     RUNTIME.store.clear_turns()
 
@@ -505,7 +505,9 @@ def test_ab_family_memory_strict_scope_isolation(tmp_path):
     child_items = asyncio.run(ab.search_family_memories(query="三角龙", allowed_scopes=child_scopes, limit=10))
     child_texts = " ".join(it.content for it in child_items)
     assert "三角龙" in child_texts
-    assert "客厅是主影院区" in child_texts
+    assert "客厅是主影院区" not in child_texts
+    shared = asyncio.run(ab.search_family_memories(query="影院", allowed_scopes=child_scopes))
+    assert [m.scope for m in shared] == ["family:shared"]
     assert "爵士乐" not in child_texts
     assert "家长备忘" not in child_texts
 
@@ -517,7 +519,7 @@ def test_ab_family_memory_strict_scope_isolation(tmp_path):
     assert "三角龙" not in dad_texts
 
 
-def test_cloud_memory_note_and_parent_gated_proposal_flow():
+def test_cloud_memory_note_and_parent_gated_proposal_flow(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     RUNTIME.store.clear_turns()
 
@@ -572,9 +574,9 @@ def test_cloud_memory_note_and_parent_gated_proposal_flow():
         assert appr["ok"] is True
         assert any(m["member_id"] == "sister" for m in appr["members"])
 
-        # Auto-distilled memory_note was persisted under family:member:child
+        # A casual remark and an ungrounded model note must stay out of long-term memory.
         child_mems = client.get("/api/household/memories?member_id=child").json()["memories"]
-        assert any("睡前故事" in m["content"] for m in child_mems)
+        assert not any("小朋友最近很喜欢和妹妹一起听睡前故事" in m["content"] for m in child_mems)
 
         # Cleanup
         client.delete("/api/household/members/sister")
@@ -727,7 +729,7 @@ def test_game_context_normalization_and_prompt_guard():
     assert format_game_context_prompt(None) == ""
 
 
-def test_websocket_game_context_end_to_end():
+def test_websocket_game_context_end_to_end(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     captured_turns = []
 

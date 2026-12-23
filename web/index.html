@@ -212,6 +212,14 @@
               <span class="meta-line" id="aiPrefsSaveHint">按成员独立保存，切换角色或声纹识别后自动切换</span>
             </div>
             <div class="ai-prefs-sliders">
+              <label>个人长期记忆
+                <select id="prefMemoryMode">
+                  <option value="history_only">只保留 30 天聊天历史</option>
+                  <option value="explicit">明确说「记住」时保留常用偏好</option>
+                  <option value="stable">自动保留明确的常用偏好和学习方向</option>
+                </select>
+                <small>只提取限定主题的简短事实，例如「记住我喜欢太空」。访客不自动保存。</small>
+              </label>
               <label class="slider-field">
                 <span class="slider-label-row">语音最长录音：<strong id="prefMaxRecordVal">60 秒</strong></span>
                 <input type="range" id="prefMaxRecordSlider" min="15" max="90" step="5" value="20" />

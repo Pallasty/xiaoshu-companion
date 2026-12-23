@@ -123,12 +123,12 @@ class FamilyMcpServer:
                     backend="codex_exec",
                     model=SETTINGS.codex_model or "codex-default",
                     tool_name=step.tool_name,
-                    args_summary=step.args_summary,
-                    result_summary=step.result_summary,
+                    args_summary="",
+                    result_summary="",
                     status=step.status,
                     elapsed_ms=step.elapsed_ms,
                 )
-            if self.ab is not None:
+            if self.ab is not None and self.member_role != "guest":
                 scope = (
                     FAMILY_SHARED_SCOPE
                     if self.member_role == "guest"
@@ -139,7 +139,7 @@ class FamilyMcpServer:
                     backend="codex_exec",
                     model=SETTINGS.codex_model or "codex-default",
                     tool_name=step.tool_name,
-                    summary=f"args={step.args_summary} | res={step.result_summary}",
+                    summary="tool metadata",
                     status=step.status,
                     elapsed_ms=step.elapsed_ms,
                 )

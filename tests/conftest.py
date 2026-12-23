@@ -15,4 +15,15 @@ _TEST_ROOT = Path(tempfile.mkdtemp(prefix="xiaoshu_pytest_isolated_"))
 os.environ["XIAOSHU_HOUSEHOLD_DB"] = str(_TEST_ROOT / "household.db")
 os.environ["XIAOSHU_AB_DB"] = str(_TEST_ROOT / "ab_state.db")
 os.environ["XIAOSHU_RUNTIME_DIR"] = str(_TEST_ROOT / "runtime")
-os.environ.setdefault("XIAOSHU_FAST_2B_ENABLED", "1")
+
+
+import pytest
+
+
+@pytest.fixture
+def legacy_2b(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests exercise the optional 2B branch with a mocked fast_decide."""
+    from dataclasses import replace
+    from server import app as application
+
+    monkeypatch.setattr(application, "SETTINGS", replace(application.SETTINGS, fast_2b_enabled=True))

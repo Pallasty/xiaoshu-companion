@@ -102,7 +102,7 @@ def test_cloud_vision_privacy_gate_and_ephemeral_cleanup():
         assert not img_path.exists()
 
 
-def test_websocket_vision_turn_local_and_consent_flag():
+def test_websocket_vision_turn_local_and_consent_flag(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     RUNTIME.controls.vision_cloud_consent = False
     captured: list[TurnInput] = []

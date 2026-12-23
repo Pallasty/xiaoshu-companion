@@ -15,6 +15,7 @@ from .cn_search import (
     VALID_ALL_RESOURCE_SITES,
     VALID_CN_RESOURCE_SITES,
 )
+from .memory_policy import memory_mode
 from .parent_workspace import normalize_policy_paths
 
 VALID_ROLES = ("child", "parent", "guest")
@@ -130,6 +131,7 @@ def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str 
 
     cn_sites = [s for s in sites if s in VALID_CN_RESOURCE_SITES]
     return {
+        "memory_mode": memory_mode(data.get("memory_mode"), role),
         "max_record_s": max_record_s,
         "max_input_chars": max_input_chars,
         "reasoning_depth": depth,
@@ -286,7 +288,7 @@ class HouseholdStore:
 
     def __init__(self, db_path: Path, *, retention_days: int = 30) -> None:
         self.db_path = Path(db_path)
-        self.retention_days = max(1, int(retention_days))
+        self.retention_days = min(30, max(1, int(retention_days)))
         self._lock = threading.RLock()
         self.init_db()
 
@@ -655,6 +657,7 @@ class HouseholdStore:
         cur = member.effective_ai_prefs()
         merged = dict(cur)
         for key in (
+            "memory_mode",
             "max_record_s",
             "max_input_chars",
             "reasoning_depth",
@@ -749,6 +752,9 @@ class HouseholdStore:
     ) -> int:
         cutoff = self._cutoff_ts(retention_days=retention_days, now_ts=now_ts)
         with self._lock, self._connect() as conn:
+            # Legacy audit summaries and suggestions may also contain conversation text.
+            conn.execute("DELETE FROM agent_ops WHERE created_at < ?", (cutoff,))
+            conn.execute("DELETE FROM proposals WHERE created_at < ?", (cutoff,))
             cur = conn.execute("DELETE FROM turns WHERE created_at < ?", (cutoff,))
             return int(cur.rowcount)
 

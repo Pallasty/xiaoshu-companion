@@ -178,7 +178,9 @@ class Settings:
     # Agent-Bridge integration (HTTP status + scoped family:* long-term memory via agent-cli)
     ab_http_url: str = os.environ.get("XIAOSHU_AB_HTTP_URL", "http://127.0.0.1:7878")
     ab_cli_bin: str = os.environ.get("XIAOSHU_AB_CLI_BIN", "/home/pallasting/.local/bin/agent-cli")
-    ab_db_path: str = os.environ.get("XIAOSHU_AB_DB", "")
+    ab_db_path: str = os.environ.get("XIAOSHU_AB_DB") or str(
+        Path.home() / ".agent-bridge-secure/data/agent-bridge/family/state.db"
+    )
 
     # Home Hub adapters: Onkyo PR-RZ5100 (eISCP) + optional local Home Assistant / MQTT
     onkyo_host: str = os.environ.get("XIAOSHU_ONKYO_HOST", "192.168.1.20")

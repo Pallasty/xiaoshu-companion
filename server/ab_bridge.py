@@ -6,7 +6,10 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
@@ -81,7 +84,15 @@ class AgentBridgeAdapter:
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.cli_bin = cli_bin
-        self.db_path = db_path
+        if not db_path or not Path(db_path).is_absolute():
+            raise ValueError("家庭记忆需要独立数据库的绝对路径")
+        path = Path(db_path).resolve()
+        if path in {
+            (Path.home() / d / "agent-bridge/state.db").resolve()
+            for d in (".local/share", ".agent-bridge-secure/data")
+        }:
+            raise ValueError("请使用独立的 AB 家庭分区")
+        self.db_path = str(path)
 
     async def get_status(self) -> AbStatus:
         try:
@@ -113,11 +124,7 @@ class AgentBridgeAdapter:
             )
 
     def _build_cli_cmd(self, subargs: list[str]) -> list[str]:
-        cmd = [self.cli_bin, "memory"]
-        if self.db_path:
-            cmd.extend(["--db", self.db_path])
-        cmd.extend(subargs)
-        return cmd
+        return [self.cli_bin, "memory", "--db", self.db_path, *subargs]
 
     async def _run_cli(self, subargs: list[str], *, timeout_s: float = 4.0) -> tuple[int, str, str]:
         cmd = self._build_cli_cmd(subargs)
@@ -133,8 +140,18 @@ class AgentBridgeAdapter:
                 stdout.decode("utf-8", errors="replace").strip(),
                 stderr.decode("utf-8", errors="replace").strip(),
             )
-        except Exception as exc:
-            logger.warning("agent-cli memory command failed (%s): %s", subargs[:2], exc)
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if "proc" in locals() and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            return (1, "", "agent-cli timeout")
+        except OSError as exc:
+            logger.warning("agent-cli memory %s failed (%s)", subargs[0], type(exc).__name__)
             return (1, "", str(exc))
 
     @staticmethod
@@ -151,10 +168,18 @@ class AgentBridgeAdapter:
         for entry in data:
             if not isinstance(entry, dict):
                 continue
+            # Search wraps each hit with a score. List returns the record itself.
+            entry = entry.get("record", entry)
+            if not isinstance(entry, dict) or entry.get("kind") != FAMILY_MEMORY_KIND:
+                continue
             scope = str(entry.get("scope") or "").strip()
             status = str(entry.get("status") or "active").strip().lower()
             # Double isolation: must be a valid family:* scope AND inside caller's allowed_scopes
             if status != "active" or not is_valid_family_scope(scope) or scope not in allowed_scopes:
+                continue
+            if not isinstance(entry.get("key"), str) or not isinstance(entry.get("content"), str):
+                continue
+            if not isinstance(entry.get("updated_at", 0), int) or not isinstance(entry.get("tags", []), list):
                 continue
             items.append(
                 FamilyMemoryItem(
@@ -242,30 +267,57 @@ class AgentBridgeAdapter:
         if not valid:
             return []
 
-        results: dict[str, FamilyMemoryItem] = {}
-        clean_q = (query or "").strip()
-        if clean_q:
-            # Extract up to 2 meaningful tokens for FTS/substring lookup
-            tokens = [t for t in re.split(r"[\s，。！？、,.!?]+", clean_q) if len(t) >= 2]
-            probe = tokens[0][:24] if tokens else clean_q[:24]
-            rc, out, _err = await self._run_cli(
-                ["search", probe, "--tags", FAMILY_MEMORY_KIND, "--json", "-n", str(max(10, limit * 3))]
+        text = query.strip()[:120]
+        if len(text) < 2 or limit <= 0:
+            return []
+        limit = min(limit, 50)
+        # Do not pass the whole utterance as a process argument. Use literal
+        # matching for CJK (the bundled CLI tokenizes unsegmented Han as a word).
+        if re.fullmatch(r"[A-Za-z0-9_]{2,48}", text):
+            rc, raw, _ = await self._run_cli(
+                ["search", text, "--tags", FAMILY_MEMORY_KIND, "--json", "-n", str(limit * 5)]
             )
             if rc == 0:
-                for item in self._parse_items(out, valid):
-                    results[item.key] = item
+                hits = self._parse_items(raw, valid)
+                if hits:
+                    return hits[:limit]
+        return await asyncio.to_thread(self._literal_hits, text, sorted(valid), limit)
 
-        # Fill remaining slots with most recent memories in allowed scopes so key facts are always present
-        if len(results) < limit:
-            recent = await self.list_family_memories(allowed_scopes=list(valid), limit=limit * 2)
-            for item in recent:
-                if item.key not in results:
-                    results[item.key] = item
-                if len(results) >= limit:
-                    break
+    def _literal_hits(self, text: str, scopes: list[str], limit: int) -> list[FamilyMemoryItem]:
+        """Filter by scope before LIMIT. A miss must not turn into a recent-history feed."""
+        terms = [text]
+        # One narrow follow-up term for conversational Chinese.
+        topic = re.search(r"三角龙|恐龙|太空|天文|睡前故事|围棋|编程|钢琴|数学|英语|绘画", text)
+        if topic and topic.group() != text:
+            terms.append(topic.group())
+        slots = ",".join("?" for _ in scopes)
+        sql = f"""SELECT key, scope, content, tags, updated_at FROM memories
+                  WHERE kind=? AND status='active' AND scope IN ({slots})
+                  AND instr(lower(content), lower(?)) > 0
+                  ORDER BY updated_at DESC, key LIMIT ?"""
+        try:
+            uri = Path(self.db_path).as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.4)) as conn:
+                for term in terms:
+                    rows = conn.execute(sql, (FAMILY_MEMORY_KIND, *scopes, term, limit)).fetchall()
+                    if rows:
+                        return [FamilyMemoryItem(k, sc, body, json.loads(tags), updated)
+                                for k, sc, body, tags, updated in rows]
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            logger.warning("Family recall unavailable (%s)", type(exc).__name__)
+        return []
 
-        ordered = list(results.values())
-        return ordered[: max(1, int(limit))]
+    def memory_ready(self) -> bool:
+        """Local readiness independent of daemon HTTP liveness."""
+        try:
+            path = Path(self.db_path)
+            if not path.is_file() or not Path(self.cli_bin).is_file():
+                return False
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.3)) as conn:
+                conn.execute("SELECT key,scope,content,tags,updated_at,kind,status FROM memories LIMIT 0")
+                return True
+        except (sqlite3.Error, OSError):
+            return False
 
     async def delete_family_memory(self, key: str, *, allowed_scopes: list[str]) -> tuple[bool, str]:
         """Delete a memory only if it exists inside the caller's allowed `family:*` scopes."""

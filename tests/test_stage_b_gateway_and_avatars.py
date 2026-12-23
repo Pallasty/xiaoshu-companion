@@ -38,7 +38,7 @@ def test_all_nine_xidengpu_avatars_have_assets_and_api_exposure():
     assert expected_ids.issubset({a["id"] for a in avatars})
 
 
-def test_xidengpu_avatar_selection_persists_and_injects_persona():
+def test_xidengpu_avatar_selection_persists_and_injects_persona(legacy_2b):
     fake_wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
     captured: list[TurnInput] = []
 
