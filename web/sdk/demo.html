@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小树游戏伴侣 SDK 实机演示 · 星光寻宝</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 20px; min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", sans-serif;
+      background: linear-gradient(145deg, #ecfdf5 0%, #f0f9ff 55%, #fefce8 100%);
+      color: #0f172a;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: 1fr 320px; gap: 18px; }
+    @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; } }
+    .card {
+      background: rgba(255,255,255,0.92); border-radius: 18px; padding: 18px;
+      border: 1px solid rgba(16,185,129,0.22); box-shadow: 0 10px 26px rgba(15,23,42,0.08);
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; color: #065f46; }
+    .sub { font-size: 13px; color: #475569; margin-bottom: 14px; }
+    canvas {
+      display: block; width: 100%; max-width: 480px; height: auto;
+      border-radius: 14px; border: 2px solid #a7f3d0; background: #0f172a;
+    }
+    .controls { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn {
+      border: none; border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 700;
+      cursor: pointer; background: #10b981; color: #fff;
+    }
+    .btn.alt { background: #0284c7; }
+    .btn.soft { background: #e2e8f0; color: #0f172a; }
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 10px;
+      height: 220px; overflow-y: auto; line-height: 1.5; white-space: pre-wrap;
+    }
+    .mem-list { font-size: 12px; color: #334155; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .mem-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>🌲 小树星光寻宝 · Companion API v1 演示</h1>
+      <div class="sub">使用方向键（或下方按钮）移动小狐狸收集全部 ⭐ 星星并避开 🪨 石块；右下角悬浮挂件可随时截屏让小树看棋盘出主意！</div>
+      <canvas id="gameCanvas" width="480" height="360"></canvas>
+      <div class="controls">
+        <button class="btn soft" onclick="move(0,-1)">⬆️ 上</button>
+        <button class="btn soft" onclick="move(0,1)">⬇️ 下</button>
+        <button class="btn soft" onclick="move(-1,0)">⬅️ 左</button>
+        <button class="btn soft" onclick="move(1,0)">➡️ 右</button>
+        <button class="btn alt" id="askCanvasBtn">👀 让小树看画布给提示</button>
+        <button class="btn" id="resetBtn">🔄 下一局</button>
+      </div>
+    </div>
+    <div class="card">
+      <strong style="font-size:14px;">📡 API v1 实时调用日志</strong>
+      <div class="log-box" id="apiLog">正在连接小树游戏伴侣 API v1…\n</div>
+      <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:14px;">🏆 跨局游戏记忆</strong>
+        <button class="btn soft" style="padding:4px 8px;font-size:11px;" id="refreshMemBtn">↻ 刷新</button>
+      </div>
+      <div class="mem-list" id="memList"><span style="color:#64748b;">加载中…</span></div>
+    </div>
+  </div>
+
+  <script src="/sdk/xiaoshu-game-sdk.js"></script>
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const apiLog = document.getElementById("apiLog");
+    const memList = document.getElementById("memList");
+
+    const COLS = 6, ROWS = 4, CELL = 80;
+    let level = 1, steps = 0, score = 0;
+    let player = { x: 0, y: 0 };
+    let rocks = [{ x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 1 }];
+    let stars = [{ x: 2, y: 0 }, { x: 5, y: 1 }, { x: 4, y: 3 }];
+    let companion = null;
+
+    function log(msg) {
+      apiLog.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+      apiLog.scrollTop = apiLog.scrollHeight;
+    }
+
+    function currentGameContext() {
+      return {
+        game_id: "star_maze_demo",
+        game_name: "小树星光寻宝",
+        scene: `第${level}关`,
+        spirit: "小狐狸",
+        mode: "益智收集",
+        recent_summary: `坐标(${player.x},${player.y})，剩余星星${stars.length}颗，已走${steps}步，得分${score}`,
+      };
+    }
+
+    function draw() {
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? "#1e293b" : "#172554";
+          ctx.fillRect(c * CELL + 2, r * CELL + 2, CELL - 4, CELL - 4);
+        }
+      }
+      ctx.font = "34px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      rocks.forEach((rk) => ctx.fillText("🪨", rk.x * CELL + CELL / 2, rk.y * CELL + CELL / 2));
+      stars.forEach((st) => ctx.fillText("⭐", st.x * CELL + CELL / 2, st.y * CELL + CELL / 2));
+      ctx.fillText("🦊", player.x * CELL + CELL / 2, player.y * CELL + CELL / 2);
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "bold 14px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(`第 ${level} 关 · 剩余⭐ ${stars.length} · 步数 ${steps} · 得分 ${score}`, 12, 344);
+    }
+
+    function resetBoard(nextLevel = false) {
+      if (nextLevel) level += 1;
+      steps = 0;
+      player = { x: 0, y: 0 };
+      rocks = [{ x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 1 }];
+      stars = [{ x: 2, y: 0 }, { x: 5, y: 1 }, { x: 4, y: 3 }];
+      draw();
+    }
+
+    async function refreshMemories() {
+      if (!companion) return;
+      try {
+        const items = await companion.loadMemories(10);
+        memList.innerHTML = items.length
+          ? items.map((m) => `<div class="mem-item"><strong>[${m.category}]</strong> ${m.content}</div>`).join("")
+          : '<span style="color:#64748b;">通关后小树会自动记下你的战绩哦～</span>';
+      } catch (e) {
+        memList.textContent = "读取记忆失败：" + e.message;
+      }
+    }
+
+    window.move = async function (dx, dy) {
+      const nx = Math.max(0, Math.min(COLS - 1, player.x + dx));
+      const ny = Math.max(0, Math.min(ROWS - 1, player.y + dy));
+      if (rocks.some((r) => r.x === nx && r.y === ny)) {
+        log("撞到小石块 -> 上报 bump_rock 事件");
+        if (companion) {
+          const res = await companion.reportEvent("bump_rock", `小狐狸在(${nx},${ny})撞到了石头`, {
+            gameContext: currentGameContext(),
+          });
+          log(res.throttled ? `冷却节流中（剩余 ${res.cooldown_remaining_s}s）` : `小树解说：${res.reply}`);
+        }
+        return;
+      }
+      player = { x: nx, y: ny };
+      steps += 1;
+      const hitIdx = stars.findIndex((s) => s.x === nx && s.y === ny);
+      if (hitIdx >= 0) {
+        stars.splice(hitIdx, 1);
+        score += 10;
+        draw();
+        if (stars.length === 0) {
+          log(`第 ${level} 关通关！-> 上报 level_clear (high)`);
+          if (companion) {
+            const res = await companion.reportEvent(
+              "level_clear",
+              `用 ${steps} 步清空第 ${level} 关所有星星，总分 ${score}！`,
+              { priority: "high", gameContext: currentGameContext() }
+            );
+            log(`小树庆祝：${res.reply}`);
+            refreshMemories();
+          }
+        } else if (companion) {
+          const res = await companion.reportEvent(
+            "star_collected",
+            `收集到1颗星星，还剩${stars.length}颗`,
+            { gameContext: currentGameContext() }
+          );
+          log(res.throttled ? `静默记录（冷却剩余 ${res.cooldown_remaining_s}s）` : `小树加油：${res.reply}`);
+        }
+      } else {
+        draw();
+      }
+    };
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp") move(0, -1);
+      else if (e.key === "ArrowDown") move(0, 1);
+      else if (e.key === "ArrowLeft") move(-1, 0);
+      else if (e.key === "ArrowRight") move(1, 0);
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => resetBoard(stars.length === 0));
+    document.getElementById("refreshMemBtn").addEventListener("click", refreshMemories);
+    document.getElementById("askCanvasBtn").addEventListener("click", async () => {
+      if (!companion) return;
+      log("抓取 <canvas> 画面请小树给走法提示…");
+      const res = await companion.ask("请看画布上的小狐狸、星星和石块，用一句话告诉我往哪边走最顺路！", {
+        canvas,
+        gameContext: currentGameContext(),
+      });
+      log(`小树看图提示（${res.elapsed_ms}ms, 镜=${res.vision_lens_badge || "裸眼"}）：${res.reply}`);
+    });
+
+    draw();
+    XiaoshuCompanion.create({
+      gameId: "star_maze_demo",
+      gameName: "小树星光寻宝",
+      eventCooldownS: 6,
+      widget: true,
+      getCanvas: () => canvas,
+      getGameContext: currentGameContext,
+    })
+      .then((c) => {
+        companion = c;
+        log(`会话建立成功：${c.sessionId} (沙盒: home_control=${c.sandbox.home_control_allowed})`);
+        refreshMemories();
+      })
+      .catch((err) => log("连接失败：" + err.message));
+  </script>
+</body>
+</html>

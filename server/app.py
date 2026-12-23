@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .ab_bridge import (
@@ -60,6 +60,7 @@ from .skill_catalog import SkillCoach, directory
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
+from .game_api import build_game_companion_router
 from .rust_media import RUST_MEDIA
 from .vision import VisionFrame, parse_ws_images
 from .vision_lenses import (
@@ -415,9 +416,36 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Xiaoshu Companion Stage 1", lifespan=lifespan)
 
 
+_LAN_CORS_ORIGIN_RE = re.compile(
+    r"^(?:null|https?://(?:localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|"
+    r"100\.\d{1,3}\.\d{1,3}\.\d{1,3}|[a-zA-Z0-9-]+\.local)(?::\d{1,5})?)$"
+)
+
+
+def _is_allowed_game_cors_origin(origin: str) -> bool:
+    if not origin:
+        return False
+    return bool(_LAN_CORS_ORIGIN_RE.fullmatch(origin.strip()))
+
+
 @app.middleware("http")
 async def _no_stale_static_cache(request: Request, call_next):
     path = request.url.path.rstrip("/")
+    is_game_api_or_sdk = path.startswith("/api/v1/companion") or path.startswith("/sdk")
+    origin = request.headers.get("Origin", "")
+    cors_allowed = is_game_api_or_sdk and _is_allowed_game_cors_origin(origin)
+    if cors_allowed and request.method == "OPTIONS":
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Companion-Token",
+                "Access-Control-Max-Age": "600",
+                "Vary": "Origin",
+            },
+        )
     protected = (path.startswith("/api/household/") or path in {
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
     })
@@ -434,6 +462,9 @@ async def _no_stale_static_cache(request: Request, call_next):
             return JSONResponse({"members": _members_payload()}, headers={"Cache-Control": "no-store"})
         return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
     resp = await call_next(request)
+    if cors_allowed:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
     if protected:
         resp.headers["Cache-Control"] = "no-store"
     if path == "/" or path.endswith((".js", ".css")):
@@ -441,8 +472,14 @@ async def _no_stale_static_cache(request: Request, call_next):
     return resp
 
 
+GAME_COMPANION_ROUTER, GAME_SESSION_REGISTRY = build_game_companion_router(RUNTIME)
+app.include_router(GAME_COMPANION_ROUTER)
+
 if SETTINGS.web_dir.exists():
     app.mount("/static", StaticFiles(directory=str(SETTINGS.web_dir)), name="static")
+    _sdk_dir = SETTINGS.web_dir / "sdk"
+    if _sdk_dir.exists():
+        app.mount("/sdk", StaticFiles(directory=str(_sdk_dir), html=True), name="sdk")
 
 
 def _asset_version(filename: str) -> str:

@@ -413,6 +413,18 @@ class HouseholdStore:
                     PRIMARY KEY (scene_type, lens_combo)
                 );
 
+                CREATE TABLE IF NOT EXISTS game_memories (
+                    member_id TEXT NOT NULL,
+                    game_id TEXT NOT NULL,
+                    mem_key TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'note',
+                    content TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (member_id, game_id, mem_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_game_memories_lookup
+                    ON game_memories(member_id, game_id, updated_at DESC);
+
                 CREATE TABLE IF NOT EXISTS routing_logs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL,
@@ -1236,6 +1248,103 @@ class HouseholdStore:
             }
             for r in rows
         ]
+
+    def save_game_memory(
+        self,
+        *,
+        member_id: str,
+        game_id: str,
+        mem_key: str,
+        content: str,
+        category: str = "note",
+        max_entries_per_game: int = 40,
+    ) -> dict[str, Any]:
+        mid = str(member_id or "child").strip()[:32] or "child"
+        gid = str(game_id or "").strip().lower()[:32]
+        mkey = str(mem_key or "").strip()[:64]
+        cat = str(category or "note").strip().lower()[:24] or "note"
+        txt = str(content or "").strip()[:320]
+        if not gid or not mkey or not txt:
+            raise ValueError("game_id, mem_key, and content are required")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO game_memories (member_id, game_id, mem_key, category, content, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(member_id, game_id, mem_key) DO UPDATE SET
+                    category = excluded.category,
+                    content = excluded.content,
+                    updated_at = excluded.updated_at
+                """,
+                (mid, gid, mkey, cat, txt, now),
+            )
+            # Keep per-(member, game) memory bounded so old noise drops cleanly.
+            conn.execute(
+                """
+                DELETE FROM game_memories
+                WHERE member_id = ? AND game_id = ?
+                  AND mem_key NOT IN (
+                      SELECT mem_key FROM game_memories
+                      WHERE member_id = ? AND game_id = ?
+                      ORDER BY updated_at DESC
+                      LIMIT ?
+                  )
+                """,
+                (mid, gid, mid, gid, max(5, int(max_entries_per_game))),
+            )
+        return {
+            "member_id": mid,
+            "game_id": gid,
+            "mem_key": mkey,
+            "category": cat,
+            "content": txt,
+            "updated_at": now,
+        }
+
+    def list_game_memories(
+        self,
+        *,
+        member_id: str,
+        game_id: str,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        mid = str(member_id or "child").strip()[:32] or "child"
+        gid = str(game_id or "").strip().lower()[:32]
+        lim = max(1, min(50, int(limit)))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT member_id, game_id, mem_key, category, content, updated_at
+                FROM game_memories
+                WHERE member_id = ? AND game_id = ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (mid, gid, lim),
+            ).fetchall()
+        return [
+            {
+                "member_id": str(r["member_id"]),
+                "game_id": str(r["game_id"]),
+                "mem_key": str(r["mem_key"]),
+                "category": str(r["category"]),
+                "content": str(r["content"]),
+                "updated_at": int(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+    def delete_game_memory(self, *, member_id: str, game_id: str, mem_key: str) -> bool:
+        mid = str(member_id or "child").strip()[:32] or "child"
+        gid = str(game_id or "").strip().lower()[:32]
+        mkey = str(mem_key or "").strip()[:64]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM game_memories WHERE member_id = ? AND game_id = ? AND mem_key = ?",
+                (mid, gid, mkey),
+            )
+            return cur.rowcount > 0
 
     def get_home_location(self) -> tuple[str, float | None, float | None]:
         city = self.get_setting("home_city", "").strip()
