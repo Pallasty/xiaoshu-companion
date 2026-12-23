@@ -2943,6 +2943,105 @@ body[data-state="speaking"] .voice-ring {
   100% { transform: scale(1.24); opacity: 0; }
 }
 
+/* ===== 阶段二：形象专属部件与环境微动效（星轨 / 齿轮 / 茶雾 / 晨露 / 萤火 / 泡泡 / 音符） ===== */
+.avatar-fx-overlay {
+  position: absolute;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+.fx-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxSpinSlow 18s linear infinite;
+}
+.fx-orbit-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxSpinRev 14s linear infinite;
+}
+.fx-gear {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxSpinSlow 11s linear infinite;
+}
+.fx-gear-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxSpinRev 9s linear infinite;
+}
+.fx-dew {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxDewShimmer 2.8s ease-in-out infinite;
+}
+.fx-heart {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fxHeartPulse 2.4s ease-in-out infinite;
+}
+.fx-mote {
+  animation: fxFloatMote 4.2s ease-in-out infinite;
+}
+.fx-mote.d2 { animation-delay: 1.1s; animation-duration: 4.8s; }
+.fx-mote.d3 { animation-delay: 2.2s; animation-duration: 5.4s; }
+.fx-steam {
+  fill: none;
+  stroke-linecap: round;
+  animation: fxSteamRise 3.8s ease-in-out infinite;
+}
+.fx-steam.d2 { animation-delay: 1.2s; }
+.fx-steam.d3 { animation-delay: 2.4s; }
+.fx-bubble {
+  animation: fxBubbleRise 4.4s ease-in-out infinite;
+}
+.fx-bubble.d2 { animation-delay: 1.4s; }
+.fx-bubble.d3 { animation-delay: 2.7s; }
+
+body[data-state="thinking"] .fx-orbit,
+body[data-state="thinking"] .fx-gear { animation-duration: 6s; }
+body[data-state="thinking"] .fx-orbit-rev,
+body[data-state="thinking"] .fx-gear-rev { animation-duration: 5s; }
+body[data-state="speaking"] .fx-heart { animation-duration: 1.1s; }
+body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .avatar-fx-overlay * { animation: none !important; }
+}
+
+@keyframes fxSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes fxSpinRev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes fxDewShimmer {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+@keyframes fxHeartPulse {
+  0%, 100% { opacity: 0.28; transform: scale(0.92); }
+  50% { opacity: 0.78; transform: scale(1.16); }
+}
+@keyframes fxFloatMote {
+  0%, 100% { transform: translate(0px, 0px) scale(0.9); opacity: 0.32; }
+  50% { transform: translate(2px, -5px) scale(1.15); opacity: 0.92; }
+}
+@keyframes fxSteamRise {
+  0% { transform: translateY(3px); opacity: 0; }
+  35% { opacity: 0.62; }
+  100% { transform: translateY(-9px); opacity: 0; }
+}
+@keyframes fxBubbleRise {
+  0% { transform: translateY(4px) scale(0.8); opacity: 0; }
+  30% { opacity: 0.75; }
+  100% { transform: translateY(-10px) scale(1.12); opacity: 0; }
+}
+
 /* Per-member advanced policy scope & inline chat video preview/player */
 .advanced-member-scope-bar {
   background: #f0fdf4;

@@ -261,28 +261,104 @@
   const linglianAvatarImg = document.getElementById("linglianAvatar");
   const avatarRig = document.getElementById("avatarRig");
   const avatarBlinkGroup = document.getElementById("avatarBlinkGroup");
+  const avatarFxOverlay = document.getElementById("avatarFxOverlay");
   const avatarHalo = document.getElementById("avatarHalo");
 
-  // Phase 1: Per-avatar natural blink eye coordinates (viewBox 0..100) + local eyelid tone
+  // Phase 1: Visually calibrated per-avatar blink coordinates (viewBox 0..100) + local eyelid tone
   const AVATAR_EYE_RIGS = {
-    xiaoshu:  { lx: 45.7, ly: 44.3, lrx: 3.8, lry: 4.6, rx: 65.8, ry: 44.5, rrx: 4.0, rry: 4.6, lid: "#d9c2f0", lash: "#4a2c59" },
-    linglian: { lx: 45.7, ly: 44.3, lrx: 3.8, lry: 4.6, rx: 65.8, ry: 44.5, rrx: 4.0, rry: 4.6, lid: "#d9c2f0", lash: "#4a2c59" },
+    xiaoshu:  { lx: 45.8, ly: 45.5, lrx: 4.0, lry: 5.4, rx: 66.2, ry: 45.5, rrx: 4.0, rry: 5.4, lid: "#d8c5f0", lash: "#4a2c59" },
+    linglian: { lx: 45.8, ly: 45.5, lrx: 4.0, lry: 5.4, rx: 66.2, ry: 45.5, rrx: 4.0, rry: 5.4, lid: "#d8c5f0", lash: "#4a2c59" },
+    dengdou:  { lx: 36.5, ly: 48.5, lrx: 6.4, lry: 5.8, rx: 63.0, ry: 43.0, rrx: 5.8, rry: 5.6, lid: "#f6ce71", lash: "#523a16" },
+    paotuan:  { lx: 37.5, ly: 46.5, lrx: 6.8, lry: 5.4, rx: 66.2, ry: 46.0, rrx: 6.4, rry: 5.2, lid: "#f7b2a6", lash: "#592b3a" },
     yuya:     { lx: 41.2, ly: 52.7, lrx: 3.8, lry: 3.6, rx: 58.8, ry: 51.4, rrx: 3.8, rry: 3.6, lid: "#f0eee0", lash: "#4d3522" },
-    xinghe:   { lx: 43.2, ly: 32.8, lrx: 3.2, lry: 3.2, rx: 56.8, ry: 31.8, rrx: 3.2, rry: 3.2, lid: "#2d8f8b", lash: "#0b2e33" },
-    yunshu:   { lx: 44.9, ly: 39.6, lrx: 4.4, lry: 4.2, rx: 61.5, ry: 37.3, rrx: 4.4, rry: 4.0, lid: "#e8d6bc", lash: "#4b3621" },
-    xinghang: { lx: 42.0, ly: 40.6, lrx: 3.6, lry: 3.8, rx: 53.5, ry: 41.4, rrx: 3.4, rry: 3.8, lid: "#f5e8d6", lash: "#2b3048" },
-    longya:   { lx: 45.1, ly: 33.4, lrx: 4.0, lry: 4.4, rx: 57.2, ry: 35.8, rrx: 3.6, rry: 3.8, lid: "#b8c768", lash: "#3a451a" },
+    xinghe:   { lx: 45.5, ly: 31.2, lrx: 2.5, lry: 2.4, rx: 55.0, ry: 30.2, rrx: 2.5, rry: 2.4, lid: "#2e8f89", lash: "#0b2e33" },
+    yunshu:   { lx: 48.5, ly: 37.5, lrx: 4.6, lry: 4.6, rx: 65.5, ry: 35.8, rrx: 4.3, rry: 4.5, lid: "#ede2ce", lash: "#4b3621" },
+    xinghang: { lx: 36.2, ly: 39.5, lrx: 3.9, lry: 3.8, rx: 51.0, ry: 42.0, rrx: 4.3, rry: 3.9, lid: "#f5ebe0", lash: "#2b3048" },
+    longya:   { lx: 45.5, ly: 32.0, lrx: 4.9, lry: 4.9, rx: 63.8, ry: 29.8, rrx: 3.6, rry: 4.3, lid: "#b6c96c", lash: "#3a451a" },
     qinyun:   { lx: 40.4, ly: 39.5, lrx: 3.0, lry: 3.2, rx: 53.1, ry: 36.8, rrx: 3.2, rry: 3.2, lid: "#f2e5cb", lash: "#384b44" },
     jixin:    { lx: 43.5, ly: 42.2, lrx: 2.8, lry: 3.0, rx: 56.5, ry: 42.2, rrx: 2.8, rry: 3.0, lid: "#2e5c3e", lash: "#152b1e" },
     helv:     { lx: 42.6, ly: 46.3, lrx: 3.6, lry: 4.6, rx: 64.1, ry: 45.5, rrx: 3.6, rry: 4.8, lid: "#a8ccb0", lash: "#2c4635" },
     yesui:    { lx: 39.6, ly: 45.9, lrx: 4.0, lry: 5.8, rx: 61.1, ry: 44.3, rrx: 3.8, rry: 5.4, lid: "#7372be", lash: "#241d4a" },
-    paotuan:  { lx: 37.5, ly: 45.7, lrx: 4.8, lry: 3.8, rx: 64.5, ry: 45.3, rrx: 4.8, rry: 3.8, lid: "#f5b8c8", lash: "#592b3a" },
     mianer:   { lx: 43.0, ly: 44.5, lrx: 4.6, lry: 3.6, rx: 67.2, ry: 40.4, rrx: 4.4, rry: 3.6, lid: "#fce8c9", lash: "#5e4328" },
     lurong:   { lx: 37.3, ly: 45.7, lrx: 4.6, lry: 3.6, rx: 60.7, ry: 42.4, rrx: 4.4, rry: 3.6, lid: "#d1e4df", lash: "#29464d" },
     taoqiu:   { lx: 36.1, ly: 46.5, lrx: 4.6, lry: 3.8, rx: 61.1, ry: 43.0, rrx: 4.4, rry: 3.8, lid: "#fbd1a4", lash: "#5e3622" },
-    dengdou:  { lx: 36.0, ly: 36.0, lrx: 4.6, lry: 4.4, rx: 58.8, ry: 40.2, rrx: 4.6, rry: 4.2, lid: "#e6c97a", lash: "#523a16" },
   };
   let blinkTimerId = null;
+
+  // Phase 2: Avatar-specific signature ambient micro-motion layer
+  function renderAvatarSignatureFx(avatarId) {
+    if (!avatarFxOverlay) return;
+    if (avatarRig) avatarRig.dataset.avatarId = avatarId || "";
+    const fxMap = {
+      yuya: `
+        <g class="fx-dew"><circle cx="67" cy="14" r="3.2" fill="#fde047" opacity="0.55"/><path d="M67 9 L68.2 12.8 L72 14 L68.2 15.2 L67 19 L65.8 15.2 L62 14 L65.8 12.8 Z" fill="#fef9c3"/></g>
+        <circle class="fx-mote" cx="22" cy="34" r="1.8" fill="#6ee7b7"/>
+        <circle class="fx-mote d2" cx="80" cy="48" r="1.5" fill="#a7f3d0"/>
+        <circle class="fx-mote d3" cx="26" cy="72" r="1.3" fill="#fde68a"/>`,
+      feiya: `
+        <g class="fx-dew"><circle cx="84" cy="13" r="3" fill="#fde047" opacity="0.5"/><path d="M84 9 L85 12 L88 13 L85 14 L84 17 L83 14 L80 13 L83 12 Z" fill="#fef9c3"/></g>
+        <circle class="fx-mote" cx="18" cy="40" r="1.8" fill="#6ee7b7"/>
+        <circle class="fx-mote d2" cx="80" cy="68" r="1.5" fill="#86efac"/>`,
+      xinghe: `
+        <g class="fx-orbit"><ellipse cx="50" cy="52" rx="41" ry="18" transform="rotate(-18 50 52)" fill="none" stroke="#6ee7b7" stroke-opacity="0.34" stroke-width="0.9" stroke-dasharray="3 5"/><circle cx="88" cy="40" r="1.9" fill="#fde68a"/></g>
+        <g class="fx-orbit-rev"><circle cx="14" cy="60" r="1.4" fill="#38bdf8" opacity="0.85"/></g>
+        <circle class="fx-mote" cx="24" cy="24" r="1.5" fill="#fef08a"/>
+        <circle class="fx-mote d2" cx="78" cy="26" r="1.3" fill="#67e8f9"/>`,
+      yesui: `
+        <g class="fx-orbit"><circle cx="50" cy="50" r="42" fill="none" stroke="#c4b5fd" stroke-opacity="0.32" stroke-width="0.9" stroke-dasharray="2 6"/><circle cx="50" cy="8" r="1.8" fill="#fde68a"/></g>
+        <circle class="fx-mote" cx="20" cy="28" r="1.5" fill="#fde68a"/>
+        <circle class="fx-mote d2" cx="82" cy="64" r="1.4" fill="#c4b5fd"/>`,
+      jixin: `
+        <circle class="fx-heart" cx="50" cy="60" r="11" fill="#fbbf24" opacity="0.35"/>
+        <g class="fx-gear"><circle cx="16" cy="48" r="8" fill="none" stroke="#f59e0b" stroke-opacity="0.52" stroke-width="1.3" stroke-dasharray="2.4 2.2"/></g>
+        <g class="fx-gear-rev"><circle cx="84" cy="48" r="8" fill="none" stroke="#fbbf24" stroke-opacity="0.52" stroke-width="1.3" stroke-dasharray="2.4 2.2"/></g>
+        <circle class="fx-mote d2" cx="50" cy="14" r="1.6" fill="#6ee7b7"/>`,
+      xinghang: `
+        <g class="fx-orbit"><ellipse cx="50" cy="42" rx="38" ry="15" transform="rotate(-14 50 42)" fill="none" stroke="#93c5fd" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="4 4"/><circle cx="87" cy="34" r="2.2" fill="#fde047"/></g>
+        <circle class="fx-mote" cx="20" cy="20" r="1.5" fill="#fef08a"/>
+        <circle class="fx-mote d3" cx="82" cy="68" r="1.5" fill="#93c5fd"/>`,
+      chayun: `
+        <path class="fx-steam" d="M44 58 Q41 51 45 45" stroke="#fde68a" stroke-width="1.4"/>
+        <path class="fx-steam d2" d="M50 56 Q53 49 49 43" stroke="#fef3c7" stroke-width="1.5"/>
+        <path class="fx-steam d3" d="M56 58 Q59 51 55 45" stroke="#fde68a" stroke-width="1.3"/>
+        <circle class="fx-heart" cx="50" cy="63" r="8.5" fill="#f59e0b" opacity="0.28"/>`,
+      qinyun: `
+        <path class="fx-mote" d="M22 36 Q26 32 28 36 Q24 40 22 36 Z" fill="#5eead4" opacity="0.75"/>
+        <path class="fx-mote d2" d="M78 30 Q82 26 84 30 Q80 34 78 30 Z" fill="#99f6e4" opacity="0.75"/>
+        <circle class="fx-mote d3" cx="76" cy="66" r="1.6" fill="#fef9c3"/>`,
+      helv: `
+        <path class="fx-mote" d="M20 34 Q24 30 26 34 Q22 38 20 34 Z" fill="#6ee7b7" opacity="0.75"/>
+        <path class="fx-mote d2" d="M80 42 Q84 38 86 42 Q82 46 80 42 Z" fill="#a7f3d0" opacity="0.75"/>`,
+      yunshu: `
+        <path class="fx-mote" d="M22 24 Q26 19 29 24 Q25 27 22 24 Z" fill="#fbbf24" opacity="0.82"/>
+        <circle class="fx-mote d2" cx="80" cy="34" r="1.6" fill="#93c5fd"/>
+        <circle class="fx-mote d3" cx="24" cy="64" r="1.4" fill="#fde68a"/>`,
+      longya: `
+        <path class="fx-mote" d="M18 32 Q22 27 25 32 Q21 35 18 32 Z" fill="#a3e635" opacity="0.8"/>
+        <circle class="fx-mote d2" cx="82" cy="36" r="1.8" fill="#fde047"/>
+        <circle class="fx-mote d3" cx="78" cy="70" r="1.5" fill="#86efac"/>`,
+      paotuan: `
+        <circle class="fx-bubble" cx="22" cy="36" r="2.8" fill="none" stroke="#f9a8d4" stroke-width="1.1"/>
+        <circle class="fx-bubble d2" cx="82" cy="32" r="2.2" fill="none" stroke="#bae6fd" stroke-width="1.1"/>
+        <circle class="fx-bubble d3" cx="78" cy="62" r="1.8" fill="none" stroke="#fbcfe8" stroke-width="1"/>`,
+      dengdou: `
+        <circle class="fx-dew" cx="84" cy="24" r="5" fill="#fde047" opacity="0.45"/>
+        <circle class="fx-mote" cx="20" cy="34" r="1.8" fill="#fcd34d"/>
+        <circle class="fx-mote d2" cx="78" cy="68" r="1.6" fill="#fef08a"/>`,
+      lurong: `
+        <circle class="fx-bubble" cx="22" cy="32" r="2.4" fill="none" stroke="#7dd3fc" stroke-width="1.1"/>
+        <circle class="fx-bubble d2" cx="80" cy="40" r="2.0" fill="none" stroke="#bae6fd" stroke-width="1.1"/>`,
+      linglian: `
+        <circle class="fx-mote" cx="22" cy="28" r="1.6" fill="#e9d5ff"/>
+        <circle class="fx-mote d2" cx="80" cy="32" r="1.8" fill="#fef08a"/>
+        <circle class="fx-mote d3" cx="76" cy="66" r="1.4" fill="#ddd6fe"/>`,
+      xiaoshu: `
+        <circle class="fx-mote" cx="22" cy="28" r="1.6" fill="#e9d5ff"/>
+        <circle class="fx-mote d2" cx="80" cy="32" r="1.8" fill="#fef08a"/>
+        <circle class="fx-mote d3" cx="76" cy="66" r="1.4" fill="#ddd6fe"/>`,
+    };
+    avatarFxOverlay.innerHTML = fxMap[avatarId] || "";
+  }
 
   function renderAvatarBlinkRig(avatarId) {
     if (!avatarBlinkGroup) return;
@@ -1782,6 +1858,8 @@
         el.classList.toggle("hidden", el.dataset.avatar !== known);
       });
     }
+    renderAvatarBlinkRig(known);
+    renderAvatarSignatureFx(known);
     if (avatarPicker) {
       avatarPicker.querySelectorAll(".avatar-choice").forEach((btn) => {
         const on = btn.dataset.avatar === known;
