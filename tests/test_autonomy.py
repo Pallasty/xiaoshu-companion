@@ -168,6 +168,10 @@ def test_turn_budget_identity_and_public_reuse(tmp_path: Path) -> None:
         assert RUNTIME.meter.cloud_calls_used == 1
         ws.send_json({"type": "set_member", "member_id": "bob"})
         assert ws.receive_json()["type"] == "member_updated"
+        assert turn("我喜欢什么") == "member_locked"
+        ws.send_json({"type": "unlock_member", "member_id": "bob",
+                      "advanced_token": parent_headers()["X-Advanced-Token"]})
+        assert ws.receive_json()["enabled"] is True
         assert turn("我喜欢什么") == "memory_recall_miss"
         assert turn("带我练习长方形面积") == "ab_practice"
         ask.assert_awaited_once_with("area")

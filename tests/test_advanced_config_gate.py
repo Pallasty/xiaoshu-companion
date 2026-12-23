@@ -1,4 +1,4 @@
-"""Tests for Cedric/爸爸-only Advanced Config gate, 6-digit passcode / voiceprint unlock, and desktop Agent permissions."""
+"""Tests for Cedric/爸爸-only Advanced Config gate, 6-digit passcode unlock, and desktop Agent permissions."""
 
 from __future__ import annotations
 
@@ -198,7 +198,7 @@ def test_advanced_passcode_unlock_and_control_enforcement(tmp_path: Path):
         RUNTIME.controls.vision_cloud_consent = prev_vision
 
 
-def test_advanced_voiceprint_unlock_admin_only(tmp_path: Path, monkeypatch):
+def test_advanced_voiceprint_never_unlocks(tmp_path: Path, monkeypatch):
     prev_store = RUNTIME.store
     prev_tokens = dict(RUNTIME.advanced_tokens)
     try:
@@ -220,9 +220,9 @@ def test_advanced_voiceprint_unlock_admin_only(tmp_path: Path, monkeypatch):
             json={"member_id": "dad", "method": "voiceprint", "audio_b64": fake_b64, "mime_type": "audio/wav"},
         )
         assert r_mom.status_code == 403
-        assert r_mom.json()["error"] == "voiceprint_mismatch"
+        assert r_mom.json()["error"] == "passcode_required"
 
-        # Voice matches dad (admin) -> unlocked!
+        # Even a perfect administrator voiceprint cannot authorize.
         async def _fake_identify_dad(audio_bytes, mime_type, enrolled):
             return SimpleNamespace(matched=True, member_id="dad", score=0.91)
 
@@ -231,11 +231,8 @@ def test_advanced_voiceprint_unlock_admin_only(tmp_path: Path, monkeypatch):
             "/api/parent/advanced/unlock",
             json={"member_id": "dad", "method": "voiceprint", "audio_b64": fake_b64, "mime_type": "audio/wav"},
         )
-        assert r_dad.status_code == 200
-        data = r_dad.json()
-        assert data["ok"] is True
-        assert data["verified_via"] == "voiceprint"
-        assert data["advanced_token"]
+        assert r_dad.status_code == 403
+        assert not RUNTIME.advanced_tokens
     finally:
         RUNTIME.store = prev_store
         RUNTIME.advanced_tokens = prev_tokens

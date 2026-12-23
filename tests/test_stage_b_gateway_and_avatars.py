@@ -97,7 +97,7 @@ def test_stage_b_home_gateway_l0_l1_l2_enforcement():
     RUNTIME.controls.home_l1_enabled = False
     RUNTIME.controls.onkyo_l1_enabled = False
 
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
     with patch.object(RUNTIME.onkyo, "get_status", AsyncMock(return_value=fake_snap)):
         # 1. L0 read-only inventory works cleanly
         r_l0 = client.get("/api/home/devices")

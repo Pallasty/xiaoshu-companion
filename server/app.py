@@ -45,7 +45,8 @@ from .memory_policy import needs_context, recall_subject, withdrawal
 from .learning import nominate, private_cue, suggest
 from .methods import MethodCoach
 from .personal import personal_answer
-from .portrait import Portrait
+from .identity import MAX_AGE, VAULT_ERRORS, Decision, FaceVault, Observation, decide
+from .portrait import Portrait, extract_vectors
 from .verified import Answer, PublicCoach, Resource, identify, mixed_help
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
@@ -95,22 +96,6 @@ ALLOWED_WORKSPACE_PRESETS = (
     "/Data/CascadeProjects",
 )
 ADVANCED_TOKEN_TTL_S = 900.0
-ELEVATED_CLI_CONTROL_KEYS = frozenset({
-    "codex_sandbox_mode",
-    "codex_trust_mcp",
-    "cursor_exec_mode",
-    "cursor_approve_mcps",
-    "agent_workspace_dir",
-})
-RISKY_HOME_CONTROL_KEYS = frozenset({
-    "cloud_mode", "cloud_backend", "cloud_turn_budget",
-    "vision_cloud_consent",
-    "onkyo_l1_enabled",
-    "home_l1_enabled",
-    "cloud_lookup_enabled",
-    "voiceprint_enabled",
-    "tts_engine_mode",
-})
 
 
 def _is_admin_member(member_id: str, member_name: str = "", member_role: str = "") -> bool:
@@ -253,11 +238,25 @@ class SessionRecord:
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
     last_public_topic: str = ""
+    expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
+    observation: Observation | None = field(default=None, repr=False)
     portrait: Portrait = field(default_factory=Portrait, repr=False)
     private_member: str = ""
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
     admin_header: str = field(default="", repr=False)
+
+    def set_observation(self, observed: Observation | None) -> None:
+        if self.expiry:
+            self.expiry.cancel()
+            self.expiry = None
+        self.observation = observed
+        if observed and observed.matches:
+            def expire() -> None:
+                if self.observation is observed:
+                    self.observation = Observation({}, self.member_id)
+                self.expiry = None
+            self.expiry = asyncio.get_running_loop().call_later(MAX_AGE, expire)
 
     def authorized(self) -> bool:
         return bool((self.private_member == self.member_id and self.private_until > time.monotonic())
@@ -374,7 +373,6 @@ class CompanionRuntime:
         if expires_at <= now:
             self.advanced_tokens.pop(tok, None)
             return None
-        self.advanced_tokens[tok] = (member_id, now + ADVANCED_TOKEN_TTL_S)
         return member_id
 
     def revoke_advanced_token(self, token: str | None) -> None:
@@ -462,6 +460,7 @@ async def _no_stale_static_cache(request: Request, call_next):
             },
         )
     protected = (path.startswith("/api/household/") or path in {
+        "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
     })
     history_grant = request.headers.get("X-Member-Token", "")
@@ -476,6 +475,7 @@ async def _no_stale_static_cache(request: Request, call_next):
         if path == "/api/household/members" and request.method == "GET":
             return JSONResponse({"members": _members_payload()}, headers={"Cache-Control": "no-store"})
         return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
+    request.state.member_history = own_history
     resp = await call_next(request)
     if cors_allowed:
         resp.headers["Access-Control-Allow-Origin"] = origin
@@ -808,6 +808,11 @@ async def upsert_household_member(payload: dict[str, Any] = Body(...)):
         )
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    for live in list(RUNTIME.sessions.values()):
+        if live.member_id == member.member_id and live.member_role != member.role:
+            _clear_personal(live)
+            await _cancel_active_turn(live)
+            _bind_session_member(live, member)
     return JSONResponse(
         {
             "ok": True,
@@ -825,8 +830,10 @@ async def delete_household_member(member_id: str):
         return JSONResponse({"ok": False, "error": detail}, status_code=400)
     # Re-bind any live session currently pointing at the deleted member
     fallback = RUNTIME.store.resolve_member(None)
-    for s in RUNTIME.sessions.values():
+    for s in list(RUNTIME.sessions.values()):
         if s.member_id == member_id:
+            _clear_personal(s)
+            await _cancel_active_turn(s)
             _bind_session_member(s, fallback)
     return JSONResponse(
         {
@@ -944,6 +951,7 @@ async def get_parent_node_tasks(member_id: str | None = None, limit: int = 10):
 
 @app.get("/api/household/history")
 async def get_household_history(
+    request: Request,
     member_id: str | None = None,
     limit: int = 30,
     before_id: int | None = None,
@@ -959,6 +967,10 @@ async def get_household_history(
     has_more = len(rows) > lim
     turns = rows[:lim]
     next_before_id = int(turns[-1]["id"]) if turns else None
+    personal = request.state.member_history
+    if personal:
+        fields = ("id", "member_id", "member_name", "user_text", "assistant_text", "route", "created_at")
+        turns = [{key: row[key] for key in fields} for row in turns]
     return JSONResponse(
         {
             "member_id": member_id or None,
@@ -966,7 +978,7 @@ async def get_household_history(
             "turns": turns,
             "has_more": has_more,
             "next_before_id": next_before_id,
-            "history_stats": RUNTIME.store.stats(),
+            "history_stats": RUNTIME.store.stats(member_id if personal else None),
         }
     )
 
@@ -1276,9 +1288,9 @@ async def get_household_voiceprints():
 @app.post("/api/household/voiceprints/enroll")
 async def enroll_household_voiceprint(payload: dict[str, Any] = Body(...)):
     """Enroll a local-only speaker embedding vector for a member (raw audio is discarded)."""
-    if not RUNTIME.controls.voiceprint_enabled and not bool(payload.get("consent")):
+    if payload.get("consent") is not True:
         return JSONResponse(
-            {"ok": False, "error": "请先在家长面板开启本地声纹识别授权开关"},
+            {"ok": False, "error": "每次录入声纹前需要本人同意和家长确认"},
             status_code=403,
         )
     member_id = str(payload.get("member_id") or "").strip()
@@ -1504,11 +1516,13 @@ def _effective_cli_params_for_member(
     member_id: str,
     member_name: str,
     member_role: str,
+    *,
+    elevated: bool = True,
 ) -> tuple[dict[str, Any], str]:
     """Return member-isolated CLI params + optional desktop execution audit badge."""
     cp = RUNTIME.controls.cli_params_dict()
     mp = _effective_member_advanced_policy(member_id, member_name, member_role)
-    if not mp.get("desktop_agent_enabled"):
+    if not elevated or not mp.get("desktop_agent_enabled"):
         cp["codex_sandbox_mode"] = "read-only"
         cp["codex_trust_mcp"] = False
         cp["cursor_exec_mode"] = "plan" if cp.get("cursor_cli_mode") == "plan" else "ask"
@@ -1551,13 +1565,7 @@ def _apply_parent_controls(
     """Apply parent control updates and return (controls_dict, error_code_or_none)."""
     tok = str(advanced_token or payload.get("advanced_token") or "").strip()
     admin_unlocked = RUNTIME.verify_advanced_token(tok) is not None
-    passcode_configured = bool(RUNTIME.store.get_setting("advanced_passcode_hash", "").strip())
-
-    # Elevated desktop execution / MCP keys ALWAYS require an active advanced unlock token.
-    if any(k in payload for k in ELEVATED_CLI_CONTROL_KEYS) and not admin_unlocked:
-        return RUNTIME.controls.to_dict(), "advanced_unlock_required"
-    # Existing risky home / cloud / voiceprint keys require unlock once the 6-digit passcode is configured.
-    if passcode_configured and any(k in payload for k in RISKY_HOME_CONTROL_KEYS) and not admin_unlocked:
+    if not admin_unlocked:
         return RUNTIME.controls.to_dict(), "advanced_unlock_required"
 
     mode = payload.get("cloud_mode")
@@ -1674,21 +1682,12 @@ def _resolve_admin_member(member_id: str | None):
 
 @app.get("/api/parent/advanced/status")
 async def get_advanced_config_status(member_id: str = ""):
-    """Report whether the given member is Cedric/爸爸 and whether passcode/voiceprint unlock is ready."""
     member = _resolve_admin_member(member_id)
-    vp_counts = RUNTIME.store.voiceprint_counts()
-    admin_vp_enrolled = False
-    for m in RUNTIME.store.list_members():
-        if _is_admin_member(m.member_id, m.display_name, m.role) and vp_counts.get(m.member_id, 0) > 0:
-            admin_vp_enrolled = True
-            break
     return JSONResponse(
         {
             "ok": True,
             "is_admin": member is not None,
             "passcode_configured": bool(RUNTIME.store.get_setting("advanced_passcode_hash", "").strip()),
-            "voiceprint_ready": RUNTIME.speaker_id.is_model_present(),
-            "admin_voiceprint_enrolled": admin_vp_enrolled,
             "allowed_workspaces": list(ALLOWED_WORKSPACE_PRESETS),
         }
     )
@@ -1708,10 +1707,16 @@ async def setup_advanced_passcode(request: Request, payload: dict[str, Any] = Bo
     if existing_hash:
         tok = request.headers.get("X-Advanced-Token") or payload.get("advanced_token")
         cur_code = str(payload.get("current_passcode") or "").strip()
-        if not (RUNTIME.verify_advanced_token(tok) or _verify_advanced_passcode(cur_code, existing_hash)):
+        if not (RUNTIME.verify_advanced_token(tok) or _check_pin(cur_code)):
             return JSONResponse({"ok": False, "error": "current_passcode_or_unlock_required"}, status_code=403)
 
     RUNTIME.store.set_setting("advanced_passcode_hash", _hash_advanced_passcode(new_code))
+    RUNTIME.advanced_tokens.clear()
+    sessions = list(RUNTIME.sessions.values())
+    for session in sessions:
+        _clear_personal(session)
+    for session in sessions:
+        await _cancel_active_turn(session)
     new_tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
     return JSONResponse(
         {
@@ -1726,61 +1731,20 @@ async def setup_advanced_passcode(request: Request, payload: dict[str, Any] = Bo
 
 @app.post("/api/parent/advanced/unlock")
 async def unlock_advanced_config(payload: dict[str, Any] = Body(...)):
-    """Unlock Cedric/爸爸 Advanced Config via 6-digit passcode OR local admin voiceprint."""
     member = _resolve_admin_member(payload.get("member_id"))
     if not member:
         return JSONResponse({"ok": False, "error": "admin_only"}, status_code=403)
 
     method = str(payload.get("method") or "passcode").strip().lower()
-    if method == "voiceprint":
-        audio_b64 = str(payload.get("audio_b64") or "").strip()
-        mime_type = str(payload.get("mime_type") or "audio/webm").strip()
-        if not audio_b64:
-            return JSONResponse({"ok": False, "error": "audio_required"}, status_code=400)
-        try:
-            audio_bytes = base64.b64decode(audio_b64)
-        except Exception:
-            return JSONResponse({"ok": False, "error": "invalid_audio_b64"}, status_code=400)
-        enrolled = RUNTIME.store.list_voiceprints()
-        admin_ids = {
-            m.member_id
-            for m in RUNTIME.store.list_members()
-            if _is_admin_member(m.member_id, m.display_name, m.role) and enrolled.get(m.member_id)
-        }
-        if not admin_ids:
-            return JSONResponse({"ok": False, "error": "admin_voiceprint_not_enrolled"}, status_code=400)
-        try:
-            ident = await RUNTIME.speaker_id.identify(audio_bytes, mime_type=mime_type, enrolled=enrolled)
-        except Exception as exc:
-            return JSONResponse({"ok": False, "error": f"voiceprint_verify_failed: {exc}"}, status_code=500)
-        if not ident.matched or ident.member_id not in admin_ids:
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "error": "voiceprint_mismatch",
-                    "score": round(float(ident.score), 3),
-                },
-                status_code=403,
-            )
-        tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
-        matched_m = RUNTIME.store.get_member(ident.member_id)
-        return JSONResponse(
-            {
-                "ok": True,
-                "advanced_token": tok,
-                "expires_in_s": ttl_s,
-                "verified_via": "voiceprint",
-                "score": round(float(ident.score), 3),
-                "matched_member": matched_m.display_name if matched_m else member.display_name,
-            }
-        )
+    if method != "passcode":
+        return JSONResponse({"ok": False, "error": "passcode_required"}, status_code=403)
 
-    # Default: 6-digit passcode verification
+    # Only an explicitly supplied passcode can mint this grant.
     stored_hash = RUNTIME.store.get_setting("advanced_passcode_hash", "").strip()
     if not stored_hash:
         return JSONResponse({"ok": False, "error": "passcode_not_configured"}, status_code=400)
     code = str(payload.get("passcode") or "").strip()
-    if not _is_valid_six_digit_passcode(code) or not _verify_advanced_passcode(code, stored_hash):
+    if not _check_pin(code):
         return JSONResponse({"ok": False, "error": "invalid_passcode"}, status_code=403)
     tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
     return JSONResponse(
@@ -2250,21 +2214,28 @@ def _build_thinking_state_payload(
 
 def _approve_member(msg: dict[str, Any]) -> bool:
     """Issue only a short grant for this socket. Never return administrator credentials."""
-    if RUNTIME.verify_advanced_token(msg.get("advanced_token")):
-        return True
+    return bool(RUNTIME.verify_advanced_token(msg.get("advanced_token"))) or _check_pin(str(msg.get("passcode", "")))
+
+
+def _check_pin(code: str) -> bool:
     now = time.monotonic()
     attempts = RUNTIME.member_attempts
-    while attempts and attempts[0] < now - 60:
+    while attempts and attempts[0] <= now - 60:
         attempts.popleft()
     if len(attempts) >= 5:
         return False
-    attempts.append(now)
-    code = str(msg.get("passcode", ""))
     stored = RUNTIME.store.get_setting("advanced_passcode_hash", "")
-    return bool(stored and _is_valid_six_digit_passcode(code) and _verify_advanced_passcode(code, stored))
+    if stored and _is_valid_six_digit_passcode(code) and _verify_advanced_passcode(code, stored):
+        attempts.clear()
+        return True
+    attempts.append(now)
+    return False
 
 
 def _clear_personal(session: SessionRecord) -> None:
+    session.set_observation(None)
+    session.admin_header = ""
+    RUNTIME.pedagogy_state.clear_session(session.session_id)
     session.portrait.clear()
     session.private_until = 0.0
     session.history_token = ""
@@ -2274,6 +2245,76 @@ def _clear_personal(session: SessionRecord) -> None:
     session.last_reply = ""
     session.last_routing_log_id = 0
     session.game_context = None
+
+
+async def _handle_identity(ws: WebSocket, session: SessionRecord, msg: dict[str, Any]) -> None:
+    """Require a separate, affirmative capture. A probe never mints a grant."""
+    action = msg.get("action")
+    bound = session.member_id
+    grant = session.history_token
+    vault = FaceVault(RUNTIME.store)
+    ok = False
+    text = "请先结束当前对话，核对成员、同意选项和家长密码。"
+    probe = action == "probe"
+    observation = Observation({}, bound)
+    session.set_observation(None)
+
+    def approved() -> bool:
+        return bool(grant and grant == session.history_token and bound == session.private_member
+                    and bound == session.member_id and session.authorized()
+                    and session.member_role in {"parent", "child"})
+
+    try:
+        if (msg.get("consent") is not True or msg.get("member_id") != bound
+                or action not in ("probe", "enroll", "forget")):
+            return
+        if session.active_task and not session.active_task.done():
+            if not probe:
+                return
+            await _cancel_active_turn(session)
+        if not probe and not (approved() and _check_pin(str(msg.pop("passcode", "")))):
+            return
+        if action == "forget":
+            vault.forget(bound)
+            text, ok = "已移除当前成员的长期人脸登记。", True
+            return
+        raw = msg.pop("frames", None)
+        if not isinstance(raw, list) or len(raw) != (1 if probe else 3):
+            raise ValueError
+        samples = []
+        for item in raw:
+            frames = parse_ws_images([item])
+            if not frames:
+                raise ValueError
+            vectors = await asyncio.to_thread(extract_vectors, frames[0])
+            if not vectors or (not probe and len(vectors) != 1):
+                raise ValueError
+            samples.extend(vectors)
+        if session.member_id != bound:
+            return
+        if probe:
+            observation = vault.observe(samples, bound)
+            if not observation.matches:
+                raise ValueError
+            text = "请在 20 秒内说一句话，需要已启用的成员声纹。"
+        else:
+            if not approved():
+                return
+            vault.enroll(bound, samples)
+            text = "已在本机加密登记，可随时撤销。"
+        ok = True
+    except Exception:
+        # Decoder/model errors may contain sensitive input. Never forward or log them.
+        text = ("没有可靠匹配，已切回公开模式。" if probe else
+                "未完成。请检查本机模型与密钥，登记时仅本人入镜，已有登记请先撤销。")
+    finally:
+        msg.clear()
+        if probe and session.member_id == bound:
+            if set(observation.matches) != {bound}:
+                _clear_personal(session)
+                await _send_json(ws, {"type": "personal_access", "enabled": False, "identity_lock": True})
+            session.set_observation(observation)
+        await _send_json(ws, {"type": "identity_result", "member_id": bound, "ok": ok, "text": text})
 
 
 async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text: str,
@@ -2326,17 +2367,19 @@ async def _handle_turn(
     override_depth: str = "",
     override_output_length: str = "",
     force_deep: bool = False,
+    admin_token: str = "",
 ) -> None:
     t_turn_start = time.perf_counter()
     asr_ms = 0
     child_text = (raw_text or "").strip()
     frames = list(vision_frames or [])
     ducked = False
+    observed = session.observation
+    session.set_observation(None)
 
     try:
         if RUNTIME.controls.onkyo_l1_enabled and RUNTIME.controls.onkyo_ducking_enabled:
             ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
-        voice_owner = ""
         if audio_bytes is not None:
             session.state = "thinking"
             await _send_json(
@@ -2356,52 +2399,31 @@ async def _handle_turn(
                 sp_res = None
             if session.turn_seq != turn_id:
                 return
-            if sp_res is not None:
-                logger.info(
-                    "Voiceprint identify: matched=%s member=%s candidate=%s score=%.3f second=%.3f reason=%s current=%s (%dms)",
-                    sp_res.matched,
-                    sp_res.member_id,
-                    sp_res.candidate_id,
-                    sp_res.score,
-                    sp_res.second_best_score,
-                    sp_res.reason,
-                    session.member_id,
-                    sp_res.elapsed_ms,
-                )
-                if sp_res.matched and sp_res.member_id:
-                    found_member = RUNTIME.store.get_member(sp_res.member_id)
-                    if found_member:
-                        voice_owner = found_member.member_id
-                    if found_member is not None and found_member.member_id != session.member_id:
-                        _bind_session_member(session, found_member)
-                        logger.info(
-                            "Voiceprint auto-switched session %s -> %s (%s, ui_profile=%s)",
-                            session.session_id,
-                            found_member.member_id,
-                            found_member.display_name,
-                            found_member.effective_ui_profile(),
-                        )
-                        await _send_json(
-                            ws,
-                            {
-                                "type": "member_updated",
-                                **_session_member_sync(session),
-                                "context_turns": len(session.history) // 2,
-                                "via": "voiceprint",
-                                "score": round(sp_res.score, 3),
-                            },
-                        )
-                elif sp_res.reason in ("low_confidence", "ambiguous", "audio_too_short"):
-                    await _send_json(
-                        ws,
-                        {
-                            "type": "speaker_uncertain",
-                            "reason": sp_res.reason,
-                            "score": round(sp_res.score, 3),
-                            "current_member_id": session.member_id,
-                            "turn_id": turn_id,
-                        },
-                    )
+            voice = sp_res.member_id if sp_res and sp_res.matched else None
+            valid_voice = (voice and voice in enrolled_vps and RUNTIME.controls.voiceprint_enabled
+                           and RUNTIME.store.list_voiceprints(voice) == {voice: enrolled_vps[voice]})
+            found = RUNTIME.store.get_member(voice) if valid_voice else None
+            try:
+                decision = decide(session.member_id, found.member_id if found else None,
+                                  observed, FaceVault(RUNTIME.store), voice_attempted=bool(enrolled_vps))
+            except VAULT_ERRORS:
+                decision = Decision(None, "unavailable", True)
+            if decision.lock:
+                _clear_personal(session)
+                await _send_json(ws, {"type": "personal_access", "enabled": False, "identity_lock": True})
+            if decision.member and found and decision.member != session.member_id:
+                _bind_session_member(session, found)
+                await _send_json(ws, {"type": "member_updated", **_session_member_sync(session),
+                                      "context_turns": 0, "via": "voiceprint", "identity": decision.reason})
+            elif decision.lock and not decision.member:
+                reason = sp_res.reason if sp_res and not observed and not sp_res.matched else decision.reason
+                await _send_json(ws, {"type": "speaker_uncertain", "reason": reason,
+                                      "turn_id": turn_id})
+            if observed and decision.member:
+                await _send_json(ws, {"type": "identity_result", "ok": True,
+                                      "member_id": session.member_id,
+                                      "text": "多人同框，仅用公共对话。" if decision.reason == "group"
+                                      else "人脸与说话人一致，权限未提升。"})
             asr_ms = tr.elapsed_ms
             RUNTIME.meter.asr_samples_ms.append(asr_ms)
             child_text = tr.text.strip()
@@ -2474,12 +2496,9 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        if not session.authorized() and voice_owner != session.member_id:
+        if not session.authorized():
             await _public_turn(ws, session, turn_id, child_text, frames)
             return
-        if voice_owner and not session.authorized():
-            # A match covers this utterance only. Never grant the next text sender private access.
-            session.history = RUNTIME.store.get_recent_history_messages(voice_owner, limit_turns=6)
         # 1.5. Zero-latency instant voice commands (no LLM call; inspired by freefall).
         instant = match_instant_command(child_text)
         if instant is not None:
@@ -2590,7 +2609,7 @@ async def _handle_turn(
             # No await between checking and charging a shared budget. Recheck after the lock.
             if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
                     or session.member_role not in {"child", "parent"} or override_backend
-                    or not (session.authorized() or voice_owner == bound_id)
+                    or not session.authorized()
                     or not RUNTIME.controls.cloud_lookup_enabled
                     or RUNTIME.controls.cloud_mode != "hybrid"):
                 return False
@@ -2620,7 +2639,7 @@ async def _handle_turn(
             mode = active_ai_prefs.get("memory_mode")
             candidate = "" if session.game_context else await nominate(child_text, session.member_role, mode)
             if (session.member_id != bound_id or session.turn_seq != turn_id
-                    or not (session.authorized() or voice_owner == bound_id)):
+                    or not session.authorized()):
                 return
             private = await personal_answer(RUNTIME.ab, candidate or child_text, bound_id, session.member_role,
                                              mode, bitemporal=RUNTIME.bitemporal)
@@ -3009,6 +3028,7 @@ async def _handle_turn(
             session.member_id,
             session.member_name,
             session.member_role,
+            elevated=bool(RUNTIME.verify_advanced_token(admin_token or session.admin_header)),
         )
 
         stream_tts: _StreamingTtsPipeline | None = (
@@ -3372,14 +3392,7 @@ def _members_payload() -> list[dict[str, Any]]:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
-        RUNTIME.pedagogy_state.clear_session(session.session_id)
-        session.portrait.clear()
-        session.private_member = ""
-        session.private_until = 0.0
-        session.history_token = ""
-        session.game_context = None
-        session.last_public_topic = ""
-        session.last_routing_log_id = 0
+        _clear_personal(session)
     session.member_id = member.member_id
     session.member_name = member.display_name
     session.member_role = member.role
@@ -3480,8 +3493,9 @@ async def _cancel_active_turn(session: SessionRecord) -> None:
 async def companion_ws(ws: WebSocket):
     await ws.accept()
     session_id = uuid.uuid4().hex[:10]
-    session = SessionRecord(session_id=session_id, admin_header=ws.headers.get("X-Advanced-Token", ""))
     active_member = RUNTIME.store.resolve_member(SETTINGS.default_member_id)
+    session = SessionRecord(session_id=session_id, member_id=active_member.member_id,
+                            admin_header=ws.headers.get("X-Advanced-Token", ""))
     _bind_session_member(session, active_member)
     RUNTIME.sessions[session_id] = session
 
@@ -3498,7 +3512,6 @@ async def companion_ws(ws: WebSocket):
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
             "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
-            "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
             "active_member": _member_payload(active_member),
@@ -3518,10 +3531,15 @@ async def companion_ws(ws: WebSocket):
             session.last_active_at = time.time()
             mtype = str(msg.get("type") or "")
 
-            if not session.authorized() and session.private_member:
+            if not session.authorized() and (session.private_member or session.admin_header):
                 await _cancel_active_turn(session)
                 _clear_personal(session)
                 await _send_json(ws, {"type": "personal_access", "enabled": False})
+            if mtype in {"stop", "set_member", "text_turn", "hello", "portrait"}:
+                session.set_observation(None)
+            if mtype == "identity":
+                await _handle_identity(ws, session, msg)
+                continue
             if mtype == "portrait":
                 # Dedicated lane. No general chat, history, cloud vision, token minting or selection.
                 action = msg.get("action")
@@ -3552,11 +3570,13 @@ async def companion_ws(ws: WebSocket):
                 session.admin_header = ""
                 if mtype == "unlock_member":
                     member = RUNTIME.store.get_member(session.member_id)
-                    if member and msg.get("member_id") == session.member_id and _approve_member(msg):
+                    if (member and member.role in {"child", "parent"} and msg.get("member_id") == session.member_id
+                            and _approve_member(msg)):
                         session.private_member = session.member_id
                         session.private_until = time.monotonic() + 900
                         session.history_token = secrets.token_urlsafe(32)
                         _bind_session_member(session, member)
+                msg.clear()
                 await _send_json(ws, {"type": "personal_access", "enabled": session.authorized(),
                                       "history_token": session.history_token,
                                       "member_id": session.member_id, "expires_in_s": 900})
@@ -3725,14 +3745,14 @@ async def companion_ws(ws: WebSocket):
                     session.active_task = asyncio.create_task(_do_replay(tid, replay_text, replay_emotion))
 
             elif mtype == "set_controls":
-                updated, err = _apply_parent_controls(msg, advanced_token=msg.get("advanced_token"))
+                updated, err = _apply_parent_controls(msg, advanced_token=msg.get("advanced_token") or session.admin_header)
                 if err:
                     await _send_json(
                         ws,
                         {
                             "type": "advanced_lock_required",
                             "error": err,
-                            "message": "请先通过声纹或 6 位高级密码解锁高级配置",
+                            "message": "请先输入 6 位高级密码解锁高级配置",
                             "controls": updated,
                         },
                     )
@@ -3776,6 +3796,7 @@ async def companion_ws(ws: WebSocket):
                         override_depth=override_depth,
                         override_output_length=override_output_length,
                         force_deep=force_deep,
+                        admin_token=str(msg.get("advanced_token") or ""),
                     )
                 )
 
@@ -3816,7 +3837,8 @@ async def companion_ws(ws: WebSocket):
                 await _cancel_active_turn(session)
                 tid = session.turn_seq
                 session.active_task = asyncio.create_task(
-                    _handle_turn(ws, session, tid, audio_bytes=audio_bytes, mime_type=mime, vision_frames=frames)
+                    _handle_turn(ws, session, tid, audio_bytes=audio_bytes, mime_type=mime, vision_frames=frames,
+                                 admin_token=str(msg.get("advanced_token") or ""))
                 )
 
             elif mtype == "ping":
@@ -3826,5 +3848,5 @@ async def companion_ws(ws: WebSocket):
         logger.info("Session %s (%s) disconnected", session_id, session.device_name)
     finally:
         await _cancel_active_turn(session)
-        session.portrait.clear()
+        _clear_personal(session)
         RUNTIME.sessions.pop(session_id, None)

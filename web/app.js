@@ -133,8 +133,8 @@
   const advancedUnlockMethods = document.getElementById("advancedUnlockMethods");
   const advancedPasscodeForm = document.getElementById("advancedPasscodeForm");
   const advancedPasscodeInput = document.getElementById("advancedPasscodeInput");
-  const advancedVoiceUnlockBtn = document.getElementById("advancedVoiceUnlockBtn");
-  const advancedVoiceUnlockHint = document.getElementById("advancedVoiceUnlockHint");
+
+
   const advancedModalMsg = document.getElementById("advancedModalMsg");
   let advancedUnlockToken = "";
   let personalKey = "";
@@ -149,6 +149,93 @@
     if (personalKey && url.startsWith("/api/household/history?")) headers.set("X-Member-Token", personalKey);
     return fetch(url, { ...options, headers, redirect: "error" });
   }
+
+  const idDialog = document.getElementById("identityDialog");
+  const idVideo = document.getElementById("identityVideo");
+  const idPin = document.getElementById("identityPin");
+  const idResult = document.getElementById("identityResult");
+  const idManage = document.getElementById("identityManage");
+  let captureEpoch = 0;
+  let previewTimer;
+  function stopIdentity() {
+    captureEpoch++;
+    clearTimeout(previewTimer);
+    idPin.value = "";
+    idVideo.srcObject?.getTracks().forEach(track => track.stop());
+    idVideo.srcObject = null;
+  }
+  document.getElementById("identityOpen").onclick = () => {
+    closeCamera();
+    stopIdentity();
+    idManage.open = false;
+    idManage.hidden = !personalKey;
+    document.getElementById("identityTitle").textContent =
+      "本机认人 · " + (memberSelect.selectedOptions[0]?.textContent || activeMemberId);
+    idResult.textContent = personalKey ? "撤销登记无需开镜头。" : "长期登记请先点锁开启个人对话。";
+    idDialog.showModal();
+  };
+  document.getElementById("identityPreview").onclick = async () => {
+    stopIdentity();
+    const epoch = captureEpoch;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "user" }, width: { ideal: 640 } }, audio: false
+      });
+      if (epoch !== captureEpoch || !idDialog.open || document.hidden) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      idVideo.srcObject = stream;
+      previewTimer = setTimeout(stopIdentity, 30000);
+      await idVideo.play();
+      idResult.textContent = "预览最多 30 秒，拍摄后自动关镜头。";
+    } catch (_) {
+      if (epoch === captureEpoch) {
+        stopIdentity();
+        idResult.textContent = "请检查前置镜头权限。";
+      }
+    }
+  };
+  async function captureIdentity(action) {
+    const target = activeMemberId;
+    const grant = personalKey;
+    if (action !== "probe" && (!grant || !/^\d{6}$/.test(idPin.value))) {
+      idResult.textContent = "请家长输入 6 位高级密码。";
+      return;
+    }
+    if (action !== "forget" && (!idVideo.srcObject || !idVideo.videoWidth)) {
+      idResult.textContent = "请先打开预览并等待画面出现。";
+      return;
+    }
+    const epoch = ++captureEpoch;
+    const frames = [];
+    try {
+      const count = action === "enroll" ? 3 : action === "probe" ? 1 : 0;
+      for (let i = 0; i < count; i++) {
+        if (i) await new Promise(resolve => setTimeout(resolve, 450));
+        if (epoch !== captureEpoch || !idDialog.open || document.hidden ||
+            target !== activeMemberId || grant !== personalKey || !idVideo.srcObject) return;
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 640 / Math.max(idVideo.videoWidth, idVideo.videoHeight));
+        canvas.width = Math.round(idVideo.videoWidth * scale);
+        canvas.height = Math.round(idVideo.videoHeight * scale);
+        canvas.getContext("2d").drawImage(idVideo, 0, 0, canvas.width, canvas.height);
+        frames.push({b64: canvas.toDataURL("image/jpeg", 0.85).split(",")[1]});
+        idResult.textContent = `已采集 ${i + 1} / ${count}`;
+      }
+      sendJson({type: "identity", action, member_id: target, consent: true, frames,
+                passcode: action === "probe" ? undefined : idPin.value});
+      idResult.textContent = "正在本机处理…";
+    } finally {
+      if (epoch === captureEpoch) stopIdentity();
+    }
+  }
+  for (const action of ["Probe", "Enroll", "Forget"]) {
+    document.getElementById("identity" + action).onclick = () => captureIdentity(action.toLowerCase());
+  }
+  document.getElementById("identityClose").onclick = () => idDialog.close();
+  idDialog.addEventListener("close", stopIdentity);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) idDialog.close(); });
 
   const portraitDialog = document.getElementById("portraitDialog");
   const portraitOpen = document.getElementById("portraitOpen");
@@ -213,6 +300,10 @@
   function clearPersonalAccess() {
     clearTimeout(personalTimer);
     personalKey = "";
+    stopIdentity();
+    idDialog.close();
+    personalDialog.close();
+    if (historyList) historyList.replaceChildren();
     portraitOpen.hidden = true;
     portraitDialog.close();
     stopPortrait();
@@ -1019,6 +1110,7 @@
 
   async function hydrateChatHistoryForMember(memberId) {
     if (!chatHistory || !memberId || !personalKey) return;
+    const grant = personalKey;
     lastHydratedMemberId = memberId;
     oldestLoadedTurnId = null;
     historyHasMore = false;
@@ -1028,7 +1120,7 @@
       const resp = await privateFetch(`/api/household/history?member_id=${encodeURIComponent(memberId)}&limit=12`);
       if (!resp.ok) return;
       const d = await resp.json();
-      if (lastHydratedMemberId !== memberId) return;
+      if (grant !== personalKey || lastHydratedMemberId !== memberId) return;
       const turns = Array.isArray(d.turns) ? d.turns.slice().reverse() : [];
       chatHistory.innerHTML = "";
       turns.forEach((t) => {
@@ -1062,6 +1154,7 @@
       loadOlderHistoryBtn.disabled = true;
       loadOlderHistoryBtn.textContent = "⏳ 正在加载更早对话…";
     }
+    const grant = personalKey;
     const targetMemberId = activeMemberId;
     try {
       const prevHeight = feedbackZone ? feedbackZone.scrollHeight : 0;
@@ -1070,7 +1163,7 @@
       );
       if (!resp.ok) return;
       const d = await resp.json();
-      if (lastHydratedMemberId !== targetMemberId) return;
+      if (grant !== personalKey || lastHydratedMemberId !== targetMemberId) return;
       const turns = Array.isArray(d.turns) ? d.turns.slice().reverse() : [];
       const frag = document.createDocumentFragment();
       turns.forEach((t) => {
@@ -2179,6 +2272,7 @@
     if (pedagogySummary) pedagogySummary.textContent = "";
     skillCatalog.textContent = "";
     skillResources.textContent = "";
+    if (historyList) historyList.replaceChildren();
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
     if (advancedUnlockTimer) {
@@ -2637,6 +2731,7 @@
     };
 
     ws.onclose = () => {
+      lockAdvancedConfig(true);
       clearPersonalAccess();
       connDot.className = "dot err";
       connText.textContent = "连接断开，重连中…";
@@ -2655,12 +2750,23 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "identity_result":
+          if (msg.member_id === activeMemberId) {
+            if (idDialog.open) idResult.textContent = msg.text;
+            metaLine.textContent = msg.text;
+            showVoiceprintToast(msg.text);
+          }
+          break;
         case "portrait_result":
           if (personalKey && msg.member_id === activeMemberId && portraitDialog.open) {
             portraitResult.textContent = msg.text;
           }
           break;
         case "personal_access": {
+          if (!msg.enabled) {
+            lockAdvancedConfig(true);
+            stopPlayback();
+          }
           clearPersonalAccess();
           if (msg.enabled && msg.history_token && msg.member_id === activeMemberId) {
             personalKey = msg.history_token;
@@ -2754,6 +2860,8 @@
           break;
         }
         case "member_updated": {
+          lockAdvancedConfig(true);
+          stopPlayback();
           clearPersonalAccess();
           applyMembers(msg.members, msg.active_member);
           applyMemberPrefs(msg);
@@ -2762,8 +2870,8 @@
           const turns = msg.context_turns || 0;
           if (msg.via === "voiceprint") {
             const profLabel = UI_PROFILE_LABELS[currentUiProfile] || currentUiProfile;
-            metaLine.textContent = `声纹已自动识别为 ${name}（相似度 ${msg.score}，已切换为${profLabel}，载入 ${turns} 轮上下文）`;
-            showVoiceprintToast(`🎙️ 声纹识别：${name}（${msg.score}）· 已切换为${profLabel}`);
+            metaLine.textContent = `当前说话人可能是 ${name}，已切换为${profLabel}，个人记忆已锁定。`;
+            showVoiceprintToast(`当前可能是 ${name} · 公开模式`);
           } else {
             metaLine.textContent = `已切换成员：${name}（已载入近期 ${turns} 轮上下文）`;
             userBubble.classList.add("hidden");
@@ -2780,7 +2888,7 @@
         }
         case "speaker_uncertain": {
           if (memberPill) memberPill.classList.add("needs-confirm");
-          metaLine.textContent = `声纹置信度不足（${msg.reason}，score=${msg.score}），请点右上角手动确认当前说话人`;
+          metaLine.textContent = "无法确认当前说话人，已切回公开模式。";
           break;
         }
         case "controls_updated": {
@@ -2794,7 +2902,7 @@
         case "advanced_lock_required": {
           lockAdvancedConfig(false);
           if (msg.controls) applyControls(msg.controls);
-          metaLine.textContent = msg.message || "请先通过声纹或 6 位高级密码解锁高级配置";
+          metaLine.textContent = msg.message || "请先输入 6 位高级密码解锁高级配置";
           break;
         }
         case "client_control": {
@@ -2995,6 +3103,9 @@
 
   function sendJson(obj) {
     if (ws && ws.readyState === WebSocket.OPEN) {
+      if (advancedUnlockToken && (obj.type === "text_turn" || obj.type === "audio_turn")) {
+        obj.advanced_token = advancedUnlockToken;
+      }
       ws.send(JSON.stringify(obj));
     }
   }
@@ -3383,10 +3494,12 @@
 
   async function loadMemberHistory() {
     if (!historyList) return;
+    const grant = personalKey, admin = advancedUnlockToken, target = activeMemberId;
     try {
       const resp = await privateFetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}&limit=15`);
       if (!resp.ok) return;
       const d = await resp.json();
+      if (grant !== personalKey || admin !== advancedUnlockToken || target !== activeMemberId) return;
       historyList.innerHTML = "";
       const turns = d.turns || [];
       if (turns.length === 0) {
@@ -3693,6 +3806,7 @@
     memberSelect.addEventListener("change", () => {
       const nextId = memberSelect.value;
       if (!nextId) return;
+      lockAdvancedConfig(true);
       clearPersonalAccess();
       activeMemberId = nextId;
       selectedVoiceprintMemberId = nextId;
@@ -4271,17 +4385,6 @@
       if (st.passcode_configured) {
         if (advancedSetupForm) advancedSetupForm.classList.add("hidden");
         if (advancedUnlockMethods) advancedUnlockMethods.classList.remove("hidden");
-        if (advancedVoiceUnlockBtn) {
-          advancedVoiceUnlockBtn.disabled = !st.admin_voiceprint_enrolled;
-          advancedVoiceUnlockBtn.textContent = st.admin_voiceprint_enrolled
-            ? "🎙️ 点击说话验证声纹（3 秒）"
-            : "🎙️ 尚未录入 Cedric/爸爸 声纹（请先用密码解锁后录制）";
-        }
-        if (advancedVoiceUnlockHint) {
-          advancedVoiceUnlockHint.textContent = st.admin_voiceprint_enrolled
-            ? "说任意一句话即可，声纹全程仅在本机校验"
-            : "解锁后可在高级配置内录入 Cedric / 爸爸 的本地声纹样本";
-        }
         advancedUnlockModal.classList.remove("hidden");
         setTimeout(() => { if (advancedPasscodeInput) advancedPasscodeInput.focus(); }, 60);
       } else {
@@ -4369,68 +4472,6 @@
         }
       } catch (_) {
         if (advancedModalMsg) advancedModalMsg.textContent = "验证请求失败，请重试";
-      }
-    });
-  }
-  if (advancedVoiceUnlockBtn) {
-    advancedVoiceUnlockBtn.addEventListener("click", async () => {
-      if (advancedVoiceUnlockBtn.disabled) return;
-      advancedVoiceUnlockBtn.disabled = true;
-      advancedVoiceUnlockBtn.textContent = "🎙️ 正在听你说话（3 秒）…";
-      if (advancedModalMsg) advancedModalMsg.textContent = "";
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-        });
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const src = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(4096, 1, 1);
-        const chunks = [];
-        proc.onaudioprocess = (ev) => {
-          chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
-        };
-        src.connect(proc);
-        proc.connect(ctx.destination);
-        await new Promise((r) => setTimeout(r, 3000));
-        try { proc.disconnect(); } catch (_) {}
-        try { src.disconnect(); } catch (_) {}
-        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-        const sr = ctx.sampleRate;
-        try { await ctx.close(); } catch (_) {}
-
-        let totalLen = 0;
-        chunks.forEach((c) => { totalLen += c.length; });
-        const merged = new Float32Array(totalLen);
-        let off = 0;
-        chunks.forEach((c) => { merged.set(c, off); off += c.length; });
-        const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
-
-        const resp = await privateFetch("/api/parent/advanced/unlock", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            member_id: activeMemberId,
-            method: "voiceprint",
-            mime_type: "audio/wav",
-            audio_b64: uint8ToBase64(wavBytes),
-          }),
-        });
-        const d = await resp.json();
-        if (resp.ok && d.ok) {
-          unlockAdvancedConfigUI(d.advanced_token, d.expires_in_s, `已通过本地声纹验证（${d.matched_member || "管理员"}，匹配度 ${d.score}）`);
-          if (metaLine) metaLine.textContent = `高级配置已通过声纹解锁（匹配度 ${d.score}）`;
-        } else {
-          if (advancedModalMsg) {
-            advancedModalMsg.textContent = d.error === "admin_voiceprint_not_enrolled"
-              ? "尚未录入 Cedric/爸爸 声纹，请先用 6 位密码解锁后录入"
-              : `声纹验证未通过（匹配度 ${d.score ?? "--"}），请重试或使用 6 位密码`;
-          }
-        }
-      } catch (_) {
-        if (advancedModalMsg) advancedModalMsg.textContent = "无法访问麦克风，请使用 6 位密码解锁";
-      } finally {
-        advancedVoiceUnlockBtn.disabled = false;
-        advancedVoiceUnlockBtn.textContent = "🎙️ 点击说话验证声纹（3 秒）";
       }
     });
   }

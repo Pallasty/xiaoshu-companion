@@ -349,6 +349,13 @@ class HouseholdStore:
                 CREATE INDEX IF NOT EXISTS idx_proposals_status_created
                     ON proposals (status, created_at DESC);
 
+                CREATE TABLE IF NOT EXISTS face_templates (
+                    member_id TEXT PRIMARY KEY,
+                    revision TEXT NOT NULL,
+                    sealed BLOB NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS voiceprints (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     member_id TEXT NOT NULL,
@@ -740,6 +747,7 @@ class HouseholdStore:
             cur = conn.execute("DELETE FROM members WHERE member_id = ?", (member_id,))
             if cur.rowcount == 0:
                 return False, "未找到该成员"
+            conn.execute("DELETE FROM face_templates WHERE member_id = ?", (member_id,))
             conn.execute("DELETE FROM turns WHERE member_id = ?", (member_id,))
             conn.execute("DELETE FROM voiceprints WHERE member_id = ?", (member_id,))
             return True, "ok"
@@ -909,22 +917,19 @@ class HouseholdStore:
                 cur = conn.execute("DELETE FROM turns")
             return int(cur.rowcount)
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self, member_id: str | None = None) -> dict[str, Any]:
         cutoff = self._cutoff_ts()
         with self._lock, self._connect() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) FROM turns WHERE created_at >= ?",
-                (cutoff,),
-            ).fetchone()[0]
             rows = conn.execute(
                 """
                 SELECT member_id, COUNT(*) AS cnt
                 FROM turns
-                WHERE created_at >= ?
+                WHERE created_at >= ? AND (? IS NULL OR member_id = ?)
                 GROUP BY member_id
                 """,
-                (cutoff,),
+                (cutoff, member_id, member_id),
             ).fetchall()
+        total = sum(int(row["cnt"]) for row in rows)
         return {
             "retention_days": self.retention_days,
             "total_turns": int(total),

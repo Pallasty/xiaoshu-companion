@@ -459,7 +459,7 @@ def test_parent_controls_can_switch_codex_model_and_local_qwen4() -> None:
     orig_backend = RUNTIME.controls.cloud_backend
     orig_model = RUNTIME.controls.codex_model
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=parent_headers()) as client:
             r = client.post(
                 "/api/parent/controls",
                 json={"cloud_backend": "codex_exec", "codex_model": "gpt-6.2-sol"},

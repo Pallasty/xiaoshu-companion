@@ -203,6 +203,9 @@ def test_mom_deep_turn_attaches_cn_video_and_article_links_over_ws(tmp_path: Pat
         ws.receive_json()  # ready
         ws.send_json({"type": "hello", "member_id": "mom"})
         hello_ev = ws.receive_json()
+        ws.send_json({"type": "unlock_member", "member_id": "mom",
+                      "advanced_token": parent_headers()["X-Advanced-Token"]})
+        assert ws.receive_json()["enabled"] is True
         assert hello_ev["ai_prefs"]["max_record_s"] == 75
 
         ws.send_json(

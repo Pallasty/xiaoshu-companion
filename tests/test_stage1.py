@@ -457,6 +457,9 @@ def test_websocket_member_switch_and_household_rest_api(legacy_2b):
             assert upd["active_member"]["member_id"] == "dad"
             assert upd["context_turns"] == 0
 
+            ws.send_json({"type": "unlock_member", "member_id": "dad",
+                          "advanced_token": parent_headers()["X-Advanced-Token"]})
+            assert ws.receive_json()["enabled"] is True
             # Turn 2 as dad — must NOT see child's dinosaur history
             ws.send_json({"type": "text_turn", "text": "今天过得开心吗"})
             while ws.receive_json()["type"] != "turn_done":
@@ -631,7 +634,7 @@ def test_voiceprint_consent_gate_and_ws_fallback():
     ):
         r_ok = client.post(
             "/api/household/voiceprints/enroll",
-            json={"member_id": "dad", "audio_b64": base64.b64encode(fake_wav).decode("ascii")},
+            json={"member_id": "dad", "consent": True, "audio_b64": base64.b64encode(fake_wav).decode("ascii")},
         )
         assert r_ok.status_code == 200
         assert r_ok.json()["counts"]["dad"] == 1

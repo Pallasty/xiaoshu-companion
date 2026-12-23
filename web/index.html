@@ -20,6 +20,23 @@
           <select id="memberSelect" aria-label="选择家庭成员"></select>
         </label>
         <button id="personalLock" class="icon-btn" type="button" aria-label="解锁个人对话" title="公开模式，点此解锁个人对话">🔒</button>
+        <button id="identityOpen" type="button" class="mini-btn">认人</button>
+        <dialog id="identityDialog" aria-labelledby="identityTitle" style="max-width:min(92vw,420px);border:0;border-radius:18px;white-space:normal">
+          <strong id="identityTitle">本机认人</strong>
+          <p>请先征得所有入镜者同意。拍一张后，在 20 秒内说一句话。需要已登记的声纹和人脸。多人同框只聊公共话题，认人不能解锁。</p>
+          <video id="identityVideo" autoplay muted playsinline style="width:100%;max-height:28vh;transform:scaleX(-1)"></video>
+          <button id="identityPreview" type="button" class="mini-btn">打开预览</button>
+          <button id="identityProbe" type="button" class="mini-btn primary">已同意，拍一张辨认</button>
+          <details id="identityManage" hidden>
+            <summary>长期登记与撤销</summary>
+            <p>仅本人入镜，儿童请由监护人陪同。连续采三张，只在家庭电脑加密保存面部特征，直到主动撤销或删除成员。照片不留存，不上传云端。</p>
+            <label>家长再次确认 <input id="identityPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 位高级密码"></label>
+            <button id="identityEnroll" type="button" class="mini-btn">本人同意，采三张登记</button>
+            <button id="identityForget" type="button" class="mini-btn">撤销长期登记</button>
+          </details>
+          <p id="identityResult" aria-live="polite"></p>
+          <button id="identityClose" type="button" class="mini-btn">关闭</button>
+        </dialog>
         <button id="portraitOpen" type="button" hidden class="mini-btn">照镜子</button>
         <dialog id="portraitDialog" style="max-width:min(92vw,420px);border:0;border-radius:18px">
           <strong>照镜子 · 仅本机</strong>
@@ -481,7 +498,7 @@
           <div class="advanced-gate-bar hidden" id="advancedGateBar">
             <div class="advanced-gate-info">
               <strong>🔐 高级配置（含电脑端 CLI / MCP / 设备与高危开关）</strong>
-              <span class="meta-line" id="advancedGateHint">仅 Cedric / 爸爸可用 · 需声纹或 6 位独立高级密码解锁（与 Pad 解锁 PIN 无关）</span>
+              <span class="meta-line" id="advancedGateHint">仅 Cedric / 爸爸可用 · 需 6 位独立高级密码解锁（与 Pad 解锁 PIN 无关）</span>
             </div>
             <div class="advanced-gate-actions">
               <button class="mini-btn advanced-toggle-btn" id="advancedConfigToggleBtn" type="button">🔐 解锁高级配置</button>
@@ -650,7 +667,7 @@
             <div class="advanced-section">
               <div class="voiceprint-box">
                 <div class="drawer-row">
-                  <strong>🎙️ 已有成员声纹录制与管理（可用于高级配置声纹解锁）：</strong>
+                  <strong>🎙️ 已有成员声纹录制与管理（只辅助识别说话人）：</strong>
                   <label for="voiceprintMemberSelect">目标成员</label>
                   <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
                   <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
@@ -800,7 +817,7 @@
         <strong id="advancedModalTitle">🔐 验证 Cedric / 爸爸身份以解锁高级配置</strong>
         <button class="mini-btn" id="advancedModalCloseBtn" type="button">✕ 取消</button>
       </div>
-      <p class="meta-line" id="advancedModalDesc">高级配置包含电脑端 CLI 命令执行、MCP / 插件与设备控制等高风险开关，使用独立 6 位密码（勿用 Pad 解锁 PIN）或本地声纹验证。</p>
+      <p class="meta-line" id="advancedModalDesc">高级配置包含电脑端 CLI 命令执行、MCP / 插件与设备控制等高风险开关，使用独立 6 位密码（勿用 Pad 解锁 PIN）。</p>
 
       <form class="advanced-modal-form hidden" id="advancedSetupForm">
         <label class="cli-param-field">
@@ -817,17 +834,12 @@
       <div class="advanced-unlock-methods hidden" id="advancedUnlockMethods">
         <form class="advanced-modal-form" id="advancedPasscodeForm">
           <label class="cli-param-field">
-            <span>🔢 方式一：输入 6 位高级密码</span>
+            <span>🔢 输入 6 位高级密码</span>
             <input id="advancedPasscodeInput" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="请输入 6 位数字密码" autocomplete="off" required />
           </label>
           <button class="mini-btn primary" type="submit">验证密码解锁</button>
         </form>
-        <div class="advanced-modal-divider"><span>或</span></div>
-        <div class="advanced-voiceprint-unlock">
-          <span class="cli-param-title">🎙️ 方式二：本地声纹验证（Cedric / 爸爸）</span>
-          <button class="mini-btn" id="advancedVoiceUnlockBtn" type="button">🎙️ 点击说话验证声纹（3 秒）</button>
-          <span class="meta-line" id="advancedVoiceUnlockHint">说任意一句话即可，声纹全程仅在本机校验</span>
-        </div>
+
       </div>
 
       <div class="meta-line advanced-modal-error" id="advancedModalMsg"></div>

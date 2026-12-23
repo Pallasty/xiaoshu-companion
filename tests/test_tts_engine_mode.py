@@ -41,7 +41,7 @@ def test_omnivoice_falls_back_to_kokoro_on_error(monkeypatch) -> None:
 def test_tts_engine_mode_control_persistence() -> None:
     prev = RUNTIME.controls.tts_engine_mode
     try:
-        tok = RUNTIME.issue_advanced_token("dad")
+        tok, _ = RUNTIME.issue_advanced_token("dad")
         controls, err = _apply_parent_controls({"tts_engine_mode": "dual_story"}, advanced_token=tok)
         assert err is None
         assert controls["tts_engine_mode"] == "dual_story"

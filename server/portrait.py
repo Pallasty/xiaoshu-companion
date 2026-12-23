@@ -38,7 +38,7 @@ def engines() -> tuple[cv2.FaceDetectorYN, cv2.FaceRecognizerSF]:
             cv2.FaceRecognizerSF.create(paths[1], ""))
 
 
-def extract(frame: VisionFrame) -> tuple[np.ndarray, str] | None:
+def _features(frame: VisionFrame, limit: int) -> tuple[list[np.ndarray], np.ndarray] | None:
     """Limit pixel count before decoding and strip all metadata before local inference."""
     raw = base64.b64decode(frame.b64, validate=True)
     with Image.open(io.BytesIO(raw), formats=("JPEG",)) as photo:
@@ -49,14 +49,33 @@ def extract(frame: VisionFrame) -> tuple[np.ndarray, str] | None:
         detector, engine = engines()
         detector.setInputSize((image.shape[1], image.shape[0]))
         _, faces = detector.detect(image)
-        if faces is None or len(faces) != 1 or min(faces[0][2:4]) < 80:
+        if faces is None or not 1 <= len(faces) <= limit:
             return None
-        feature = engine.feature(engine.alignCrop(image, faces[0])).flatten()
-        norm = np.linalg.norm(feature)
-        if not np.isfinite(norm) or norm <= 0:
-            return None
+        vectors = []
+        for face in faces:
+            if min(face[2:4]) < 80:
+                return None
+            feature = engine.feature(engine.alignCrop(image, face)).flatten()
+            norm = np.linalg.norm(feature)
+            if not np.isfinite(norm) or norm <= 0:
+                return None
+            vectors.append(feature / norm)
+    return vectors, image
+
+
+def extract_vectors(frame: VisionFrame) -> list[np.ndarray]:
+    """Dedicated recognition lane. No re-encoding, description or remote inference."""
+    result = _features(frame, 6)
+    return result[0] if result else []
+
+
+def extract(frame: VisionFrame) -> tuple[np.ndarray, str] | None:
+    result = _features(frame, 1)
+    if not result:
+        return None
+    vectors, image = result
     ok, encoded = cv2.imencode(".jpg", image)
-    return (feature/norm, base64.b64encode(encoded).decode("ascii")) if ok else None
+    return (vectors[0], base64.b64encode(encoded).decode("ascii")) if ok else None
 
 
 async def describe(jpeg: str) -> str:
