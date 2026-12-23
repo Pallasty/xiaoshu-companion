@@ -111,6 +111,7 @@
   const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
   const advMemberBudgetInput = document.getElementById("advMemberBudgetInput");
   const advMemberVisionCheck = document.getElementById("advMemberVisionCheck");
+  const advPublicMethodCheck = document.getElementById("advPublicMethodCheck");
   const advPublicCoachCheck = document.getElementById("advPublicCoachCheck");
   const advMemberLookupCheck = document.getElementById("advMemberLookupCheck");
   const advMemberDesktopAgentCheck = document.getElementById("advMemberDesktopAgentCheck");
@@ -148,9 +149,72 @@
     return fetch(url, { ...options, headers, redirect: "error" });
   }
 
+  const portraitDialog = document.getElementById("portraitDialog");
+  const portraitOpen = document.getElementById("portraitOpen");
+  const portraitVideo = document.getElementById("portraitVideo");
+  const portraitResult = document.getElementById("portraitResult");
+  let portraitTimer;
+  function stopPortrait() {
+    clearTimeout(portraitTimer);
+    portraitVideo.srcObject?.getTracks().forEach((t) => t.stop());
+    portraitVideo.srcObject = null;
+  }
+  portraitOpen.addEventListener("click", async () => {
+    if (!personalKey) return;
+    closeCamera();
+    portraitResult.textContent = "请只让本人入镜，拍摄后自动关镜头。";
+    portraitDialog.showModal();
+    const grant = personalKey;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "user" }, width: { ideal: 640 } }, audio: false
+      });
+      if (!portraitDialog.open || grant !== personalKey || portraitVideo.srcObject) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      portraitVideo.srcObject = stream;
+      portraitTimer = setTimeout(stopPortrait, 30000);
+      await portraitVideo.play();
+    } catch (_) {
+      stopPortrait();
+      portraitResult.textContent = "前置镜头不可用，请检查浏览器权限。";
+    }
+  });
+  function takePortrait(action) {
+    if (!personalKey || !portraitVideo.srcObject || !portraitVideo.videoWidth) {
+      portraitResult.textContent = "请等预览出现，镜头已关时请重新打开照镜子。";
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 768 / Math.max(portraitVideo.videoWidth, portraitVideo.videoHeight));
+    canvas.width = Math.round(portraitVideo.videoWidth * scale);
+    canvas.height = Math.round(portraitVideo.videoHeight * scale);
+    try {
+      canvas.getContext("2d").drawImage(portraitVideo, 0, 0, canvas.width, canvas.height);
+      const b64 = canvas.toDataURL("image/jpeg", 0.86).split(",")[1];
+      sendJson({type: "portrait", action, member_id: activeMemberId, consent: true, frame: {b64}});
+      portraitResult.textContent = "镜头已关，正在本机处理…";
+    } finally {
+      stopPortrait();
+    }
+  }
+  document.getElementById("portraitCheck").onclick = () => takePortrait("check");
+  document.getElementById("portraitEnroll").onclick = () => takePortrait("enroll");
+  document.getElementById("portraitClear").onclick = () => {
+    stopPortrait();
+    sendJson({type: "portrait", action: "clear"});
+  };
+  document.getElementById("portraitClose").onclick = () => portraitDialog.close();
+  portraitDialog.addEventListener("close", () => { stopPortrait(); portraitResult.textContent = ""; });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) portraitDialog.close(); });
+
   function clearPersonalAccess() {
     clearTimeout(personalTimer);
     personalKey = "";
+    portraitOpen.hidden = true;
+    portraitDialog.close();
+    stopPortrait();
     personalLock.textContent = "🔒";
     personalLock.title = "公开模式，点此解锁个人对话";
     personalLock.setAttribute("aria-label", "解锁个人对话");
@@ -2001,6 +2065,7 @@
     }
     if (advMemberBudgetInput) advMemberBudgetInput.value = String(p.cloud_turn_budget ?? 40);
     if (advMemberVisionCheck) advMemberVisionCheck.checked = Boolean(p.vision_cloud_consent);
+    if (advPublicMethodCheck) advPublicMethodCheck.checked = p.public_method_enabled === true;
     if (advPublicCoachCheck) advPublicCoachCheck.checked = p.public_coach_enabled === true;
     if (advMemberLookupCheck) advMemberLookupCheck.checked = Boolean(p.cloud_lookup_enabled);
 
@@ -2051,6 +2116,7 @@
     const body = {
       advanced_token: advancedUnlockToken,
       desktop_agent_enabled: canDesktop,
+      public_method_enabled: Boolean(advPublicMethodCheck?.checked),
       public_coach_enabled: Boolean(advPublicCoachCheck?.checked),
       cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
       tts_engine_mode: advMemberTtsSelect ? advMemberTtsSelect.value : "auto",
@@ -2089,7 +2155,7 @@
       renderSelectedMemberAdvancedPolicy();
     });
   }
-  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advMemberDesktopAgentCheck].forEach((el) => {
+  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advPublicMethodCheck, advMemberDesktopAgentCheck].forEach((el) => {
     if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
   });
 
@@ -2397,10 +2463,16 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "portrait_result":
+          if (personalKey && msg.member_id === activeMemberId && portraitDialog.open) {
+            portraitResult.textContent = msg.text;
+          }
+          break;
         case "personal_access": {
           clearPersonalAccess();
           if (msg.enabled && msg.history_token && msg.member_id === activeMemberId) {
             personalKey = msg.history_token;
+            portraitOpen.hidden = false;
             personalLock.textContent = "🔓";
             personalLock.title = "结束个人对话";
             personalLock.setAttribute("aria-label", personalLock.title);

@@ -42,7 +42,10 @@ from .cloud_agent import (
 )
 from .cn_search import filter_card_links, search_cn_knowledge_and_videos
 from .memory_policy import needs_context, recall_subject, withdrawal
+from .learning import nominate, private_cue, suggest
+from .methods import MethodCoach
 from .personal import personal_answer
+from .portrait import Portrait
 from .verified import Answer, PublicCoach, Resource, identify, mixed_help
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
@@ -241,6 +244,7 @@ class SessionRecord:
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
     last_public_topic: str = ""
+    portrait: Portrait = field(default_factory=Portrait, repr=False)
     private_member: str = ""
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
@@ -262,6 +266,7 @@ class CompanionRuntime:
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
         self.coach = PublicCoach()
+        self.methods = MethodCoach()
         self.onkyo = OnkyoEiscpClient()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
@@ -1273,6 +1278,9 @@ def _effective_member_advanced_policy(
         and ov.get("public_coach_enabled", is_admin and can_desktop_cli) is True
     )
 
+    policy["public_method_enabled"] = (
+        role_norm in {"child", "parent"} and ov.get("public_method_enabled") is True
+    )
     raw_backend = str(ov.get("cloud_backend") or "").strip().lower()
     if raw_backend == "auto":
         policy["cloud_backend"] = "auto"
@@ -1660,6 +1668,8 @@ async def update_member_advanced_policy(
 
     if "desktop_agent_enabled" in payload:
         cur["desktop_agent_enabled"] = bool(payload["desktop_agent_enabled"])
+    if "public_method_enabled" in payload:
+        cur["public_method_enabled"] = payload["public_method_enabled"] is True
     if "public_coach_enabled" in payload:
         cur["public_coach_enabled"] = payload["public_coach_enabled"] is True
     can_desktop_cli = bool(cur.get("desktop_agent_enabled", is_admin))
@@ -2091,6 +2101,7 @@ def _approve_member(msg: dict[str, Any]) -> bool:
 
 
 def _clear_personal(session: SessionRecord) -> None:
+    session.portrait.clear()
     session.private_until = 0.0
     session.history_token = ""
     session.private_member = ""
@@ -2109,10 +2120,12 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
     session.last_public_topic = ""
     request = identify(text) if not frames else None
     answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
+    if not answer and not frames and not session.game_context and not mixed_help(text):
+        answer = await RUNTIME.methods.answer(RUNTIME.ab, text, lambda: False)
     if not answer and mixed_help(text):
         answer = Answer("我不会转发这段话。请单独说题目，例如“带我练习时间换算”。", "clarify_locally")
-    if not answer and (recall_subject(text) or withdrawal(text) or classify_tool_intent(text) == INTENT_MEMORY or
-                       re.search(r"记住|我的偏好|我在学什么", text)):
+    if not answer and (private_cue(text) or recall_subject(text) or withdrawal(text) or classify_tool_intent(text) == INTENT_MEMORY or
+                       re.search(r"记住|记下|记一下|我的偏好|我的兴趣|我的爱好|我最近在学|我在学什么", text)):
         answer = Answer("请先点成员旁的锁，请家长为你开启个人对话。", "member_locked")
     if not answer:
         local = await RUNTIME.router.slow_reason(
@@ -2406,32 +2419,48 @@ async def _handle_turn(
                 and child_text.rstrip("。！？?!") in {"还是没懂", "我还是没懂", "再举两个例子", "我想练习"}):
             resource = Resource(session.last_public_topic, "practice")
         session.last_public_topic = ""
-        if resource:
-            def reserve() -> bool:
-                # No await between checking and charging a shared budget. Recheck after the lock.
-                if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
-                        or session.member_role not in {"child", "parent"} or override_backend
-                        or not (session.authorized() or voice_owner == bound_id)
-                        or not RUNTIME.controls.cloud_lookup_enabled
-                        or RUNTIME.controls.cloud_mode != "hybrid"):
-                    return False
-                policy = _effective_member_advanced_policy(bound_id, session.member_name, session.member_role)
-                if (not policy["public_coach_enabled"] or not policy["cloud_lookup_enabled"]
-                        or policy["resolved_cloud_backend"] not in {"auto", "codex_exec"}
-                        or RUNTIME.meter.cloud_calls_used >= min(int(policy["cloud_turn_budget"]),
-                                                                RUNTIME.controls.cloud_turn_budget)):
-                    return False
-                RUNTIME.meter.cloud_calls_used += 1
-                return True
 
+        def reserve(permission: str = "public_coach_enabled") -> bool:
+            # No await between checking and charging a shared budget. Recheck after the lock.
+            if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
+                    or session.member_role not in {"child", "parent"} or override_backend
+                    or not (session.authorized() or voice_owner == bound_id)
+                    or not RUNTIME.controls.cloud_lookup_enabled
+                    or RUNTIME.controls.cloud_mode != "hybrid"):
+                return False
+            policy = _effective_member_advanced_policy(bound_id, session.member_name, session.member_role)
+            if (not policy.get(permission) or not policy["cloud_lookup_enabled"]
+                    or policy["resolved_cloud_backend"] not in {"auto", "codex_exec"}
+                    or RUNTIME.meter.cloud_calls_used >= min(int(policy["cloud_turn_budget"]),
+                                                            RUNTIME.controls.cloud_turn_budget)):
+                return False
+            RUNTIME.meter.cloud_calls_used += 1
+            return True
+
+        if resource:
             direct = await RUNTIME.coach.answer(RUNTIME.ab, resource, reserve)
             if not direct and resource.kind == "practice":
                 direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
-        elif not frames and active_member_obj:
-            private = await personal_answer(RUNTIME.ab, child_text, bound_id, session.member_role,
-                                             active_ai_prefs.get("memory_mode"))
-            if private:
+        elif not frames and not session.game_context and active_member_obj and not mixed_help(child_text):
+            direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
+                                                  lambda: reserve("public_method_enabled"))
+        if not direct and not resource and not frames and active_member_obj:
+            mode = active_ai_prefs.get("memory_mode")
+            candidate = "" if session.game_context else await nominate(child_text, session.member_role, mode)
+            if (session.member_id != bound_id or session.turn_seq != turn_id
+                    or not (session.authorized() or voice_owner == bound_id)):
+                return
+            private = await personal_answer(RUNTIME.ab, candidate or child_text, bound_id, session.member_role,
+                                             mode)
+            if (not candidate and not session.game_context and private_cue(child_text)
+                    and (not private or private[1] == "history_only")
+                    and (proposal := await suggest(child_text, session.member_role, mode))):
+                direct = Answer(proposal, "memory_confirm")
+            elif private:
                 direct = Answer(private[0], "memory_" + private[1])
+            elif private_cue(child_text):
+                direct = Answer("我没能确认这句偏好。可以试试“记住我喜欢科学”或“我喜欢什么”。",
+                                "memory_clarify")
         if not direct and mixed_help(child_text):
             direct = Answer("我不会转发这段对话。可以单独说“分步教我分数比大小”“带我练习长方形面积”或“我还是不懂时间换算”。",
                             "clarify_locally")
@@ -3116,6 +3145,7 @@ def _members_payload() -> list[dict[str, Any]]:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
+        session.portrait.clear()
         session.private_member = ""
         session.private_until = 0.0
         session.history_token = ""
@@ -3264,6 +3294,30 @@ async def companion_ws(ws: WebSocket):
                 await _cancel_active_turn(session)
                 _clear_personal(session)
                 await _send_json(ws, {"type": "personal_access", "enabled": False})
+            if mtype == "portrait":
+                # Dedicated lane. No general chat, history, cloud vision, token minting or selection.
+                action = msg.get("action")
+                bound = session.member_id
+                result = "请先解锁当前成员，并由本人同意单次拍摄。"
+                if action == "clear":
+                    session.portrait.clear()
+                    result = "已清除本次登记。"
+                elif (action in ("enroll", "check") and msg.get("consent") is True
+                      and msg.get("member_id") == bound == session.private_member
+                      and session.member_role in {"parent", "child"} and session.authorized()
+                      and not (session.active_task and not session.active_task.done())):
+                    frames = parse_ws_images([msg.get("frame")])
+                    result = "没有收到清晰的单张照片。"
+                    if frames:
+                        result = await session.portrait.check(frames[0], action == "enroll",
+                                                              session.private_until - time.monotonic())
+                    frames.clear()
+                    if not session.authorized() or session.member_id != bound:
+                        session.portrait.clear()
+                        result = "已锁定。"
+                msg.clear()
+                await _send_json(ws, {"type": "portrait_result", "text": result, "member_id": bound})
+                continue
             if mtype in {"unlock_member", "lock_member"}:
                 await _cancel_active_turn(session)
                 _clear_personal(session)
@@ -3539,4 +3593,5 @@ async def companion_ws(ws: WebSocket):
         logger.info("Session %s (%s) disconnected", session_id, session.device_name)
     finally:
         await _cancel_active_turn(session)
+        session.portrait.clear()
         RUNTIME.sessions.pop(session_id, None)

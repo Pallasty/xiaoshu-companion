@@ -206,6 +206,11 @@ async def ask_primary(topic: str) -> str:
     """A fresh, tool-free Codex execution receives only a fixed public exercise specification."""
     prompt = ("请设计两道从易到难的数学题。只返回指定 JSON 数组。输入参数均为1到20的整数。"
               + LESSONS[topic].task)
+    return await _isolated_public_task(prompt)
+
+
+async def _isolated_public_task(prompt: str) -> str:
+    """Internal transport for developer-defined public tasks only."""
     with tempfile.TemporaryDirectory(prefix="xs_public_") as tmp:
         home = prepare_isolated_codex_home(isolated_home=Path(tmp) / "codex")
         target = Path(tmp) / "result"

@@ -54,3 +54,5 @@ python -m scripts.publish_verified --query '带我练习分数比大小'
 ```
 
 清单到期后，先人工检查定义和用例，再运行 `python -m scripts.publish_verified --apply` 重新发布。完整重发会重新启用清单内条目，已撤销的内容需先从定义移除。仅追加获准的已验算题组可使用 `--apply --topic fraction --examples <数字数组文件>`。服务不从 AB 执行可下载代码。
+
+新增的语义候选、换算方法和按次镜头操作见 [小舒如何学习和复用](LOCAL_LEARNING.md)。
