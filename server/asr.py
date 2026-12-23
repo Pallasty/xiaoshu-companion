@@ -1,12 +1,15 @@
-"""Local CPU Mandarin ASR backed by SenseVoiceSmall ONNX int8 (default) with faster-whisper fallback."""
+"""Local ASR engine: Qwen3-ASR-0.6B HTTP (WX3200 Vulkan0) with SenseVoiceSmall CPU & faster-whisper fallback."""
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import subprocess
 import time
+import urllib.request
+import uuid
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +20,8 @@ from .config import SETTINGS
 from .rust_media import RUST_MEDIA
 
 logger = logging.getLogger("xiaoshu.asr")
+
+HTTP_FALLBACK_COOLDOWN_S = 15.0
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,51 @@ def normalize_audio_samples(samples: np.ndarray, target_peak: float = 0.72) -> n
     if gain <= 1.05:
         return centered
     return np.clip(centered * gain, -1.0, 1.0).astype(np.float32)
+
+
+def encode_float32_to_wav_bytes(samples: np.ndarray, sample_rate: int = 16000) -> bytes:
+    """Encode mono float32 samples in [-1, 1] into a 16-bit PCM WAV payload."""
+    clipped = np.clip(samples, -1.0, 1.0)
+    pcm16 = (clipped * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+def _build_multipart_wav_request(
+    url: str,
+    wav_bytes: bytes,
+    *,
+    language: str = "zh",
+    filename: str = "audio.wav",
+) -> urllib.request.Request:
+    boundary = f"----xiaoshuAsr{uuid.uuid4().hex}"
+    parts = [
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
+        ).encode("utf-8"),
+        wav_bytes,
+        b"\r\n",
+        (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="language"\r\n\r\n'
+            f"{language}\r\n"
+            f"--{boundary}--\r\n"
+        ).encode("utf-8"),
+    ]
+    body = b"".join(parts)
+    return urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
 
 
 def decode_audio_to_16k_float32(audio_bytes: bytes, mime_type: str = "audio/wav") -> tuple[np.ndarray, float]:
@@ -101,7 +151,7 @@ def decode_audio_to_16k_float32(audio_bytes: bytes, mime_type: str = "audio/wav"
 
 
 class LocalAsrEngine:
-    """Thread-safe lazy loader supporting SenseVoiceSmall ONNX int8 (default) and faster-whisper."""
+    """Thread-safe lazy loader supporting Qwen3-ASR HTTP (primary) + SenseVoiceSmall ONNX int8 + faster-whisper."""
 
     def __init__(
         self,
@@ -112,25 +162,73 @@ class LocalAsrEngine:
         whisper_model: str = SETTINGS.whisper_model,
         whisper_dir: Path = SETTINGS.whisper_dir,
         whisper_threads: int = SETTINGS.whisper_cpu_threads,
+        qwen3_asr_url: str = SETTINGS.qwen3_asr_url,
+        qwen3_asr_health_url: str = SETTINGS.qwen3_asr_health_url,
+        qwen3_asr_timeout_s: float = SETTINGS.qwen3_asr_timeout_s,
+        qwen3_asr_max_duration_s: float = SETTINGS.qwen3_asr_max_duration_s,
     ) -> None:
-        self.backend = backend
+        self.backend = (backend or "sensevoice").strip().lower()
         self.sensevoice_model = sensevoice_model
         self.sensevoice_tokens = sensevoice_tokens
         self.sensevoice_threads = sensevoice_threads
         self.whisper_model = whisper_model
         self.whisper_dir = whisper_dir
         self.whisper_threads = whisper_threads
+        self.qwen3_asr_url = qwen3_asr_url
+        self.qwen3_asr_health_url = qwen3_asr_health_url
+        self.qwen3_asr_timeout_s = qwen3_asr_timeout_s
+        self.qwen3_asr_max_duration_s = qwen3_asr_max_duration_s
         self._active_engine: str = ""
         self._sensevoice = None
         self._whisper = None
+        self._http_cooldown_until: float = 0.0
         self._lock = asyncio.Lock()
 
-    def _ensure_loaded_sync(self) -> str:
+    def _use_qwen3_http(self) -> bool:
+        return self.backend in ("qwen3_http", "qwen3", "crispasr") and bool(self.qwen3_asr_url)
+
+    def _probe_qwen3_health_sync(self) -> bool:
+        if not self._use_qwen3_http() or not self.qwen3_asr_health_url:
+            return False
+        try:
+            with urllib.request.urlopen(self.qwen3_asr_health_url, timeout=2.0) as resp:
+                ok = 200 <= getattr(resp, "status", 200) < 300
+                if ok:
+                    self._http_cooldown_until = 0.0
+                return ok
+        except Exception as exc:
+            logger.warning("Qwen3-ASR HTTP health probe failed (%s); will fall back to CPU ASR", exc)
+            self._http_cooldown_until = time.monotonic() + HTTP_FALLBACK_COOLDOWN_S
+            return False
+
+    def _transcribe_qwen3_http_sync(
+        self,
+        norm_samples: np.ndarray,
+        duration_s: float,
+        t0: float,
+    ) -> TranscriptResult:
+        wav_bytes = encode_float32_to_wav_bytes(norm_samples, sample_rate=16000)
+        req = _build_multipart_wav_request(self.qwen3_asr_url, wav_bytes, language="zh")
+        with urllib.request.urlopen(req, timeout=self.qwen3_asr_timeout_s) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        payload = json.loads(raw) if raw.strip() else {}
+        text = str(payload.get("text") or "").strip()
+        lang = str(payload.get("language") or "zh").strip().lower() or "zh"
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return TranscriptResult(
+            text=text,
+            language=lang,
+            duration_s=round(duration_s, 2),
+            elapsed_ms=elapsed_ms,
+            engine="qwen3_asr",
+        )
+
+    def _ensure_local_loaded_sync(self) -> str:
         if self._active_engine:
             return self._active_engine
 
         if (
-            self.backend == "sensevoice"
+            self.backend in ("sensevoice", "qwen3_http", "qwen3", "crispasr")
             and self.sensevoice_model.exists()
             and self.sensevoice_tokens.exists()
         ):
@@ -170,18 +268,51 @@ class LocalAsrEngine:
         logger.info("Loaded faster-whisper (%s) in %.2fs", self.whisper_model, time.perf_counter() - t0)
         return self._active_engine
 
+    # Backwards-compatible alias
+    def _ensure_loaded_sync(self) -> str:
+        return self._ensure_local_loaded_sync()
+
+    def _warmup_sync(self) -> None:
+        if self._use_qwen3_http():
+            healthy = self._probe_qwen3_health_sync()
+            if healthy:
+                logger.info("Qwen3-ASR HTTP backend healthy at %s", self.qwen3_asr_url)
+        # Preload local CPU fallback (SenseVoiceSmall) so fallback is instant with zero cold-load stall.
+        self._ensure_local_loaded_sync()
+
     async def warmup(self) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._ensure_loaded_sync)
+            await asyncio.to_thread(self._warmup_sync)
 
     def _transcribe_sync(self, audio_bytes: bytes, mime_type: str) -> TranscriptResult:
         t0 = time.perf_counter()
         samples, duration_s = decode_audio_to_16k_float32(audio_bytes, mime_type)
         if duration_s < 0.2 or float(np.max(np.abs(samples))) < 0.004:
-            return TranscriptResult(text="", language="zh", duration_s=duration_s, elapsed_ms=0, engine=self._active_engine or self.backend)
+            default_eng = "qwen3_asr" if self._use_qwen3_http() else (self._active_engine or self.backend)
+            return TranscriptResult(text="", language="zh", duration_s=duration_s, elapsed_ms=0, engine=default_eng)
 
         norm_samples = normalize_audio_samples(samples)
-        engine = self._ensure_loaded_sync()
+
+        if self._use_qwen3_http():
+            now = time.monotonic()
+            if duration_s > self.qwen3_asr_max_duration_s:
+                logger.info(
+                    "Audio duration %.2fs exceeds Qwen3-ASR WX3200 cap (%.1fs); routing to CPU ASR",
+                    duration_s,
+                    self.qwen3_asr_max_duration_s,
+                )
+            elif now >= self._http_cooldown_until:
+                try:
+                    return self._transcribe_qwen3_http_sync(norm_samples, duration_s, t0)
+                except Exception as exc:
+                    self._http_cooldown_until = time.monotonic() + HTTP_FALLBACK_COOLDOWN_S
+                    logger.warning(
+                        "Qwen3-ASR HTTP failed (%s); falling back to CPU ASR for %.0fs",
+                        exc,
+                        HTTP_FALLBACK_COOLDOWN_S,
+                    )
+
+        engine = self._ensure_local_loaded_sync()
 
         if engine == "sensevoice" and self._sensevoice is not None:
             stream = self._sensevoice.create_stream()

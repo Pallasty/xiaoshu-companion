@@ -117,8 +117,18 @@ class Settings:
     # Intent-matched tool turns use a tool-capable cloud backend (Codex Exec has no tools)
     tool_intent_backend: str = os.environ.get("XIAOSHU_TOOL_INTENT_BACKEND", "kilo_autofree")
 
-    # Local ASR (SenseVoiceSmall ONNX int8 by default for Mandarin accuracy; faster-whisper fallback)
-    asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "sensevoice")
+    # Local ASR (Qwen3-ASR-0.6B HTTP on WX3200 Vulkan0 by default; SenseVoiceSmall ONNX int8 CPU instant fallback)
+    asr_backend: str = os.environ.get("XIAOSHU_ASR_BACKEND", "qwen3_http")
+    qwen3_asr_url: str = os.environ.get(
+        "XIAOSHU_QWEN3_ASR_URL",
+        "http://127.0.0.1:18084/v1/audio/transcriptions",
+    )
+    qwen3_asr_health_url: str = os.environ.get(
+        "XIAOSHU_QWEN3_ASR_HEALTH_URL",
+        "http://127.0.0.1:18084/health",
+    )
+    qwen3_asr_timeout_s: float = float(os.environ.get("XIAOSHU_QWEN3_ASR_TIMEOUT", "12.0"))
+    qwen3_asr_max_duration_s: float = float(os.environ.get("XIAOSHU_QWEN3_ASR_MAX_DURATION", "25.0"))
     sensevoice_model: Path = Path(
         os.environ.get(
             "XIAOSHU_SENSEVOICE_MODEL",
