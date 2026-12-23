@@ -184,3 +184,11 @@ def test_expired_claim_cannot_release_new_owner(tmp_path: Path) -> None:
     assert store.claim_skill(key, "new")
     store.finish_skill(key, "old", False)
     assert not store.claim_skill(key, "third")
+
+
+def test_list_labels_are_literal_and_nonempty() -> None:
+    assert skills.valid_list("请柬、请柬、红茶")
+    assert skills.valid_list("B-2,b_2")
+    assert not skills.valid_list("茶、---")
+    assert not skills.valid_list("___")
+    assert skills.run_list([3, 4, 2, 5, 1], "关机、请柬、关机") == "关机、请柬"

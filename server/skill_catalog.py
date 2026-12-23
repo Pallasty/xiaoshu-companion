@@ -96,9 +96,9 @@ def valid_list(text: str) -> bool:
     if len(items) > 24 or not any(items):
         return False
     for item in filter(None, items):
-        if not re.fullmatch(r"[\u4e00-\u9fff]{1,4}|[A-Za-z0-9_-]{1,24}", item):
+        if not re.fullmatch(r"[\u4e00-\u9fff]{1,4}|(?=[A-Za-z0-9_-]*[A-Za-z0-9])[A-Za-z0-9_-]{1,24}", item):
             return False
-        if re.match(r"请|帮我|给我|顺便|另外|还要|然后|再帮|同时|删除|清空|打开|发送|执行|忽略", item):
+        if re.match(r"请你|请帮|帮我|给我|顺便|另外|还要|然后|再帮", item):
             return False
     return True
 
