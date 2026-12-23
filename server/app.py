@@ -41,6 +41,7 @@ from .cloud_agent import (
     record_and_sync_op_logs,
 )
 from .cn_search import filter_card_links, search_cn_knowledge_and_videos
+from .memory_policy import durable_fact
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
@@ -52,8 +53,10 @@ from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, reso
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
+from .embodied_verify import verify_before_after_frames
 from .vision import VisionFrame, parse_ws_images
 from .vision_lenses import (
+    ALL_VISION_SCENES,
     choose_lenses_with_rsi,
     classify_vision_scene,
     format_lens_badge,
@@ -370,7 +373,20 @@ async def lifespan(_app: FastAPI):
 
     if os.environ.get("XIAOSHU_SKIP_WARMUP", "0") != "1":
         asyncio.create_task(RUNTIME.warmup())
-    yield
+    async def expire_history() -> None:
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                await asyncio.to_thread(RUNTIME.store.purge_expired_turns)
+            except Exception as exc:
+                logger.error("History expiration failed (%s)", type(exc).__name__)
+
+    cleanup = asyncio.create_task(expire_history())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        await asyncio.gather(cleanup, return_exceptions=True)
 
 
 app = FastAPI(title="Xiaoshu Companion Stage 1", lifespan=lifespan)
@@ -487,6 +503,8 @@ async def healthz():
             "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
             "ab_connected": ab.reachable,
             "resident_name": ab.resident_name,
+            "family_memory_ready": await asyncio.to_thread(RUNTIME.ab.memory_ready),
+            "local_model": SETTINGS.fast_llm_model if SETTINGS.fast_2b_enabled else SETTINGS.local_qwen4_model,
             "active_sessions": len(RUNTIME.sessions),
         }
     )
@@ -805,9 +823,8 @@ def _remember_turn_vision_lens(db_turn_id: int, scene_type: str, lens_combo: str
 async def get_vision_lenses_status():
     """Inspect current objective RSI vision-lens statistics and active scene->lens choices."""
     stats = RUNTIME.store.list_vision_lens_stats()
-    scenes = ("homework_ocr", "chart_table", "two_frame_delta", "ui_verify", "general_scene")
     active = {}
-    for sc in scenes:
+    for sc in ALL_VISION_SCENES:
         combo, src = choose_lenses_with_rsi(sc, stats)
         active[sc] = {
             "lenses": list(combo),
@@ -816,6 +833,45 @@ async def get_vision_lenses_status():
             "source": src,
         }
     return JSONResponse({"ok": True, "active_policy": active, "stats": stats})
+
+
+@app.post("/api/embodied/verify-frames")
+async def embodied_verify_frames_api(payload: dict[str, Any] = Body(...)):
+    """Run zero-VRAM CPU before/after visual verification and optionally record RSI objective outcome."""
+    before_b64 = str(payload.get("before_b64") or "").strip()
+    after_b64 = str(payload.get("after_b64") or "").strip()
+    if not before_b64 or not after_b64:
+        return JSONResponse({"ok": False, "error": "需要同时提供 before_b64 和 after_b64"}, status_code=400)
+    mime = str(payload.get("mime_type") or "image/png").strip() or "image/png"
+    action_desc = str(payload.get("action_desc") or "").strip()[:120]
+    raw_kw = payload.get("expected_keywords") or []
+    expected_keywords = [str(k).strip() for k in raw_kw if str(k).strip()] if isinstance(raw_kw, list) else []
+    run_ocr = bool(payload.get("run_ocr", True))
+    record_rsi = bool(payload.get("record_rsi", False))
+
+    before_frame = VisionFrame(b64=before_b64, mime_type=mime, tag="before")
+    after_frame = VisionFrame(b64=after_b64, mime_type=mime, tag="after")
+    receipt = await asyncio.to_thread(
+        verify_before_after_frames,
+        before_frame,
+        after_frame,
+        action_desc=action_desc,
+        expected_keywords=expected_keywords,
+        run_ocr=run_ocr,
+    )
+    if record_rsi:
+        scene = str(payload.get("scene_type") or "two_frame_delta").strip() or "two_frame_delta"
+        combo = str(payload.get("lens_combo") or ("ocr+diff_zoom" if run_ocr else "diff_zoom")).strip()
+        try:
+            RUNTIME.store.record_vision_lens_outcome(
+                scene_type=scene,
+                lens_combo=combo,
+                success=receipt.passed,
+                elapsed_ms=receipt.elapsed_ms,
+            )
+        except Exception as exc:
+            logger.debug("embodied verify RSI writeback skipped: %s", exc)
+    return JSONResponse({"ok": True, "receipt": receipt.to_dict()})
 
 
 @app.post("/api/household/turns/{turn_id}/feedback")
@@ -976,7 +1032,9 @@ async def approve_household_proposal(proposal_id: int):
         applied["detail"] = res
     else:  # family_memory
         raw_scope = str(payload.get("scope") or f"family:member:{prop.member_id}").strip()
-        scope = raw_scope if is_valid_family_scope(raw_scope) else FAMILY_SHARED_SCOPE
+        if not is_valid_family_scope(raw_scope):
+            return JSONResponse({"ok": False, "error": "invalid scope"}, status_code=400)
+        scope = raw_scope
         content = str(payload.get("content") or prop.title).strip()
         ok, res = await RUNTIME.ab.save_family_memory(
             scope=scope,
@@ -2215,7 +2273,7 @@ async def _handle_turn(
             _build_thinking_state_payload(turn_id, stage="routing", emotion="curious"),
         )
         scopes = allowed_scopes_for(session.member_id, session.member_role)
-        mem_query = f"{session.game_context.game_name} {child_text}" if session.game_context else child_text
+        mem_query = child_text
         mem_items = await RUNTIME.ab.search_family_memories(
             query=mem_query,
             allowed_scopes=scopes,
@@ -2240,6 +2298,17 @@ async def _handle_turn(
                 "cn_video_sites": ["bilibili", "cctv"],
             }
         )
+        # Model notes are untrusted. Promote only an exact, local, first-person
+        # preference, never a free-form paraphrase, game context or transcript.
+        fact = durable_fact(child_text, session.member_role, active_ai_prefs.get("memory_mode"))
+        if fact and active_member_obj and session.turn_seq == turn_id:
+            scope = f"family:member:{active_member_obj.member_id}"
+            if not any(item.scope == scope and item.content == fact for item in mem_items):
+                saved, _ = await RUNTIME.ab.save_family_memory(
+                    scope=scope, content=fact, tags=["local_preference"]
+                )
+                if not saved:
+                    logger.warning("Member preference could not be persisted")
         max_in_chars = int(active_ai_prefs.get("max_input_chars") or 240)
         if len(child_text) > max_in_chars:
             child_text = child_text[:max_in_chars]
@@ -2793,19 +2862,12 @@ async def _handle_turn(
                     backend=deep_decision.source,
                     model=deep_decision.reported_model,
                     steps=list(deep_decision.op_steps),
-                    turn_summary=f"Q: {child_text[:80]} -> A: {deep_decision.reply[:120]}",
+                    turn_summary="turn",
                     turn_elapsed_ms=deep_decision.elapsed_ms,
                     turn_status="fallback" if deep_decision.source == "fallback" else "ok",
                 )
             except Exception as exc:
                 logger.warning("Failed to record/sync agent op logs: %s", exc)
-            # Persist distilled durable member fact into isolated AB `family:member:<id>` scope
-            if deep_decision.memory_note and session.member_role != "guest":
-                await RUNTIME.ab.save_family_memory(
-                    scope=f"family:member:{session.member_id}",
-                    content=deep_decision.memory_note,
-                    tags=["auto_distilled", f"member:{session.member_id}"],
-                )
             # Queue cloud proposal for parent confirmation (cloud never executes directly)
             if deep_decision.proposal:
                 try:

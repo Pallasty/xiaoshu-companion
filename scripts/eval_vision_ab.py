@@ -166,6 +166,45 @@ CASES: tuple[VisionCase, ...] = (
             ("房间编号",),
         ),
     ),
+    VisionCase(
+        case_id="skewed_shadow_homework",
+        category="斜拍暗影作业纸",
+        prompt="这张斜拍且带阴影的作业纸上写着哪两道乘法算式？分别等于多少？",
+        html_frames=(
+            """<div style="width:640px;height:420px;background:#334155;display:flex;align-items:center;justify-content:center;font-family:'Noto Sans CJK SC',sans-serif;position:relative;overflow:hidden;">
+              <div style="width:450px;height:280px;background:#fffef8;border:2px solid #cbd5e1;border-radius:4px;padding:30px 36px;box-sizing:border-box;transform:rotate(-8deg) skewX(-6deg);box-shadow:0 16px 32px rgba(0,0,0,0.45);position:relative;">
+                <div style="font-size:24px;font-weight:800;color:#1e293b;margin-bottom:22px;">二年级乘法练习</div>
+                <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:18px;">① 7 × 8 = 56</div>
+                <div style="font-size:28px;font-weight:700;color:#0f172a;">② 9 × 6 = 54</div>
+                <div style="position:absolute;inset:0;background:linear-gradient(125deg,rgba(15,23,42,0.68) 0%,rgba(15,23,42,0.48) 48%,rgba(15,23,42,0.04) 76%);pointer-events:none;"></div>
+              </div>
+            </div>""",
+        ),
+        required_keywords=(
+            ("56",),
+            ("54",),
+        ),
+    ),
+    VisionCase(
+        case_id="tiny_dense_ui_crop",
+        category="高密小字局部放大",
+        prompt="右下角那块小字监控面板太小看不清，请帮我放大细看并读出显卡温度和风扇转速分别是多少？",
+        html_frames=(
+            """<div style="width:640px;height:420px;background:#f8fafc;position:relative;font-family:'Noto Sans CJK SC',sans-serif;box-sizing:border-box;padding:18px;">
+              <div style="font-size:18px;color:#94a3b8;margin-bottom:10px;">系统总览空白工作区（主要指标在右下角小字监控块）</div>
+              <div style="position:absolute;right:20px;bottom:18px;width:230px;background:#ffffff;border:1.5px solid #334155;border-radius:8px;padding:10px 12px;color:#0f172a;line-height:1.55;">
+                <div style="font-size:11px;font-weight:800;border-bottom:1px solid #cbd5e1;padding-bottom:3px;margin-bottom:4px;">MI50 实时传感器</div>
+                <div style="font-size:10px;">核心频率：1520 MHz · 显存占用：13.8 GiB</div>
+                <div style="font-size:10px;font-weight:700;">显卡温度：62℃ · 风扇转速：1850 RPM</div>
+                <div style="font-size:10px;">功耗墙：225W · 驱动状态：Vulkan1 正常</div>
+              </div>
+            </div>""",
+        ),
+        required_keywords=(
+            ("62",),
+            ("1850",),
+        ),
+    ),
 )
 
 
@@ -238,11 +277,11 @@ def run_eval(
         apply_vision_lenses = None
 
     for case in CASES:
-        content: list[dict[str, Any]] = []
+        raw_b64_frames: list[str] = []
         vframes = []
         for idx, frag in enumerate(case.html_frames):
             b64 = render_html_to_b64_png(frag)
-            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+            raw_b64_frames.append(b64)
             if VisionFrame is not None:
                 vframes.append(
                     VisionFrame(
@@ -255,13 +294,20 @@ def run_eval(
         lens_report = None
         prompt_text = case.prompt
         effective_no_think = no_think
+        send_frames_b64: list[tuple[str, str]] = [("image/png", b) for b in raw_b64_frames]
         if with_lenses and apply_vision_lenses is not None:
             stats_rows = store.list_vision_lens_stats() if store is not None else []
             lens_report = apply_vision_lenses(case.prompt, vframes, stats_rows=stats_rows)
             if lens_report.prompt_augmentation:
                 prompt_text = f"{case.prompt}\n\n{lens_report.prompt_augmentation}"
+            if lens_report.enhanced_frames:
+                send_frames_b64 = [(f.mime_type, f.b64) for f in lens_report.enhanced_frames]
             effective_no_think = not lens_report.enable_thinking
 
+        content: list[dict[str, Any]] = [
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+            for mime, b64 in send_frames_b64
+        ]
         content.append({"type": "text", "text": prompt_text})
 
         payload: dict[str, Any] = {

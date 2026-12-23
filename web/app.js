@@ -26,6 +26,7 @@
   const prefMaxRecordVal = document.getElementById("prefMaxRecordVal");
   const prefMaxInputSlider = document.getElementById("prefMaxInputSlider");
   const prefMaxInputVal = document.getElementById("prefMaxInputVal");
+  const prefMemoryMode = document.getElementById("prefMemoryMode");
   const prefReasoningDepthSlider = document.getElementById("prefReasoningDepthSlider");
   const prefReasoningDepthVal = document.getElementById("prefReasoningDepthVal");
   const prefOutputLengthSlider = document.getElementById("prefOutputLengthSlider");
@@ -2110,6 +2111,7 @@
       const suffix = !isForActiveChat && activeObj ? `（当前对话仍为「${activeObj.display_name}」）` : "";
       aiPrefsHeading.textContent = `🧠 正在配置「${memberName}」推理与资源偏好${suffix}`;
     }
+    if (prefMemoryMode) prefMemoryMode.value = p.memory_mode || "explicit";
     if (prefMaxRecordSlider) prefMaxRecordSlider.value = String(maxRecS);
     if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${maxRecS} 秒`;
     if (prefMaxInputSlider) prefMaxInputSlider.value = String(maxInChars);
@@ -2160,6 +2162,7 @@
     const patch = {
       max_record_s: maxRecS,
       max_input_chars: maxInChars,
+      memory_mode: prefMemoryMode?.value || "explicit",
       reasoning_depth: depth,
       output_length_mode: outLen,
       web_search_enabled: webSearch,
@@ -2340,7 +2343,7 @@
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
         case "ready": {
-          connText.textContent = msg.fast_llm_ok ? "小树在线（MI50 就绪）" : "小树在线（云端模式）";
+          connText.textContent = msg.fast_llm_ok ? "小树在线（MI50 就绪）" : "小树在线（本地模型未就绪）";
           voiceSelect.innerHTML = "";
           (msg.voices || []).forEach((v) => {
             const opt = document.createElement("option");
@@ -3253,7 +3256,9 @@
 
   const VISION_SCENE_LABELS = {
     homework_ocr: "📝 作业与算式",
+    doc_scan: "📐 斜拍文档与阴影纸面",
     chart_table: "📊 图表与数据",
+    tiny_detail: "🔎 小字与密集细节",
     two_frame_delta: "🎞️ 双帧变化对比",
     ui_verify: "🖥️ 界面断言核验",
     general_scene: "🌈 常规空间画面",
@@ -3651,6 +3656,7 @@
     });
     prefMaxInputSlider.addEventListener("change", saveCurrentMemberAiPrefs);
   }
+  prefMemoryMode?.addEventListener("change", saveCurrentMemberAiPrefs);
   if (prefReasoningDepthSlider) {
     prefReasoningDepthSlider.addEventListener("input", () => {
       const d = DEPTH_SLIDER_VALUES[Number(prefReasoningDepthSlider.value)] || "balanced";

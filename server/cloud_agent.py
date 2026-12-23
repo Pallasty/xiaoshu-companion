@@ -320,6 +320,19 @@ def classify_step_and_recovery(
         )
 
     ok_flag = status == "ok" and result.get("ok") is not False
+    # Embodied visual short-loop override: even if exit status is ok, an objective before/after
+    # visual verifier failure demotes the step and feeds a grounded recovery hint back to the agent.
+    vis_verify = result.get("_visual_verify") if isinstance(result, dict) else None
+    if isinstance(vis_verify, dict):
+        v_verdict = str(vis_verify.get("verdict") or "")
+        v_hint = str(vis_verify.get("recovery_hint") or "").strip()
+        if v_verdict in ("error_detected", "no_visual_change", "expectation_missed"):
+            return (
+                "failed",
+                0,
+                v_hint or f"视觉前后帧核验未通过（{v_verdict}），请勿原样重试，请调整操作或核对界面状态。",
+            )
+
     if not ok_flag:
         err_text = str(result.get("error") or status or "").strip()
         if status == "rejected" or "白名单" in err_text or "权限" in err_text or "拒绝" in err_text:
@@ -1221,7 +1234,7 @@ async def run_openai_compatible_agent(
                 tool_res, step = await tool_executor.execute(fn_name, fn_args)
                 step_quality, train_worth, recovery_hint = classify_step_and_recovery(
                     tool_name=step.tool_name,
-                    args_summary=step.args_summary,
+                    args_summary="",
                     result=tool_res if isinstance(tool_res, dict) else {},
                     status=step.status,
                     prior_steps=steps,
@@ -1305,22 +1318,22 @@ async def record_and_sync_op_logs(
                 backend=backend,
                 model=model,
                 tool_name=step.tool_name,
-                args_summary=step.args_summary,
-                result_summary=step.result_summary,
+                args_summary="",
+                result_summary="",
                 status=step.status,
                 elapsed_ms=step.elapsed_ms,
                 step_quality=step.step_quality,
                 train_worth=step.train_worth,
-                recovery_hint=step.recovery_hint,
+                recovery_hint="",
             )
             recorded_ids.append(op_id)
-        if ab is not None:
+        if ab is not None and member_role != "guest":
             ok, key_or_err = await ab.save_op_log(
                 scope=scope,
                 backend=backend,
                 model=model,
                 tool_name=step.tool_name,
-                summary=f"args={step.args_summary} | res={step.result_summary}",
+                summary="tool metadata",
                 status=step.status,
                 elapsed_ms=step.elapsed_ms,
             )

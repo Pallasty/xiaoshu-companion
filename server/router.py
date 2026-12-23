@@ -724,7 +724,9 @@ class CognitiveRouter:
     async def check_fast_llm_health(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=1.5) as client:
-                r = await client.get(SETTINGS.fast_llm_health_url)
+                url = (SETTINGS.fast_llm_health_url if SETTINGS.fast_2b_enabled else
+                       str(httpx.URL(SETTINGS.local_qwen4_api_url).copy_with(path="/health", query=None)))
+                r = await client.get(url)
                 return r.status_code == 200
         except Exception:
             return False
@@ -1051,6 +1053,7 @@ class CognitiveRouter:
         include_tool_hint: bool = True,
         allow_local_vision: bool = False,
         vision_augmentation: str = "",
+        vision_frames_override: list[VisionFrame] | tuple[VisionFrame, ...] | None = None,
     ) -> list[dict[str, Any]]:
         role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
         mem_cap = 4 if compact_local else 6
@@ -1108,7 +1111,8 @@ class CognitiveRouter:
         if vision_augmentation:
             user_text = f"{user_text}\n\n{vision_augmentation}"
         if can_send_vision:
-            messages.append({"role": "user", "content": build_openai_multimodal_content(user_text, turn.vision_frames)})
+            effective_frames = list(vision_frames_override) if vision_frames_override else turn.vision_frames
+            messages.append({"role": "user", "content": build_openai_multimodal_content(user_text, effective_frames)})
         else:
             messages.append({"role": "user", "content": user_text})
         return messages
@@ -1225,6 +1229,7 @@ class CognitiveRouter:
             include_tool_hint=needs_tools,
             allow_local_vision=True,
             vision_augmentation=lens_report.prompt_augmentation if lens_report else "",
+            vision_frames_override=lens_report.enhanced_frames if (lens_report and lens_report.enhanced_frames) else None,
         )
         enable_thinking = bool(lens_report and lens_report.enable_thinking)
         extra_body: dict[str, Any] = (
