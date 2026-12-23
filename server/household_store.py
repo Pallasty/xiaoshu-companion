@@ -402,6 +402,19 @@ class HouseholdStore:
                     PRIMARY KEY(day,skill,audience)
                 );
 
+                CREATE TABLE IF NOT EXISTS pedagogy_daily (
+                    day INTEGER NOT NULL,
+                    audience TEXT NOT NULL,
+                    turns INTEGER NOT NULL DEFAULT 0,
+                    direct_answer_requests INTEGER NOT NULL DEFAULT 0,
+                    autonomous_attempts INTEGER NOT NULL DEFAULT 0,
+                    hints_given INTEGER NOT NULL DEFAULT 0,
+                    budget_exhausted INTEGER NOT NULL DEFAULT 0,
+                    affective_input_flags INTEGER NOT NULL DEFAULT 0,
+                    affective_output_flags INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(day,audience)
+                );
+
                 CREATE TABLE IF NOT EXISTS vision_lens_stats (
                     scene_type TEXT NOT NULL,
                     lens_combo TEXT NOT NULL,
@@ -1543,6 +1556,83 @@ class HouseholdStore:
         return dict(days=window, by_skill=by_skill, **totals,
                     independent_rate=totals["independent"]/totals["attempts"] if totals["attempts"] else None,
                     repeat_rate=totals["repeat_asks"]/totals["repeat_tasks"] if totals["repeat_tasks"] else None)
+
+    def record_pedagogy_signal(
+        self,
+        *,
+        audience: str = "child",
+        direct_answer_request: bool = False,
+        autonomous_attempt: bool = False,
+        hint_given: bool = False,
+        budget_exhausted: bool = False,
+        affective_input_flag: bool = False,
+        affective_output_flag: bool = False,
+        turn_increment: int = 1,
+    ) -> None:
+        """Daily aggregate counts only. Never store chat text, member names, or biometric data."""
+        day = int(time.time()) // 86400
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO pedagogy_daily(
+                    day, audience, turns, direct_answer_requests, autonomous_attempts,
+                    hints_given, budget_exhausted, affective_input_flags, affective_output_flags
+                ) VALUES(?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(day, audience) DO UPDATE SET
+                    turns = turns + excluded.turns,
+                    direct_answer_requests = direct_answer_requests + excluded.direct_answer_requests,
+                    autonomous_attempts = autonomous_attempts + excluded.autonomous_attempts,
+                    hints_given = hints_given + excluded.hints_given,
+                    budget_exhausted = budget_exhausted + excluded.budget_exhausted,
+                    affective_input_flags = affective_input_flags + excluded.affective_input_flags,
+                    affective_output_flags = affective_output_flags + excluded.affective_output_flags
+                """,
+                (
+                    day,
+                    (audience or "child").strip().lower(),
+                    max(0, int(turn_increment)),
+                    int(bool(direct_answer_request)),
+                    int(bool(autonomous_attempt)),
+                    int(bool(hint_given)),
+                    int(bool(budget_exhausted)),
+                    int(bool(affective_input_flag)),
+                    int(bool(affective_output_flag)),
+                ),
+            )
+
+    def pedagogy_summary(self, *, audience: str = "child", days: int = 30) -> dict[str, Any]:
+        """Return 30-day longitudinal child-development guardrail trends (aggregate counts only)."""
+        from .pedagogy_guard import summarize_pedagogy_signals
+
+        window = min(max(1, int(days)), self.retention_days)
+        today = int(time.time()) // 86400
+        aud = (audience or "child").strip().lower()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT day, audience, turns, direct_answer_requests, autonomous_attempts,
+                       hints_given, budget_exhausted, affective_input_flags, affective_output_flags
+                FROM pedagogy_daily
+                WHERE audience = ? AND day BETWEEN ? AND ?
+                ORDER BY day ASC
+                """,
+                (aud, today - window + 1, today),
+            ).fetchall()
+        records = [
+            {
+                "day": int(r[0]),
+                "audience": str(r[1]),
+                "turns": int(r[2]),
+                "direct_answer_requests": int(r[3]),
+                "autonomous_attempts": int(r[4]),
+                "hints_given": int(r[5]),
+                "budget_exhausted": int(r[6]),
+                "affective_input_flags": int(r[7]),
+                "affective_output_flags": int(r[8]),
+            }
+            for r in rows
+        ]
+        return summarize_pedagogy_signals(records, audience=aud, days=window, now_ts=int(time.time()))
 
     def claim_skill(self, key: str, owner: str) -> bool:
         """A single pending teacher per version, even across processes. Expire on crash."""

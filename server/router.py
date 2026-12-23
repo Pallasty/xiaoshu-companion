@@ -123,6 +123,8 @@ class TurnInput:
     prefetched_cn_links: list[dict[str, str]] = field(default_factory=list)
     # Objective RSI stats for automatic vision-lens selection on local VLM turns
     vision_lens_stats: list[dict[str, Any]] = field(default_factory=list)
+    # W1 CDS + Clarity deterministic pedagogy prompt injection for child turns
+    pedagogy_prompt_injection: str = ""
 
 
 @dataclass(frozen=True)
@@ -748,11 +750,13 @@ class CognitiveRouter:
             memory_block = f"\n已按当前成员隔离筛选的长期记忆：\n{lines}\n"
         game_block = format_game_context_prompt(turn.game_context)
         avatar_block = f"\n当前具身形象：{turn.avatar_name}。{turn.avatar_persona}\n" if turn.avatar_persona else ""
+        pedagogy_block = f"\n{turn.pedagogy_prompt_injection}\n" if turn.pedagogy_prompt_injection else ""
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
             f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}"
             f"{avatar_block}"
+            f"{pedagogy_block}"
             f"{memory_block}"
             f"{game_block}\n"
             f"当前家庭中枢能力状态：\n"

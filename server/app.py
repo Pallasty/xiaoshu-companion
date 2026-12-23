@@ -2588,11 +2588,11 @@ async def _handle_turn(
             try:
                 RUNTIME.store.record_pedagogy_signal(
                     audience="child",
-                    direct_answer_request=ped.direct_answer_request,
+                    direct_answer_request="direct_answer_request" in ped.signals,
                     autonomous_attempt=ped.attempt_recorded,
                     hint_given=ped.action == "scaffold" and ped.hint_level > 0,
-                    budget_exhausted=ped.action == "budget_exhausted",
-                    affective_input_flag=bool(ped.affective_flags),
+                    budget_exhausted=ped.hint_budget_exhausted,
+                    affective_input_flag=any(s.startswith("affective_input:") for s in ped.signals),
                 )
             except Exception:
                 pass
@@ -2773,7 +2773,7 @@ async def _handle_turn(
 
             if session.member_role == "child":
                 pf = filter_child_reply(reply_text, role=session.member_role)
-                if pf.modified:
+                if pf.filtered:
                     reply_text = pf.text
                     try:
                         RUNTIME.store.record_pedagogy_signal(
@@ -3071,7 +3071,7 @@ async def _handle_turn(
             final_deep_reply = deep_decision.reply
             if session.member_role == "child":
                 pf = filter_child_reply(final_deep_reply, role=session.member_role)
-                if pf.modified:
+                if pf.filtered:
                     final_deep_reply = pf.text
                     try:
                         RUNTIME.store.record_pedagogy_signal(
