@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 from fastapi.testclient import TestClient
 
 from server.app import RUNTIME, _effective_member_advanced_policy, app
@@ -59,7 +60,7 @@ def test_member_advanced_policy_isolation_and_gate() -> None:
     assert dp["codex_trust_mcp"] is True
 
     # Verify GET endpoint reflects both isolated policies without bleeding into each other
-    r_list = client.get("/api/parent/advanced/member_policies")
+    r_list = client.get("/api/parent/advanced/member_policies", headers={"X-Advanced-Token": tok})
     assert r_list.status_code == 200
     policies = r_list.json()["policies"]
     assert policies["child"]["resolved_cloud_backend"] == "local_qwen4"
@@ -173,7 +174,7 @@ def test_direct_qwen4_mode_skips_2b_and_redundant_bridge(monkeypatch) -> None:
     monkeypatch.setattr(RUNTIME.router, "slow_reason", fake_slow)
     monkeypatch.setattr(RUNTIME.tts, "synthesize", fake_synth)
 
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
     with client.websocket_connect("/ws/companion") as ws:
         ws.receive_json()  # ready
         ws.send_json({"type": "text_turn", "text": "你有饺子吃吗？"})

@@ -41,12 +41,14 @@ from .cloud_agent import (
     record_and_sync_op_logs,
 )
 from .cn_search import filter_card_links, search_cn_knowledge_and_videos
-from .memory_policy import durable_fact
+from .memory_policy import needs_context, recall_subject, withdrawal
+from .personal import personal_answer
+from .verified import Answer, PublicCoach, Resource, identify, mixed_help
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
 from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
-from .intent import classify_tool_intent, intent_bridge_reply
+from .intent import INTENT_MEMORY, classify_tool_intent, intent_bridge_reply
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
@@ -89,6 +91,7 @@ ELEVATED_CLI_CONTROL_KEYS = frozenset({
     "agent_workspace_dir",
 })
 RISKY_HOME_CONTROL_KEYS = frozenset({
+    "cloud_mode", "cloud_backend", "cloud_turn_budget",
     "vision_cloud_consent",
     "onkyo_l1_enabled",
     "home_l1_enabled",
@@ -237,6 +240,16 @@ class SessionRecord:
     avatar_id: str = "xiaoshu"
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
+    last_public_topic: str = ""
+    private_member: str = ""
+    private_until: float = 0.0
+    history_token: str = field(default="", repr=False)
+    admin_header: str = field(default="", repr=False)
+
+    def authorized(self) -> bool:
+        return bool((self.private_member == self.member_id and self.private_until > time.monotonic())
+                    or RUNTIME.verify_advanced_token(self.admin_header))
+
 
 
 class CompanionRuntime:
@@ -248,6 +261,7 @@ class CompanionRuntime:
         self.speaker_id = LocalSpeakerIdEngine()
         self.router = CognitiveRouter()
         self.ab = AgentBridgeAdapter()
+        self.coach = PublicCoach()
         self.onkyo = OnkyoEiscpClient()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
@@ -302,6 +316,7 @@ class CompanionRuntime:
             except Exception:
                 pass
         self.advanced_tokens: dict[str, tuple[str, float]] = {}
+        self.member_attempts: deque[float] = deque()
         self.meter = RuntimeMeter()
         self.sessions: dict[str, SessionRecord] = {}
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=30)
@@ -394,8 +409,25 @@ app = FastAPI(title="Xiaoshu Companion Stage 1", lifespan=lifespan)
 
 @app.middleware("http")
 async def _no_stale_static_cache(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    protected = (path.startswith("/api/household/") or path in {
+        "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
+    })
+    history_grant = request.headers.get("X-Member-Token", "")
+    own_history = (path == "/api/household/history" and request.method == "GET"
+                   and bool(history_grant) and history_grant.isascii() and any(
+                       entry.private_member == request.query_params.get("member_id") == entry.member_id
+                       and entry.private_until > time.monotonic()
+                       and secrets.compare_digest(entry.history_token, history_grant)
+                       for entry in RUNTIME.sessions.values()
+                   ))
+    if protected and not own_history and not RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token")):
+        if path == "/api/household/members" and request.method == "GET":
+            return JSONResponse({"members": _members_payload()}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
     resp = await call_next(request)
-    path = request.url.path
+    if protected:
+        resp.headers["Cache-Control"] = "no-store"
     if path == "/" or path.endswith((".js", ".css")):
         resp.headers["Cache-Control"] = "no-cache, must-revalidate"
     return resp
@@ -1235,6 +1267,11 @@ def _effective_member_advanced_policy(
     if "desktop_agent_enabled" in ov:
         policy["desktop_agent_enabled"] = bool(ov["desktop_agent_enabled"])
     can_desktop_cli = bool(policy["desktop_agent_enabled"])
+    # Narrow permission for a fixed public request. It never grants access to desktop tools.
+    policy["public_coach_enabled"] = (
+        role_norm in {"child", "parent"}
+        and ov.get("public_coach_enabled", is_admin and can_desktop_cli) is True
+    )
 
     raw_backend = str(ov.get("cloud_backend") or "").strip().lower()
     if raw_backend == "auto":
@@ -1623,6 +1660,8 @@ async def update_member_advanced_policy(
 
     if "desktop_agent_enabled" in payload:
         cur["desktop_agent_enabled"] = bool(payload["desktop_agent_enabled"])
+    if "public_coach_enabled" in payload:
+        cur["public_coach_enabled"] = payload["public_coach_enabled"] is True
     can_desktop_cli = bool(cur.get("desktop_agent_enabled", is_admin))
 
     if "cloud_backend" in payload:
@@ -2035,6 +2074,66 @@ def _build_thinking_state_payload(
     return payload
 
 
+def _approve_member(msg: dict[str, Any]) -> bool:
+    """Issue only a short grant for this socket. Never return administrator credentials."""
+    if RUNTIME.verify_advanced_token(msg.get("advanced_token")):
+        return True
+    now = time.monotonic()
+    attempts = RUNTIME.member_attempts
+    while attempts and attempts[0] < now - 60:
+        attempts.popleft()
+    if len(attempts) >= 5:
+        return False
+    attempts.append(now)
+    code = str(msg.get("passcode", ""))
+    stored = RUNTIME.store.get_setting("advanced_passcode_hash", "")
+    return bool(stored and _is_valid_six_digit_passcode(code) and _verify_advanced_passcode(code, stored))
+
+
+def _clear_personal(session: SessionRecord) -> None:
+    session.private_until = 0.0
+    session.history_token = ""
+    session.private_member = ""
+    session.history.clear()
+    session.last_public_topic = ""
+    session.last_reply = ""
+    session.last_routing_log_id = 0
+    session.game_context = None
+
+
+async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text: str,
+                       frames: list[VisionFrame]) -> None:
+    """An unverified selection grants public answers, never profile access or delegation."""
+    session.history.clear()
+    session.last_reply = ""
+    session.last_public_topic = ""
+    request = identify(text) if not frames else None
+    answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
+    if not answer and mixed_help(text):
+        answer = Answer("我不会转发这段话。请单独说题目，例如“带我练习时间换算”。", "clarify_locally")
+    if not answer and (recall_subject(text) or withdrawal(text) or classify_tool_intent(text) == INTENT_MEMORY or
+                       re.search(r"记住|我的偏好|我在学什么", text)):
+        answer = Answer("请先点成员旁的锁，请家长为你开启个人对话。", "member_locked")
+    if not answer:
+        local = await RUNTIME.router.slow_reason(
+            session.session_id, TurnInput(text=text[:240], member_id="guest", member_role="guest",
+                member_name="访客", vision_frames=frames, allow_cloud_vision=False,
+                allow_external_lookup=False, web_search_enabled=False, recommend_links_enabled=False,
+                child_safe_filter_enabled=True),
+            reason="public_only", backend="local_qwen4", allow_cloud_fallback=False,
+        )
+        answer = Answer(local.reply, "public_local")
+    if session.turn_seq != turn_id:
+        return
+    await _send_json(ws, {"type": "assistant_text", "text": answer.text, "route": "local",
+                          "decision": answer.source, "phase": "direct", "emotion": "gentle",
+                          "turn_id": turn_id, "card": None})
+    await _stream_tts_reply(ws, session, turn_id, answer.text, "gentle")
+    if session.turn_seq == turn_id:
+        session.state = "idle"
+        await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+
+
 async def _handle_turn(
     ws: WebSocket,
     session: SessionRecord,
@@ -2058,6 +2157,7 @@ async def _handle_turn(
     try:
         if RUNTIME.controls.onkyo_l1_enabled and RUNTIME.controls.onkyo_ducking_enabled:
             ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
+        voice_owner = ""
         if audio_bytes is not None:
             session.state = "thinking"
             await _send_json(
@@ -2091,6 +2191,8 @@ async def _handle_turn(
                 )
                 if sp_res.matched and sp_res.member_id:
                     found_member = RUNTIME.store.get_member(sp_res.member_id)
+                    if found_member:
+                        voice_owner = found_member.member_id
                     if found_member is not None and found_member.member_id != session.member_id:
                         _bind_session_member(session, found_member)
                         logger.info(
@@ -2193,6 +2295,12 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
+        if not session.authorized() and voice_owner != session.member_id:
+            await _public_turn(ws, session, turn_id, child_text, frames)
+            return
+        if voice_owner and not session.authorized():
+            # A match covers this utterance only. Never grant the next text sender private access.
+            session.history = RUNTIME.store.get_recent_history_messages(voice_owner, limit_turns=6)
         # 1.5. Zero-latency instant voice commands (no LLM call; inspired by freefall).
         instant = match_instant_command(child_text)
         if instant is not None:
@@ -2272,14 +2380,7 @@ async def _handle_turn(
             ws,
             _build_thinking_state_payload(turn_id, stage="routing", emotion="curious"),
         )
-        scopes = allowed_scopes_for(session.member_id, session.member_role)
-        mem_query = child_text
-        mem_items = await RUNTIME.ab.search_family_memories(
-            query=mem_query,
-            allowed_scopes=scopes,
-            limit=5,
-        )
-        memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
+        bound_id = session.member_id
         active_member_obj = RUNTIME.store.get_member(session.member_id)
         active_ai_prefs = (
             active_member_obj.effective_ai_prefs()
@@ -2298,26 +2399,54 @@ async def _handle_turn(
                 "cn_video_sites": ["bilibili", "cctv"],
             }
         )
-        # Model notes are untrusted. Promote only an exact, local, first-person
-        # preference, never a free-form paraphrase, game context or transcript.
-        fact = durable_fact(child_text, session.member_role, active_ai_prefs.get("memory_mode"))
-        if fact and active_member_obj and session.turn_seq == turn_id:
-            scope = f"family:member:{active_member_obj.member_id}"
-            if not any(item.scope == scope and item.content == fact for item in mem_items):
-                saved, _ = await RUNTIME.ab.save_family_memory(
-                    scope=scope, content=fact, tags=["local_preference"]
-                )
-                if not saved:
-                    logger.warning("Member preference could not be persisted")
+        member_adv = _effective_member_advanced_policy(bound_id, session.member_name, session.member_role)
+        direct: Answer | None = None
+        resource = identify(child_text) if not frames and session.game_context is None else None
+        if (not frames and session.game_context is None and session.last_public_topic
+                and child_text.rstrip("。！？?!") in {"还是没懂", "我还是没懂", "再举两个例子", "我想练习"}):
+            resource = Resource(session.last_public_topic, "practice")
+        session.last_public_topic = ""
+        if resource:
+            def reserve() -> bool:
+                # No await between checking and charging a shared budget. Recheck after the lock.
+                if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
+                        or session.member_role not in {"child", "parent"} or override_backend
+                        or not (session.authorized() or voice_owner == bound_id)
+                        or not RUNTIME.controls.cloud_lookup_enabled
+                        or RUNTIME.controls.cloud_mode != "hybrid"):
+                    return False
+                policy = _effective_member_advanced_policy(bound_id, session.member_name, session.member_role)
+                if (not policy["public_coach_enabled"] or not policy["cloud_lookup_enabled"]
+                        or policy["resolved_cloud_backend"] not in {"auto", "codex_exec"}
+                        or RUNTIME.meter.cloud_calls_used >= min(int(policy["cloud_turn_budget"]),
+                                                                RUNTIME.controls.cloud_turn_budget)):
+                    return False
+                RUNTIME.meter.cloud_calls_used += 1
+                return True
+
+            direct = await RUNTIME.coach.answer(RUNTIME.ab, resource, reserve)
+            if not direct and resource.kind == "practice":
+                direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
+        elif not frames and active_member_obj:
+            private = await personal_answer(RUNTIME.ab, child_text, bound_id, session.member_role,
+                                             active_ai_prefs.get("memory_mode"))
+            if private:
+                direct = Answer(private[0], "memory_" + private[1])
+        if not direct and mixed_help(child_text):
+            direct = Answer("我不会转发这段对话。可以单独说“分步教我分数比大小”“带我练习长方形面积”或“我还是不懂时间换算”。",
+                            "clarify_locally")
+        memory_snippets: list[str] = []
+        if not direct and needs_context(child_text) and active_member_obj:
+            mem_items = await RUNTIME.ab.search_family_memories(
+                query=child_text, allowed_scopes=allowed_scopes_for(bound_id, session.member_role), limit=3,
+            )
+            memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
+        if session.turn_seq != turn_id or session.member_id != bound_id:
+            return
         max_in_chars = int(active_ai_prefs.get("max_input_chars") or 240)
         if len(child_text) > max_in_chars:
             child_text = child_text[:max_in_chars]
         active_av = AVATARS_BY_ID.get(session.avatar_id)
-        member_adv = _effective_member_advanced_policy(
-            session.member_id,
-            session.member_name,
-            session.member_role,
-        )
         turn_in = TurnInput(
             text=child_text,
             history=list(session.history),
@@ -2347,7 +2476,12 @@ async def _handle_turn(
             vision_lens_stats=RUNTIME.store.list_vision_lens_stats() if frames else [],
         )
         intent = classify_tool_intent(child_text)
-        if intent is not None and not frames:
+        if intent == INTENT_MEMORY and not direct and not frames:
+            direct = Answer("没有找到能确认的记录。可以说“我喜欢什么”或“我在学什么”。",
+                            "memory_clarify")
+        if direct:
+            fast_decision = RouteDecision("local", "happy", direct.text, None, "", 0, direct.source)
+        elif intent is not None and not frames:
             # Tool-needing turns skip the 2B fast model: it cannot know which tools exist.
             if not turn_in.allow_external_lookup or RUNTIME.controls.cloud_mode == "offline":
                 fast_decision = RouteDecision(
@@ -2417,7 +2551,7 @@ async def _handle_turn(
             )
         )
         if (
-            (
+            not direct and (
                 force_deep
                 or bool(override_backend)
                 or turn_in.reasoning_depth == "deep"
@@ -2474,12 +2608,21 @@ async def _handle_turn(
             )
 
         member_budget = int(member_adv.get("cloud_turn_budget", RUNTIME.controls.cloud_turn_budget))
-        cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= member_budget
+        cloud_budget_exhausted = RUNTIME.meter.cloud_calls_used >= min(member_budget, RUNTIME.controls.cloud_turn_budget)
         effective_backend = (
             normalize_cloud_backend(override_backend)
             if override_backend
             else str(member_adv["resolved_cloud_backend"])
         )
+        # A turn with personal evidence must stay local, even with a manual cloud override.
+        if not direct and (memory_snippets or needs_context(child_text)):
+            effective_backend = "local_qwen4"
+            turn_in.allow_external_lookup = False
+        # Wire overrides cannot grant desktop access or silently turn a local lock into a cloud call.
+        if (not member_adv["desktop_agent_enabled"] or session.member_role == "guest" or
+                (override_backend and member_adv["resolved_cloud_backend"] == "local_qwen4")):
+            if effective_backend in {"auto", "codex_exec", "cursor_cli"} or override_backend:
+                effective_backend = "local_qwen4"
         plan = resolve_dispatch_target(
             fast_decision,
             configured_backend=effective_backend,
@@ -2502,7 +2645,7 @@ async def _handle_turn(
             else:
                 reply_text = fast_decision.reply
                 phase = "direct"
-                route_tag = "local"
+                route_tag = f"local:{direct.source}" if direct else "local"
 
             session.last_reply = reply_text
             session.last_emotion = fast_decision.emotion
@@ -2513,6 +2656,7 @@ async def _handle_turn(
                     "text": reply_text,
                     "route": "local",
                     "phase": phase,
+                    "decision": direct.source if direct else fast_decision.source,
                     "target_tier": plan.proposed_tier,
                     "emotion": fast_decision.emotion,
                     "card": _card_to_dict(
@@ -2529,6 +2673,8 @@ async def _handle_turn(
             await _stream_tts_reply(ws, session, turn_id, reply_text, fast_decision.emotion)
             if session.turn_seq != turn_id:
                 return
+            if resource and resource.kind != "guide" and direct and direct.source != "resource_unavailable":
+                session.last_public_topic = resource.topic
             _append_history(session, child_text, reply_text)
             db_turn_id = _record_turn_summary(session, child_text, reply_text, route_tag, asr_ms, fast_decision.elapsed_ms, t_turn_start)
             try:
@@ -2536,13 +2682,13 @@ async def _handle_turn(
                     session_id=session.session_id,
                     member_id=session.member_id,
                     member_role=session.member_role,
-                    user_text=child_text,
+                    user_text="",
                     policy_mode=plan.policy_mode,
                     proposed_tier=plan.proposed_tier,
-                    resolved_backend=plan.backend,
-                    resolved_model=SETTINGS.fast_llm_model,
+                    resolved_backend=direct.source if direct else plan.backend,
+                    resolved_model="" if direct else SETTINGS.fast_llm_model,
                     guardrail_reason=plan.guardrail_reason,
-                    handoff_brief=fast_decision.handoff_brief,
+                    handoff_brief="",
                     fast_elapsed_ms=fast_decision.elapsed_ms,
                     deep_elapsed_ms=0,
                     final_source=fast_decision.source,
@@ -2595,7 +2741,9 @@ async def _handle_turn(
             turn_in.recommend_links_enabled = False
             turn_in.web_search_enabled = False
         should_prefetch_links = (
-            (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
+            not memory_snippets
+            and not needs_context(child_text)
+            and (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
             and (turn_in.cn_resources_enabled or turn_in.overseas_resources_enabled)
             and RUNTIME.controls.cloud_mode != "offline"
             and len(child_text) >= 6
@@ -2632,7 +2780,7 @@ async def _handle_turn(
                     reason=fast_decision.cloud_reason,
                     backend=plan.backend,
                     codex_model=plan.codex_model or RUNTIME.controls.codex_model,
-                    allow_cloud_fallback=plan.allow_cloud_fallback,
+                    allow_cloud_fallback=False,
                     tool_executor=tool_executor,
                     cli_params=effective_cli_params,
                     on_reply_sentence=stream_tts.enqueue_sentence if stream_tts is not None else None,
@@ -2837,13 +2985,13 @@ async def _handle_turn(
                     session_id=session.session_id,
                     member_id=session.member_id,
                     member_role=session.member_role,
-                    user_text=child_text,
+                    user_text="",
                     policy_mode=plan.policy_mode,
                     proposed_tier=plan.proposed_tier,
                     resolved_backend=plan.backend,
                     resolved_model=deep_decision.reported_model or plan.codex_model,
                     guardrail_reason=plan.guardrail_reason,
-                    handoff_brief=fast_decision.handoff_brief,
+                    handoff_brief="",
                     fast_elapsed_ms=fast_decision.elapsed_ms,
                     deep_elapsed_ms=deep_decision.elapsed_ms,
                     final_source=deep_decision.source,
@@ -2953,6 +3101,9 @@ def _member_avatar_id(member: MemberProfile) -> str:
 
 def _member_payload(member: MemberProfile) -> dict[str, Any]:
     data = member.to_dict()
+    # The picker needs display metadata, never access paths or private agent policy.
+    data.pop("agent_policy", None)
+    data.pop("memory_scope", None)
     data["tts_voice"] = _member_tts_voice(member)
     data["avatar_id"] = _member_avatar_id(member)
     return data
@@ -2964,10 +3115,18 @@ def _members_payload() -> list[dict[str, Any]]:
 
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
+    if session.member_id != member.member_id:
+        session.private_member = ""
+        session.private_until = 0.0
+        session.history_token = ""
+        session.game_context = None
+        session.last_public_topic = ""
+        session.last_routing_log_id = 0
     session.member_id = member.member_id
     session.member_name = member.display_name
     session.member_role = member.role
-    session.history = RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
+    session.history = (RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
+                       if session.authorized() else [])
     session.last_reply = ""
     # Always apply this member's saved voice (or the default) so a previous member's voice never leaks.
     session.voice = _member_tts_voice(member)
@@ -2978,6 +3137,7 @@ def _session_member_sync(session: SessionRecord) -> dict[str, Any]:
     member = RUNTIME.store.resolve_member(session.member_id)
     return {
         "active_member": _member_payload(member),
+        "personal_access": session.authorized(),
         "members": _members_payload(),
         "tts_voice": session.voice,
         "avatar_id": session.avatar_id,
@@ -3062,7 +3222,7 @@ async def _cancel_active_turn(session: SessionRecord) -> None:
 async def companion_ws(ws: WebSocket):
     await ws.accept()
     session_id = uuid.uuid4().hex[:10]
-    session = SessionRecord(session_id=session_id)
+    session = SessionRecord(session_id=session_id, admin_header=ws.headers.get("X-Advanced-Token", ""))
     active_member = RUNTIME.store.resolve_member(SETTINGS.default_member_id)
     _bind_session_member(session, active_member)
     RUNTIME.sessions[session_id] = session
@@ -3073,6 +3233,7 @@ async def companion_ws(ws: WebSocket):
         ws,
         {
             "type": "ready",
+            "personal_access": session.authorized(),
             "session_id": session_id,
             "resident_name": ab.resident_name,
             "ab_connected": ab.reachable,
@@ -3099,6 +3260,30 @@ async def companion_ws(ws: WebSocket):
             session.last_active_at = time.time()
             mtype = str(msg.get("type") or "")
 
+            if not session.authorized() and session.private_member:
+                await _cancel_active_turn(session)
+                _clear_personal(session)
+                await _send_json(ws, {"type": "personal_access", "enabled": False})
+            if mtype in {"unlock_member", "lock_member"}:
+                await _cancel_active_turn(session)
+                _clear_personal(session)
+                session.admin_header = ""
+                if mtype == "unlock_member":
+                    member = RUNTIME.store.get_member(session.member_id)
+                    if member and msg.get("member_id") == session.member_id and _approve_member(msg):
+                        session.private_member = session.member_id
+                        session.private_until = time.monotonic() + 900
+                        session.history_token = secrets.token_urlsafe(32)
+                        _bind_session_member(session, member)
+                await _send_json(ws, {"type": "personal_access", "enabled": session.authorized(),
+                                      "history_token": session.history_token,
+                                      "member_id": session.member_id, "expires_in_s": 900})
+                continue
+            if mtype in {"set_voice", "set_avatar", "set_ui_profile", "set_ai_prefs"} and (
+                not session.authorized() or (msg.get("member_id") and msg["member_id"] != session.member_id)
+            ):
+                await _send_json(ws, {"type": "error", "message": "请先解锁对应成员的个人设置。"})
+                continue
             if mtype == "hello":
                 name = str(msg.get("device_name") or "").strip()[:40]
                 if name:
@@ -3116,6 +3301,7 @@ async def companion_ws(ws: WebSocket):
                 if req_member_id and req_member_id != session.member_id:
                     found = RUNTIME.store.get_member(req_member_id)
                     if found is not None:
+                        await _cancel_active_turn(session)
                         _bind_session_member(session, found)
                         await _send_json(
                             ws,

@@ -1,6 +1,7 @@
 """Tests for per-member AI reasoning/input/web preferences and domestic CN video/link search."""
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 from pathlib import Path
 
@@ -152,7 +153,7 @@ def test_mom_deep_turn_attaches_cn_video_and_article_links_over_ws(tmp_path: Pat
     monkeypatch.setattr(RUNTIME, "store", tmp_store)
 
     # REST update works
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
     r = client.post(
         "/api/household/members/mom/ai_prefs",
         json={"max_record_s": 75, "max_input_chars": 1000, "reasoning_depth": "deep", "web_search_enabled": True, "recommend_links_enabled": True},
@@ -341,7 +342,7 @@ def test_truncated_json_recovery_turn_feedback_recall_and_cli_params(tmp_path: P
         assistant_text="建议随餐服用。",
         route="cloud:codex_exec",
     )
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
 
     r_rate = client.post(f"/api/household/turns/{tid}/feedback", json={"rating": -1, "note": "需要更详细"})
     assert r_rate.status_code == 200 and r_rate.json()["rating"] == -1
@@ -389,7 +390,7 @@ def test_bridge_precedes_prefetch_and_story_escalates_to_local_qwen4(tmp_path: P
     tmp_store = HouseholdStore(tmp_path / "bridge_order.db")
     monkeypatch.setattr(RUNTIME, "store", tmp_store)
     monkeypatch.setattr(RUNTIME.controls, "cloud_backend", "auto")
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
 
     # Enable web_search_enabled on child to verify story/joke still prefers local_qwen4 and skips scraping
     client.post(

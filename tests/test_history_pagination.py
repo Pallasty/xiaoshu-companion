@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -34,7 +35,7 @@ def test_history_before_id_cursor_pagination(tmp_path: Path, monkeypatch):
             route="local",
         )
 
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
 
     # Page 1: latest 2 turns for dad -> has_more=True
     p1 = client.get("/api/household/history?member_id=dad&limit=2").json()

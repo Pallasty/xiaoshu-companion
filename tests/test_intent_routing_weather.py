@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import json
 import os
@@ -131,7 +132,7 @@ def test_household_location_persistence_and_parent_location_api(tmp_path: Path) 
     assert g["ok"] is True and g["city"] == "北京市"
 
     # Parent location API with explicit coordinates
-    with TestClient(app) as client:
+    with TestClient(app, headers=parent_headers()) as client:
         r_post = client.post("/api/parent/location", json={"city": "上海", "lat": 31.23, "lon": 121.47})
         assert r_post.status_code == 200
         assert r_post.json()["location"] == {"city": "上海", "configured": True}

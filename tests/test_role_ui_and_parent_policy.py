@@ -1,6 +1,7 @@
 """Tests for role-based UI profiles, voiceprint target selector, and parent-only agent policies."""
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import json
 import sqlite3
@@ -233,7 +234,7 @@ def test_host_tool_executor_parent_vs_child_isolation(tmp_path: Path):
 def test_rest_endpoints_and_ui_elements(tmp_path: Path, monkeypatch):
     tmp_store = HouseholdStore(tmp_path / "api_household.db")
     monkeypatch.setattr(RUNTIME, "store", tmp_store)
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
 
     # Update UI profile via REST
     r_ui = client.post("/api/household/members/mom/ui_profile", json={"ui_profile": "hold_to_talk"})
@@ -293,7 +294,7 @@ def test_voiceprint_auto_switch_ui_profile_over_websocket(tmp_path: Path, monkey
     prev_vp_flag = RUNTIME.controls.voiceprint_enabled
 
     # 1. Verify _apply_parent_controls persists voiceprint_enabled in SQLite settings
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
     r = client.post("/api/parent/controls", json={"voiceprint_enabled": True})
     assert r.status_code == 200
     assert r.json()["controls"]["voiceprint_enabled"] is True

@@ -27,3 +27,10 @@ def legacy_2b(monkeypatch: pytest.MonkeyPatch) -> None:
     from server import app as application
 
     monkeypatch.setattr(application, "SETTINGS", replace(application.SETTINGS, fast_2b_enabled=True))
+
+
+def parent_headers() -> dict[str, str]:
+    """Use an actual temporary administrator grant for privileged integration tests."""
+    from server.app import RUNTIME
+
+    return {"X-Advanced-Token": RUNTIME.issue_advanced_token("dad")[0]}

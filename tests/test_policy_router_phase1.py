@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from conftest import parent_headers
 import json
 from pathlib import Path
 
@@ -159,7 +160,7 @@ def test_routing_logs_store_and_api(tmp_path: Path) -> None:
     assert rows[0]["proposed_tier"] == "local_qwen4"
     assert "月亮" in rows[0]["handoff_brief"]
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=parent_headers()) as client:
         resp = client.get("/api/household/routing_logs?limit=5")
         assert resp.status_code == 200
         assert "logs" in resp.json()
@@ -229,7 +230,7 @@ def test_routing_feedback_interruption_and_rsi_reflection(tmp_path: Path) -> Non
         proposed_tier="fast_2b",
         resolved_backend="fast_2b",
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers=parent_headers()) as client:
         bad = client.post(f"/api/household/routing_logs/{live_id}/feedback", json={"label": "invalid_xyz"})
         assert bad.status_code == 400
         ok = client.post(f"/api/household/routing_logs/{live_id}/feedback", json={"label": "good"})

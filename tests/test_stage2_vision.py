@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import base64
 import os
@@ -125,7 +126,7 @@ def test_websocket_vision_turn_local_and_consent_flag(legacy_2b):
         patch.object(RUNTIME.router, "fast_decide", side_effect=fake_fast),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 30))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         with client.websocket_connect("/ws/companion") as ws:
             ws.receive_json()  # ready
             # Image-only turn (empty text -> default prompt + attached frame)

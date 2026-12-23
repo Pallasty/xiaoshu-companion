@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import json
 import os
@@ -184,7 +185,7 @@ def test_websocket_audio_partial_returns_partial_transcript() -> None:
             "transcribe",
             new=AsyncMock(return_value=TranscriptResult(text="明天天气", language="zh", duration_s=1.1, elapsed_ms=95)),
         ),
-        TestClient(app) as client,
+        TestClient(app, headers=parent_headers()) as client,
     ):
         with client.websocket_connect("/ws/companion") as ws:
             ready = ws.receive_json()

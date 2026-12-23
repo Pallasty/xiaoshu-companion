@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import json
 import sqlite3
@@ -113,14 +114,14 @@ def test_direct_qwen_turn_no_raw_audit(tmp_path: Path) -> None:
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(b"RIFF", 1))),
         patch.object(RUNTIME.controls, "cloud_backend", "auto"),
     ):
-        with TestClient(app).websocket_connect("/ws/companion") as ws:
+        with TestClient(app, headers=parent_headers()).websocket_connect("/ws/companion") as ws:
             ws.receive_json()
             for prompt in ["这次只是闲聊", "记住我喜欢太空", "我最喜欢的太空故事是什么"]:
                 ws.send_json({"type": "text_turn", "text": prompt})
                 while (msg := ws.receive_json()).get("type") != "turn_done":
                     assert msg["type"] != "error"
         fast.assert_not_awaited()
-        assert slow.await_count == 3
+        assert slow.await_count == 2  # Explicit saves are acknowledged by the store itself.
         assert slow.await_args.kwargs["backend"] == "local_qwen4"
         assert slow.await_args.args[1].memory_snippets == ["[family:member:child] 我喜欢太空"]
     with sqlite3.connect(ab.db_path) as conn:

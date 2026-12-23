@@ -210,6 +210,8 @@ class AgentBridgeAdapter:
             return False, "记忆内容不能为空"
 
         mem_key = re.sub(r"[^a-zA-Z0-9_:-]+", "_", (key or "").strip())
+        if mem_key.startswith("xs_verified_"):
+            return False, "该标识仅供已核验的公共资源使用"
         if not mem_key:
             scope_slug = clean_scope.replace(":", "_")
             mem_key = f"{scope_slug}_{int(time.time() * 1000)}"

@@ -35,3 +35,33 @@ def durable_fact(text: str, role: str, mode: object) -> str:
     if policy == "explicit" and not explicit:
         return ""
     return body if _FACT.fullmatch(body) else ""
+
+
+def preference_id(fact: str) -> tuple[str, str] | None:
+    """Normalize variants without collapsing hobbies into learning progress."""
+    if not _FACT.fullmatch(fact) or not (topic := RECALL_TOPIC.search(fact)):
+        return None
+    if fact.startswith("我希望"):
+        return ("speech" if "一点" in fact and "说" in fact else "format", topic[0])
+    return ("learning" if "学习" in fact or "练习" in fact else "interest", topic[0])
+
+
+def withdrawal(text: str) -> tuple[str, str] | None:
+    match = re.fullmatch(rf"我(?:不再|已经不|现在不)喜欢({_TOPIC})了?", text.strip().rstrip("。！!"))
+    return ("interest", match[1]) if match else None
+
+
+def recall_subject(text: str) -> str:
+    clean = text.strip().rstrip("？?。")
+    if re.fullmatch(r"(?:你还记得|还记得|你知道)?我(?:最)?喜欢什么(?:吗)?", clean):
+        return "interest"
+    if re.fullmatch(r"(?:你还记得|还记得)?我(?:最近)?在(?:学习|练习|学)什么(?:吗)?", clean):
+        return "learning"
+    return ""
+
+
+def needs_context(text: str) -> bool:
+    """Skip generic chat and unrelated questions. Public lessons bypass personal retrieval."""
+    return bool(RECALL_TOPIC.search(text) or re.search(
+        r"我(?:的|家|之前|上次|平时|喜欢|在学)|还记得|上次|之前说|家里|客厅|厨房|偏好|按我的", text
+    ))

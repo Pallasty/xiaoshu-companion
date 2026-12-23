@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import base64
 import sqlite3
 from unittest.mock import AsyncMock, patch
@@ -99,7 +100,7 @@ def test_member_voice_avatar_persist_switch_and_voiceprint_sync(tmp_path):
             patch.object(RUNTIME.tts, "synthesize", side_effect=fake_synth),
             patch.object(RUNTIME.router, "check_fast_llm_health", AsyncMock(return_value=True)),
         ):
-            client = TestClient(app)
+            client = TestClient(app, headers=parent_headers())
             with client.websocket_connect("/ws/companion") as ws:
                 ready = ws.receive_json()
                 assert ready["type"] == "ready"

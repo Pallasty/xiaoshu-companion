@@ -111,6 +111,7 @@
   const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
   const advMemberBudgetInput = document.getElementById("advMemberBudgetInput");
   const advMemberVisionCheck = document.getElementById("advMemberVisionCheck");
+  const advPublicCoachCheck = document.getElementById("advPublicCoachCheck");
   const advMemberLookupCheck = document.getElementById("advMemberLookupCheck");
   const advMemberDesktopAgentCheck = document.getElementById("advMemberDesktopAgentCheck");
   const advDesktopCliSection = document.getElementById("advDesktopCliSection");
@@ -134,6 +135,57 @@
   const advancedVoiceUnlockHint = document.getElementById("advancedVoiceUnlockHint");
   const advancedModalMsg = document.getElementById("advancedModalMsg");
   let advancedUnlockToken = "";
+  let personalKey = "";
+  let personalTimer;
+  const personalLock = document.getElementById("personalLock");
+  const personalDialog = document.getElementById("personalDialog");
+  const personalCode = document.getElementById("personalCode");
+
+  function privateFetch(url, options = {}) {
+    const headers = new Headers(options.headers);
+    if (advancedUnlockToken) headers.set("X-Advanced-Token", advancedUnlockToken);
+    if (personalKey && url.startsWith("/api/household/history?")) headers.set("X-Member-Token", personalKey);
+    return fetch(url, { ...options, headers, redirect: "error" });
+  }
+
+  function clearPersonalAccess() {
+    clearTimeout(personalTimer);
+    personalKey = "";
+    personalLock.textContent = "🔒";
+    personalLock.title = "公开模式，点此解锁个人对话";
+    personalLock.setAttribute("aria-label", "解锁个人对话");
+    lastHydratedMemberId = "";
+    if (chatHistory) chatHistory.replaceChildren();
+    historyHasMore = false;
+    oldestLoadedTurnId = null;
+    updateHistoryTopBar();
+    if (userBubble) userBubble.textContent = "";
+    if (botBubble) botBubble.textContent = "公开模式可以直接聊天。需要个人记忆时，请家长点锁解锁。";
+    liveTurnArchived = true;
+    renderCard(null);
+  }
+
+  personalLock.addEventListener("click", () => {
+    if (personalKey) {
+      stopPlayback();
+      clearPersonalAccess();
+      sendJson({ type: "lock_member" });
+      return;
+    }
+    document.getElementById("personalTarget").textContent = "当前成员为 " + (getActiveMemberObj()?.display_name || activeMemberId);
+    personalCode.value = "";
+    personalDialog.showModal();
+    personalCode.focus();
+  });
+  document.getElementById("personalCancel").addEventListener("click", () => personalDialog.close());
+  personalDialog.addEventListener("close", () => { personalCode.value = ""; });
+  document.getElementById("personalForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendJson({ type: "unlock_member", member_id: activeMemberId, passcode: personalCode.value });
+    personalCode.value = "";
+    personalDialog.close();
+  });
+
   let advancedUnlockTimer = null;
   const textForm = document.getElementById("textForm");
   const textInput = document.getElementById("textInput");
@@ -479,7 +531,7 @@
     if (dislikeBtn) dislikeBtn.classList.toggle("is-active-warn", finalRating === -1);
     if (dbTurnId > 0) {
       try {
-        await fetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}/feedback`, {
+        await privateFetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ rating: finalRating }),
@@ -532,7 +584,7 @@
   async function recallTurn(dbTurnId, wrapEl, isLive = false) {
     if (dbTurnId > 0) {
       try {
-        await fetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}`, { method: "DELETE" });
+        await privateFetch(`/api/household/turns/${encodeURIComponent(dbTurnId)}`, { method: "DELETE" });
       } catch (_) {}
     }
     if (isLive) {
@@ -766,14 +818,14 @@
   }
 
   async function hydrateChatHistoryForMember(memberId) {
-    if (!chatHistory || !memberId) return;
+    if (!chatHistory || !memberId || !personalKey) return;
     lastHydratedMemberId = memberId;
     oldestLoadedTurnId = null;
     historyHasMore = false;
     historyScreenCleared = false;
     updateHistoryTopBar();
     try {
-      const resp = await fetch(`/api/household/history?member_id=${encodeURIComponent(memberId)}&limit=12`);
+      const resp = await privateFetch(`/api/household/history?member_id=${encodeURIComponent(memberId)}&limit=12`);
       if (!resp.ok) return;
       const d = await resp.json();
       if (lastHydratedMemberId !== memberId) return;
@@ -813,7 +865,7 @@
     const targetMemberId = activeMemberId;
     try {
       const prevHeight = feedbackZone ? feedbackZone.scrollHeight : 0;
-      const resp = await fetch(
+      const resp = await privateFetch(
         `/api/household/history?member_id=${encodeURIComponent(targetMemberId)}&limit=12&before_id=${encodeURIComponent(oldestLoadedTurnId)}`
       );
       if (!resp.ok) return;
@@ -1760,7 +1812,7 @@
     nodeTasksList.classList.remove("hidden");
     nodeTasksList.innerHTML = "<div class='meta-line'>正在读取电脑端节点任务…</div>";
     try {
-      const resp = await fetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`);
+      const resp = await privateFetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`);
       const d = await resp.json();
       if (!resp.ok || !d.ok) {
         nodeTasksList.innerHTML = `<div class="meta-line">读取失败：${d.error || "请检查 Agent-Bridge 状态"}</div>`;
@@ -1809,7 +1861,7 @@
       .filter(Boolean);
     const allowNodeTasks = policyAllowNodeTasksCheck ? policyAllowNodeTasksCheck.checked : true;
     try {
-      const resp = await fetch(`/api/household/members/${encodeURIComponent(member.member_id)}/agent_policy`, {
+      const resp = await privateFetch(`/api/household/members/${encodeURIComponent(member.member_id)}/agent_policy`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1884,7 +1936,7 @@
     if (advancedLockNowBtn) advancedLockNowBtn.classList.add("hidden");
     if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔐 解锁高级配置";
     if (notifyServer && prevTok) {
-      fetch("/api/parent/advanced/lock", {
+      privateFetch("/api/parent/advanced/lock", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Advanced-Token": prevTok },
         body: JSON.stringify({ advanced_token: prevTok }),
@@ -1949,6 +2001,7 @@
     }
     if (advMemberBudgetInput) advMemberBudgetInput.value = String(p.cloud_turn_budget ?? 40);
     if (advMemberVisionCheck) advMemberVisionCheck.checked = Boolean(p.vision_cloud_consent);
+    if (advPublicCoachCheck) advPublicCoachCheck.checked = p.public_coach_enabled === true;
     if (advMemberLookupCheck) advMemberLookupCheck.checked = Boolean(p.cloud_lookup_enabled);
 
     if (advDesktopCliSection) {
@@ -1981,7 +2034,7 @@
   async function loadMemberAdvancedPolicies() {
     populateAdvMemberSelector();
     try {
-      const resp = await fetch("/api/parent/advanced/member_policies");
+      const resp = await privateFetch("/api/parent/advanced/member_policies");
       const data = await resp.json();
       if (data && data.ok && data.policies) {
         memberAdvancedPoliciesCache = data.policies;
@@ -1998,6 +2051,7 @@
     const body = {
       advanced_token: advancedUnlockToken,
       desktop_agent_enabled: canDesktop,
+      public_coach_enabled: Boolean(advPublicCoachCheck?.checked),
       cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
       tts_engine_mode: advMemberTtsSelect ? advMemberTtsSelect.value : "auto",
       cloud_turn_budget: advMemberBudgetInput ? Number(advMemberBudgetInput.value || 40) : 40,
@@ -2012,7 +2066,7 @@
       body.agent_workspace_dir = agentWorkspaceSelect ? agentWorkspaceSelect.value : "";
     }
     try {
-      const resp = await fetch(`/api/parent/advanced/member_policies/${encodeURIComponent(mid)}`, {
+      const resp = await privateFetch(`/api/parent/advanced/member_policies/${encodeURIComponent(mid)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Advanced-Token": advancedUnlockToken },
         body: JSON.stringify(body),
@@ -2035,7 +2089,7 @@
       renderSelectedMemberAdvancedPolicy();
     });
   }
-  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advMemberDesktopAgentCheck].forEach((el) => {
+  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advMemberDesktopAgentCheck].forEach((el) => {
     if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
   });
 
@@ -2176,7 +2230,7 @@
     const targetObj = membersCache.find((m) => m.member_id === targetId) || getActiveMemberObj();
     applyMemberAiPrefs(patch, targetObj ? targetObj.display_name : "", targetId);
     try {
-      const resp = await fetch(`/api/household/members/${encodeURIComponent(targetId)}/ai_prefs`, {
+      const resp = await privateFetch(`/api/household/members/${encodeURIComponent(targetId)}/ai_prefs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
@@ -2325,6 +2379,7 @@
     };
 
     ws.onclose = () => {
+      clearPersonalAccess();
       connDot.className = "dot err";
       connText.textContent = "连接断开，重连中…";
       stopRecording(false);
@@ -2342,7 +2397,28 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "personal_access": {
+          clearPersonalAccess();
+          if (msg.enabled && msg.history_token && msg.member_id === activeMemberId) {
+            personalKey = msg.history_token;
+            personalLock.textContent = "🔓";
+            personalLock.title = "结束个人对话";
+            personalLock.setAttribute("aria-label", personalLock.title);
+            metaLine.textContent = "个人对话已开启 · 15 分钟有效";
+            botBubble.textContent = "可以继续刚才的话题，也可以问我记得什么。";
+            hydrateChatHistoryForMember(activeMemberId);
+            personalTimer = setTimeout(() => {
+              stopPlayback();
+              clearPersonalAccess();
+              sendJson({ type: "lock_member" });
+            }, msg.expires_in_s * 1000);
+          } else {
+            metaLine.textContent = "个人对话已锁定，请确认家长密码或稍后重试";
+          }
+          break;
+        }
         case "ready": {
+          clearPersonalAccess();
           connText.textContent = msg.fast_llm_ok ? "小树在线（MI50 就绪）" : "小树在线（本地模型未就绪）";
           voiceSelect.innerHTML = "";
           (msg.voices || []).forEach((v) => {
@@ -2409,6 +2485,7 @@
           break;
         }
         case "member_updated": {
+          clearPersonalAccess();
           applyMembers(msg.members, msg.active_member);
           applyMemberPrefs(msg);
           if (memberPill) memberPill.classList.remove("needs-confirm");
@@ -3021,7 +3098,7 @@
   async function refreshHouseholdStatus() {
     if (!historyStatsLine) return;
     try {
-      const resp = await fetch("/api/household/members");
+      const resp = await privateFetch("/api/household/members");
       if (!resp.ok) return;
       const d = await resp.json();
       applyMembers(d.members || [], null);
@@ -3036,7 +3113,7 @@
   async function loadMemberHistory() {
     if (!historyList) return;
     try {
-      const resp = await fetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}&limit=15`);
+      const resp = await privateFetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}&limit=15`);
       if (!resp.ok) return;
       const d = await resp.json();
       historyList.innerHTML = "";
@@ -3061,7 +3138,7 @@
   async function loadFamilyMemories() {
     if (!memoriesList) return;
     try {
-      const resp = await fetch(`/api/household/memories?member_id=${encodeURIComponent(activeMemberId)}&limit=20`);
+      const resp = await privateFetch(`/api/household/memories?member_id=${encodeURIComponent(activeMemberId)}&limit=20`);
       if (!resp.ok) return;
       const d = await resp.json();
       const mems = d.memories || [];
@@ -3088,7 +3165,7 @@
   async function refreshProposals() {
     if (!proposalsBox || !proposalsList) return;
     try {
-      const resp = await fetch("/api/household/proposals?status=pending");
+      const resp = await privateFetch("/api/household/proposals?status=pending");
       if (!resp.ok) return;
       const d = await resp.json();
       const props = d.proposals || [];
@@ -3109,7 +3186,7 @@
         okBtn.type = "button";
         okBtn.textContent = "批准";
         okBtn.onclick = async () => {
-          const r = await fetch(`/api/household/proposals/${p.id}/approve`, { method: "POST" });
+          const r = await privateFetch(`/api/household/proposals/${p.id}/approve`, { method: "POST" });
           if (r.ok) {
             refreshHouseholdStatus();
             refreshProposals();
@@ -3121,7 +3198,7 @@
         noBtn.type = "button";
         noBtn.textContent = "忽略";
         noBtn.onclick = async () => {
-          await fetch(`/api/household/proposals/${p.id}/reject`, { method: "POST" });
+          await privateFetch(`/api/household/proposals/${p.id}/reject`, { method: "POST" });
           refreshProposals();
         };
         actions.appendChild(okBtn);
@@ -3137,7 +3214,7 @@
   async function refreshVoiceprintStatus() {
     if (!voiceprintStatusLine) return;
     try {
-      const resp = await fetch("/api/household/voiceprints");
+      const resp = await privateFetch("/api/household/voiceprints");
       if (!resp.ok) return;
       const d = await resp.json();
       const target = getSelectedVoiceprintMember();
@@ -3195,7 +3272,7 @@
       chunks.forEach((c) => { merged.set(c, off); off += c.length; });
       const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
 
-      const resp = await fetch("/api/household/voiceprints/enroll", {
+      const resp = await privateFetch("/api/household/voiceprints/enroll", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -3334,6 +3411,7 @@
     memberSelect.addEventListener("change", () => {
       const nextId = memberSelect.value;
       if (!nextId) return;
+      clearPersonalAccess();
       activeMemberId = nextId;
       selectedVoiceprintMemberId = nextId;
       try { localStorage.setItem("xiaoshu_member_id", nextId); } catch (_) {}
@@ -3357,7 +3435,8 @@
   if (clearMemberHistoryBtn) {
     clearMemberHistoryBtn.addEventListener("click", async () => {
       if (!confirm("确定清空当前成员的本地 30 天会话历史吗？")) return;
-      await fetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}`, { method: "DELETE" });
+      const resp = await privateFetch(`/api/household/history?member_id=${encodeURIComponent(activeMemberId)}`, { method: "DELETE" });
+      if (!resp.ok) { metaLine.textContent = "未清空历史，请先解锁高级配置"; return; }
       historyList && historyList.classList.add("hidden");
       refreshHouseholdStatus();
       metaLine.textContent = "已清空当前成员的本地会话历史";
@@ -3367,7 +3446,8 @@
   if (clearAllHistoryBtn) {
     clearAllHistoryBtn.addEventListener("click", async () => {
       if (!confirm("确定清空全部家庭成员的本地 30 天会话历史吗？")) return;
-      await fetch("/api/household/history", { method: "DELETE" });
+      const resp = await privateFetch("/api/household/history", { method: "DELETE" });
+      if (!resp.ok) { metaLine.textContent = "未清空历史，请先解锁高级配置"; return; }
       historyList && historyList.classList.add("hidden");
       refreshHouseholdStatus();
       metaLine.textContent = "已清空全部本地会话历史";
@@ -3380,7 +3460,7 @@
       const name = (newMemberName.value || "").trim();
       if (!name) return;
       const role = newMemberRole.value || "child";
-      const resp = await fetch("/api/household/members", {
+      const resp = await privateFetch("/api/household/members", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ display_name: name, role }),
@@ -3402,12 +3482,12 @@
   });
 
   cloudModeSelect.addEventListener("change", () => {
-    sendJson({ type: "set_controls", cloud_mode: cloudModeSelect.value });
+    sendJson({ type: "set_controls", cloud_mode: cloudModeSelect.value, advanced_token: advancedUnlockToken });
   });
 
   if (cloudBackendSelect) {
     cloudBackendSelect.addEventListener("change", () => {
-      sendJson({ type: "set_controls", cloud_backend: cloudBackendSelect.value });
+      sendJson({ type: "set_controls", cloud_backend: cloudBackendSelect.value, advanced_token: advancedUnlockToken });
     });
   }
   if (codexModelSelect) {
@@ -3422,7 +3502,7 @@
   async function refreshHomeLocation() {
     if (!homeCityStatus) return;
     try {
-      const res = await fetch("/api/parent/location");
+      const res = await privateFetch("/api/parent/location");
       const data = await res.json();
       if (data.configured && data.city) {
         homeCityStatus.textContent = `天气城市：${data.city}（已就绪）`;
@@ -3440,7 +3520,7 @@
       if (!city) return;
       homeCityStatus.textContent = "正在解析城市…";
       try {
-        const res = await fetch("/api/parent/location", {
+        const res = await privateFetch("/api/parent/location", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ city }),
@@ -3469,7 +3549,7 @@
       agentOpsList.classList.remove("hidden");
       agentOpsList.textContent = "正在加载云端 Agent 操作记录…";
       try {
-        const res = await fetch("/api/household/agent_ops?limit=20");
+        const res = await privateFetch("/api/household/agent_ops?limit=20");
         const data = await res.json();
         const ops = data.ops || [];
         if (!ops.length) {
@@ -3503,7 +3583,7 @@
     if (!routingLogsList) return;
     routingLogsList.textContent = "正在加载路由决策与反馈日志…";
     try {
-      const res = await fetch("/api/household/routing_logs?limit=20");
+      const res = await privateFetch("/api/household/routing_logs?limit=20");
       const data = await res.json();
       const logs = data.logs || [];
       if (!logs.length) {
@@ -3536,7 +3616,7 @@
           btn.addEventListener("click", async () => {
             const nextLabel = item.feedback_label === code ? "" : code;
             try {
-              const resp = await fetch(`/api/household/routing_logs/${item.id}/feedback`, {
+              const resp = await privateFetch(`/api/household/routing_logs/${item.id}/feedback`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ label: nextLabel }),
@@ -3617,7 +3697,7 @@
         applyMemberTheme(getActiveMemberObj(), nextProfile);
       }
       try {
-        const resp = await fetch(`/api/household/members/${encodeURIComponent(targetId)}/ui_profile`, {
+        const resp = await privateFetch(`/api/household/members/${encodeURIComponent(targetId)}/ui_profile`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ui_profile: nextProfile }),
@@ -3900,7 +3980,7 @@
     if (advancedSetupCode1) advancedSetupCode1.value = "";
     if (advancedSetupCode2) advancedSetupCode2.value = "";
     try {
-      const resp = await fetch(`/api/parent/advanced/status?member_id=${encodeURIComponent(activeMemberId)}`);
+      const resp = await privateFetch(`/api/parent/advanced/status?member_id=${encodeURIComponent(activeMemberId)}`);
       const st = await resp.json();
       if (!st.is_admin) {
         if (metaLine) metaLine.textContent = "高级配置仅限 Cedric / 爸爸角色使用";
@@ -3966,7 +4046,7 @@
         return;
       }
       try {
-        const resp = await fetch("/api/parent/advanced/setup_passcode", {
+        const resp = await privateFetch("/api/parent/advanced/setup_passcode", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ member_id: activeMemberId, passcode: c1 }),
@@ -3992,7 +4072,7 @@
         return;
       }
       try {
-        const resp = await fetch("/api/parent/advanced/unlock", {
+        const resp = await privateFetch("/api/parent/advanced/unlock", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ member_id: activeMemberId, method: "passcode", passcode: code }),
@@ -4043,7 +4123,7 @@
         chunks.forEach((c) => { merged.set(c, off); off += c.length; });
         const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
 
-        const resp = await fetch("/api/parent/advanced/unlock", {
+        const resp = await privateFetch("/api/parent/advanced/unlock", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -4081,7 +4161,7 @@
         return;
       }
       try {
-        const resp = await fetch("/api/parent/advanced/setup_passcode", {
+        const resp = await privateFetch("/api/parent/advanced/setup_passcode", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Advanced-Token": advancedUnlockToken },
           body: JSON.stringify({ member_id: activeMemberId, passcode: code, advanced_token: advancedUnlockToken }),
@@ -4124,7 +4204,7 @@
       const targetId = target ? target.member_id : activeMemberId;
       const targetName = target ? target.display_name : targetId;
       if (!confirm(`确定删除「${targetName}」的本地声纹样本吗？`)) return;
-      await fetch(`/api/household/voiceprints?member_id=${encodeURIComponent(targetId)}`, { method: "DELETE" });
+      await privateFetch(`/api/household/voiceprints?member_id=${encodeURIComponent(targetId)}`, { method: "DELETE" });
       refreshVoiceprintStatus();
       metaLine.textContent = `已清空「${targetName}」的本地声纹样本`;
     });
@@ -4133,7 +4213,7 @@
   if (clearAllVpBtn) {
     clearAllVpBtn.addEventListener("click", async () => {
       if (!confirm("确定清空全部成员的本地声纹样本吗？")) return;
-      await fetch("/api/household/voiceprints", { method: "DELETE" });
+      await privateFetch("/api/household/voiceprints", { method: "DELETE" });
       refreshVoiceprintStatus();
       metaLine.textContent = "已清空全部本地声纹样本";
     });
@@ -4150,7 +4230,7 @@
       if (!content) return;
       const scopeChoice = newMemoryScope.value || "member";
       const scope = scopeChoice === "member" ? `family:member:${activeMemberId}` : scopeChoice;
-      const resp = await fetch("/api/household/memories", {
+      const resp = await privateFetch("/api/household/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope, content }),

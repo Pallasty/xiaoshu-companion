@@ -19,6 +19,18 @@
         <label class="member-pill" title="切换当前对话的家庭成员">
           <select id="memberSelect" aria-label="选择家庭成员"></select>
         </label>
+        <button id="personalLock" class="icon-btn" type="button" aria-label="解锁个人对话" title="公开模式，点此解锁个人对话">🔒</button>
+        <dialog id="personalDialog">
+          <form id="personalForm">
+            <h3>开启个人对话</h3>
+            <p id="personalTarget"></p>
+            <p>请家长输入高级密码。允许读取和保存该成员的偏好与聊天，15 分钟后自动上锁。</p>
+            <input id="personalCode" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                   autocomplete="off" aria-label="六位高级密码" placeholder="六位高级密码" required />
+            <button type="submit">解锁</button>
+            <button id="personalCancel" type="button">取消</button>
+          </form>
+        </dialog>
         <span class="route-badge hidden" id="routeBadge">本地快答</span>
         <button class="icon-btn" id="parentToggle" type="button" title="家长/测试面板" aria-label="家长与设置面板">⚙️</button>
       </div>
@@ -496,6 +508,11 @@
                   <input type="checkbox" id="advMemberVisionCheck" />
                   允许该成员阶段2画面发云端
                 </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="advPublicCoachCheck" />
+                  允许主助手出公开练习题（只发固定题型，无需开放电脑操作）
+                </label>
+                <small>需允许联网查证、保留云端预算并选择跟随全局自动路由。只用本地模型时复用已有题目。</small>
                 <label class="mode-check">
                   <input type="checkbox" id="advMemberLookupCheck" checked />
                   允许该成员外部多轮联网查证

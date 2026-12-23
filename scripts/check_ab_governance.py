@@ -37,8 +37,8 @@ def check() -> dict[str, bool]:
         "private_files": all(p.stat().st_uid == os.getuid() and not p.stat().st_mode & 0o077
                              for p in (core, family, family.parent, core.parent)),
         "separate": not family.samefile(core),
-        "no_family_in_core": count(core, "scope LIKE 'family:%' OR kind IN ('family_memory','companion_op_log')") == 0,
-        "family_partition_only": count(family, "scope IS NULL OR scope NOT LIKE 'family:%' OR kind NOT IN ('family_memory','companion_op_log')") == 0,
+        "no_family_in_core": count(core, "scope LIKE 'family:%' OR kind IN ('family_memory','companion_op_log','xiaoshu_verified')") == 0,
+        "family_partition_only": count(family, "kind IS NULL OR (kind='xiaoshu_verified' AND (scope!='family:shared' OR key IS NULL OR key NOT GLOB 'xs_verified_v1_*')) OR scope IS NULL OR scope NOT LIKE 'family:%' OR kind NOT IN ('family_memory','companion_op_log','xiaoshu_verified')") == 0,
     }
     for suffix, n in (("memory-decay-unused", 10), ("dream-replay", 1)):
         name = "agent-bridge-" + suffix

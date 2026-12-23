@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import os
 import tempfile
 from pathlib import Path
@@ -59,7 +60,7 @@ def test_xidengpu_avatar_selection_persists_and_injects_persona(legacy_2b):
         patch.object(RUNTIME.router, "fast_decide", side_effect=fake_fast),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 20))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         with client.websocket_connect("/ws/companion") as ws:
             ws.receive_json()  # ready
             ws.send_json({"type": "set_avatar", "avatar_id": "yesui"})

@@ -754,6 +754,7 @@ class HouseholdStore:
         cutoff = self._cutoff_ts(retention_days=retention_days, now_ts=now_ts)
         with self._lock, self._connect() as conn:
             # Legacy audit summaries and suggestions may also contain conversation text.
+            conn.execute("DELETE FROM routing_logs WHERE created_at < ?", (cutoff,))
             conn.execute("DELETE FROM agent_ops WHERE created_at < ?", (cutoff,))
             conn.execute("DELETE FROM proposals WHERE created_at < ?", (cutoff,))
             cur = conn.execute("DELETE FROM turns WHERE created_at < ?", (cutoff,))

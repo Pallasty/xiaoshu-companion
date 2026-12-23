@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import os
 import tempfile
 import time
@@ -122,7 +123,7 @@ def test_websocket_dual_path_and_stop(legacy_2b):
         patch.object(RUNTIME.router, "slow_reason", AsyncMock(return_value=deep_ans)),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 120))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         with client.websocket_connect("/ws/companion") as ws:
             ready = ws.receive_json()
             assert ready["type"] == "ready"
@@ -186,7 +187,7 @@ def test_websocket_instant_commands_offline_mode_and_meter(legacy_2b, tmp_path, 
         patch.object(RUNTIME.router, "slow_reason", slow_mock),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 90))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
 
         # Parent REST API defaults & update
         status_before = client.get("/api/parent/status").json()
@@ -271,7 +272,7 @@ def test_home_onkyo_endpoint():
         zones=[ZoneState(d.zone_id, d.room_name, d.role, d.wired, d.max_volume_cap) for d in DEFAULT_ZONES],
     )
     with patch.object(RUNTIME.onkyo, "get_status", AsyncMock(return_value=fake_snap)):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         resp = client.get("/api/home/onkyo")
         assert resp.status_code == 200
         body = resp.json()
@@ -323,7 +324,7 @@ def test_onkyo_l1_guards_and_ducking():
 
     # 5. HTTP POST /api/home/onkyo/control returns 403 when parent hasn't enabled L1
     RUNTIME.controls.onkyo_l1_enabled = False
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
     resp = client.post("/api/home/onkyo/control", json={"action": "mute", "zone_id": "main"})
     assert resp.status_code == 403
 
@@ -429,7 +430,7 @@ def test_websocket_member_switch_and_household_rest_api(legacy_2b):
         patch.object(RUNTIME.router, "fast_decide", side_effect=fake_fast_decide),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 30))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
 
         # Create a custom member via REST
         create_resp = client.post(
@@ -549,7 +550,7 @@ def test_cloud_memory_note_and_parent_gated_proposal_flow(legacy_2b):
         patch.object(RUNTIME.router, "slow_reason", AsyncMock(return_value=parsed)),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 30))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         with client.websocket_connect("/ws/companion") as ws:
             ws.receive_json()  # ready
             ws.send_json({"type": "text_turn", "text": "我想和妹妹一起听故事"})
@@ -612,7 +613,7 @@ def test_voiceprint_consent_gate_and_ws_fallback():
     RUNTIME.store.clear_voiceprints()
     RUNTIME.controls.voiceprint_enabled = False
 
-    client = TestClient(app)
+    client = TestClient(app, headers=parent_headers())
 
     # 1. Refused without parent consent
     r_deny = client.post(
@@ -750,7 +751,7 @@ def test_websocket_game_context_end_to_end(legacy_2b):
         patch.object(RUNTIME.router, "fast_decide", side_effect=fake_fast_decide),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(fake_wav, 20))),
     ):
-        client = TestClient(app)
+        client = TestClient(app, headers=parent_headers())
         with client.websocket_connect("/ws/companion") as ws:
             ws.receive_json()  # ready
             ws.send_json(

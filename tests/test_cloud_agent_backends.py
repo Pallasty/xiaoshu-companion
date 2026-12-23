@@ -4,6 +4,7 @@ host-controlled Agent tool loop, CODEX_HOME isolation, and AB op-log writeback.
 
 from __future__ import annotations
 
+from conftest import parent_headers
 import asyncio
 import json
 import os
@@ -355,7 +356,7 @@ def test_openai_compatible_agent_tool_schema_fallback() -> None:
 def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
     orig_backend = RUNTIME.controls.cloud_backend
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=parent_headers()) as client:
             r1 = client.post("/api/parent/controls", json={"cloud_backend": "kilo_autofree"})
             assert r1.status_code == 200
             assert r1.json()["controls"]["cloud_backend"] == "kilo_autofree"
