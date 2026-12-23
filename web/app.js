@@ -111,6 +111,7 @@
   const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
   const advMemberBudgetInput = document.getElementById("advMemberBudgetInput");
   const advMemberVisionCheck = document.getElementById("advMemberVisionCheck");
+  const advPublicSkillCheck = document.getElementById("advPublicSkillCheck");
   const advPublicMethodCheck = document.getElementById("advPublicMethodCheck");
   const advPublicCoachCheck = document.getElementById("advPublicCoachCheck");
   const advMemberLookupCheck = document.getElementById("advMemberLookupCheck");
@@ -1989,7 +1990,47 @@
     return mid === "dad" || mid === "m_170ab32" || nm === "cedric" || nm === "爸爸";
   }
 
+  const skillResources = document.getElementById("skillResources");
+  const skillSummary = document.getElementById("skillSummary");
+  const skillCatalog = document.getElementById("skillCatalog");
+  async function loadSkills() {
+    const grant = advancedUnlockToken;
+    if (!grant) return;
+    try {
+      const response = await privateFetch("/api/household/skills");
+      if (!response.ok) throw Error("unavailable");
+      const {catalog, member, public: visitors} = await response.json();
+      if (grant !== advancedUnlockToken) return;
+      const rate = n => n === null ? "暂无样本" : Math.round(n * 1000) / 10 + "%";
+      skillSummary.textContent = [
+        "共享目录 · " + catalog.filter(s => s.state === "ready").length + " / " + catalog.length + " 项可用",
+        "近 " + member.days + " 天成员任务 " + member.attempts + " 次，独立完成 " + rate(member.independent_rate),
+        "求助 " + member.asks + " 次，重复求助 " + rate(member.repeat_rate),
+        "公开模式另计 " + visitors.attempts + " 次"
+      ].join("\n");
+      const state = {ready:"可用",blocked:"停用",missing:"未学习",invalid:"未通过校验",expired:"已到期"};
+      const labels = {guide:"指导",knowledge:"知识",experience:"经验",practice:"练习",capability:"计算",conversion:"换算"};
+      skillResources.textContent = catalog.filter(s => !s.measured)
+        .map(s => s.name + " · " + labels[s.kind] + " · " + (state[s.state] || "不可用")).join("\n");
+      skillCatalog.textContent = catalog.filter(s => s.measured).map(s => {
+        const counts = member.by_skill[s.key];
+        return s.name + " · " + (state[s.state] || "不可用") + " · 独立完成 " +
+          (counts ? counts.independent + "/" + counts.attempts : "暂无样本") + "\n试问「" + s.example + "」";
+      }).join("\n");
+    } catch (_) {
+      if (grant === advancedUnlockToken) {
+        skillCatalog.textContent = "";
+        skillResources.textContent = "";
+        skillSummary.textContent = "暂时无法读取技能统计";
+      }
+    }
+  }
+  document.getElementById("refreshSkillCatalog").onclick = loadSkills;
+
   function lockAdvancedConfig(notifyServer = false) {
+    skillSummary.textContent = "";
+    skillCatalog.textContent = "";
+    skillResources.textContent = "";
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
     if (advancedUnlockTimer) {
@@ -2010,6 +2051,7 @@
 
   function unlockAdvancedConfigUI(token, ttlS, viaLabel) {
     advancedUnlockToken = token || "";
+    loadSkills();
     if (advancedUnlockTimer) clearTimeout(advancedUnlockTimer);
     advancedUnlockTimer = setTimeout(() => {
       lockAdvancedConfig(false);
@@ -2065,6 +2107,7 @@
     }
     if (advMemberBudgetInput) advMemberBudgetInput.value = String(p.cloud_turn_budget ?? 40);
     if (advMemberVisionCheck) advMemberVisionCheck.checked = Boolean(p.vision_cloud_consent);
+    if (advPublicSkillCheck) advPublicSkillCheck.checked = p.public_skill_enabled === true;
     if (advPublicMethodCheck) advPublicMethodCheck.checked = p.public_method_enabled === true;
     if (advPublicCoachCheck) advPublicCoachCheck.checked = p.public_coach_enabled === true;
     if (advMemberLookupCheck) advMemberLookupCheck.checked = Boolean(p.cloud_lookup_enabled);
@@ -2116,6 +2159,7 @@
     const body = {
       advanced_token: advancedUnlockToken,
       desktop_agent_enabled: canDesktop,
+      public_skill_enabled: Boolean(advPublicSkillCheck?.checked),
       public_method_enabled: Boolean(advPublicMethodCheck?.checked),
       public_coach_enabled: Boolean(advPublicCoachCheck?.checked),
       cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
@@ -2155,7 +2199,7 @@
       renderSelectedMemberAdvancedPolicy();
     });
   }
-  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advPublicMethodCheck, advMemberDesktopAgentCheck].forEach((el) => {
+  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advPublicMethodCheck, advPublicSkillCheck, advMemberDesktopAgentCheck].forEach((el) => {
     if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
   });
 

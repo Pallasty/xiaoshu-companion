@@ -527,6 +527,10 @@
                   <input type="checkbox" id="advPublicMethodCheck" />
                   允许向主助手学习换算方法（只发送预设单位对，不发送原话或数字）
                 </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="advPublicSkillCheck" />
+                  允许学习节气、麦克风排查和清单去重（只发送固定教学题，不发送清单或对话）
+                </label>
                 <small>需允许联网查证、保留云端预算并选择跟随全局自动路由。只用本地模型时复用已有题目。</small>
                 <label class="mode-check">
                   <input type="checkbox" id="advMemberLookupCheck" checked />
@@ -537,6 +541,19 @@
                   🎓 允许该成员使用电脑端编程 Agent（Codex / Cursor CLI，家长按需开放学编程）
                 </label>
               </div>
+            </div>
+            <div class="advanced-section">
+              <div class="ai-prefs-header">
+                <strong>共享技能与成长</strong>
+                <button type="button" class="mini-btn" id="refreshSkillCatalog">刷新</button>
+              </div>
+              <p id="skillSummary" aria-live="polite" style="white-space:pre-line"></p>
+              <small>仅统计三项新技能。独立完成按本机给出核验结果计，排查指引不代表故障已解决。重复求助按同技能首次后的求助次数除以首次后的任务数。</small>
+              <div id="skillCatalog" style="white-space:pre-line;line-height:1.8"></div>
+              <details>
+                <summary>查看其他共享资源</summary>
+                <div id="skillResources" style="white-space:pre-line;line-height:1.6"></div>
+              </details>
             </div>
             <div class="advanced-section" id="advDesktopCliSection">
               <div class="ai-prefs-header">

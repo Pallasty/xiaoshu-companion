@@ -56,6 +56,7 @@ from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
+from .skill_catalog import SkillCoach, directory
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
@@ -267,6 +268,7 @@ class CompanionRuntime:
         self.ab = AgentBridgeAdapter()
         self.coach = PublicCoach()
         self.methods = MethodCoach()
+        self.skills = SkillCoach()
         self.onkyo = OnkyoEiscpClient()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
@@ -623,6 +625,12 @@ async def home_gateway_action(payload: dict[str, Any] = Body(...)):
             pass
     status_code = 200 if res.ok else 403 if res.tier == "L2" or "未开启" in res.detail or "家长" in res.detail else 400
     return JSONResponse(body, status_code=status_code)
+
+
+@app.get("/api/household/skills")
+def household_skills() -> dict[str, Any]:
+    return {"catalog": directory(RUNTIME.ab), "member": RUNTIME.store.skill_summary(),
+            "public": RUNTIME.store.skill_summary("public")}
 
 
 @app.get("/api/household/members")
@@ -1278,6 +1286,9 @@ def _effective_member_advanced_policy(
         and ov.get("public_coach_enabled", is_admin and can_desktop_cli) is True
     )
 
+    policy["public_skill_enabled"] = (
+        role_norm in {"child", "parent"} and ov.get("public_skill_enabled") is True
+    )
     policy["public_method_enabled"] = (
         role_norm in {"child", "parent"} and ov.get("public_method_enabled") is True
     )
@@ -1668,6 +1679,8 @@ async def update_member_advanced_policy(
 
     if "desktop_agent_enabled" in payload:
         cur["desktop_agent_enabled"] = bool(payload["desktop_agent_enabled"])
+    if "public_skill_enabled" in payload:
+        cur["public_skill_enabled"] = payload["public_skill_enabled"] is True
     if "public_method_enabled" in payload:
         cur["public_method_enabled"] = payload["public_method_enabled"] is True
     if "public_coach_enabled" in payload:
@@ -2121,7 +2134,9 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
     request = identify(text) if not frames else None
     answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
     if not answer and not frames and not session.game_context and not mixed_help(text):
-        answer = await RUNTIME.methods.answer(RUNTIME.ab, text, lambda: False)
+        answer = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, text, lambda: False, public=True)
+        if not answer:
+            answer = await RUNTIME.methods.answer(RUNTIME.ab, text, lambda: False)
     if not answer and mixed_help(text):
         answer = Answer("我不会转发这段话。请单独说题目，例如“带我练习时间换算”。", "clarify_locally")
     if not answer and (private_cue(text) or recall_subject(text) or withdrawal(text) or classify_tool_intent(text) == INTENT_MEMORY or
@@ -2442,8 +2457,11 @@ async def _handle_turn(
             if not direct and resource.kind == "practice":
                 direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
         elif not frames and not session.game_context and active_member_obj and not mixed_help(child_text):
-            direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
-                                                  lambda: reserve("public_method_enabled"))
+            direct = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, child_text,
+                                                 lambda: reserve("public_skill_enabled"))
+            if not direct:
+                direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
+                                                      lambda: reserve("public_method_enabled"))
         if not direct and not resource and not frames and active_member_obj:
             mode = active_ai_prefs.get("memory_mode")
             candidate = "" if session.game_context else await nominate(child_text, session.member_role, mode)

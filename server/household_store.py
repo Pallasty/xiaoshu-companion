@@ -385,6 +385,23 @@ class HouseholdStore:
                     updated_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS skill_retry (
+                    skill TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    until_ts INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS skill_daily (
+                    day INTEGER NOT NULL,
+                    skill TEXT NOT NULL,
+                    audience TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    independent INTEGER NOT NULL,
+                    asks INTEGER NOT NULL,
+                    assisted INTEGER NOT NULL,
+                    PRIMARY KEY(day,skill,audience)
+                );
+
                 CREATE TABLE IF NOT EXISTS vision_lens_stats (
                     scene_type TEXT NOT NULL,
                     lens_combo TEXT NOT NULL,
@@ -753,6 +770,8 @@ class HouseholdStore:
     ) -> int:
         cutoff = self._cutoff_ts(retention_days=retention_days, now_ts=now_ts)
         with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM skill_retry WHERE until_ts <= ?", (int(time.time()),))
+            conn.execute("DELETE FROM skill_daily WHERE day <= ?", (cutoff // 86400,))
             # Legacy audit summaries and suggestions may also contain conversation text.
             conn.execute("DELETE FROM routing_logs WHERE created_at < ?", (cutoff,))
             conn.execute("DELETE FROM agent_ops WHERE created_at < ?", (cutoff,))
@@ -1381,3 +1400,55 @@ class HouseholdStore:
             "labels": {str(r["feedback_label"]): int(r["cnt"]) for r in label_rows},
             "backends": {str(r["resolved_backend"]): int(r["cnt"]) for r in tier_rows},
         }
+
+    def record_skill(self, key: str, independent: bool, asked: bool, assisted: bool,
+                     audience: str = "member") -> None:
+        """Daily totals only. Never pass a member, task text, response or biometric data."""
+        day = int(time.time()) // 86400
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO skill_daily VALUES(?,?,?,1,?,?,?) ON CONFLICT(day,skill,audience) "
+                "DO UPDATE SET attempts=attempts+1, independent=independent+excluded.independent, "
+                "asks=asks+excluded.asks, assisted=assisted+excluded.assisted",
+                (day, key, audience, int(independent), int(asked), int(assisted)),
+            )
+
+    def skill_summary(self, audience: str = "member", days: int = 30) -> dict[str, Any]:
+        """Use one denominator per skill version, including failed requests."""
+        window = min(max(1, days), self.retention_days)
+        today = int(time.time()) // 86400
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT skill,sum(attempts),sum(independent),sum(asks),sum(assisted) FROM skill_daily "
+                "WHERE audience=? AND day BETWEEN ? AND ? GROUP BY skill ORDER BY skill",
+                (audience, today-window+1, today),
+            ).fetchall()
+        totals = dict(attempts=0, independent=0, asks=0, assisted=0, repeat_asks=0, repeat_tasks=0)
+        by_skill = {}
+        for key, attempts, independent, asks, assisted in rows:
+            values = dict(attempts=attempts, independent=independent, asks=asks, assisted=assisted,
+                          repeat_asks=max(0, asks-1), repeat_tasks=max(0, attempts-1))
+            by_skill[key] = values
+            for field, n in values.items():
+                totals[field] += n
+        return dict(days=window, by_skill=by_skill, **totals,
+                    independent_rate=totals["independent"]/totals["attempts"] if totals["attempts"] else None,
+                    repeat_rate=totals["repeat_asks"]/totals["repeat_tasks"] if totals["repeat_tasks"] else None)
+
+    def claim_skill(self, key: str, owner: str) -> bool:
+        """A single pending teacher per version, even across processes. Expire on crash."""
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                "INSERT INTO skill_retry(skill,owner,until_ts) VALUES(?,?,?) ON CONFLICT(skill) "
+                "DO UPDATE SET owner=excluded.owner,until_ts=excluded.until_ts WHERE skill_retry.until_ts<=?",
+                (key, owner, now+120, now),
+            ).rowcount == 1
+
+    def finish_skill(self, key: str, owner: str, failed: bool) -> None:
+        with self._lock, self._connect() as conn:
+            if failed:
+                conn.execute("UPDATE skill_retry SET until_ts=? WHERE skill=? AND owner=?",
+                             (int(time.time())+60, key, owner))
+            else:
+                conn.execute("DELETE FROM skill_retry WHERE skill=? AND owner=?", (key, owner))
