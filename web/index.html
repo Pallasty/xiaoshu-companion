@@ -176,6 +176,13 @@
         </section>
 
         <section class="parent-drawer hidden" id="parentDrawer">
+          <nav class="drawer-tabs" role="tablist" aria-label="家长设置分区">
+            <button class="drawer-tab is-active" type="button" role="tab" data-tab="daily" aria-selected="true">🏠 日常</button>
+            <button class="drawer-tab" type="button" role="tab" data-tab="brain" aria-selected="false">🧠 大脑与语音</button>
+            <button class="drawer-tab hidden" type="button" role="tab" data-tab="advanced" aria-selected="false" id="advancedTabBtn">🔐 高级配置</button>
+            <button class="drawer-tab" type="button" role="tab" data-tab="status" aria-selected="false">📊 状态与记录</button>
+          </nav>
+          <div class="drawer-tab-panel" data-tab="daily" role="tabpanel">
           <div class="drawer-row">
             <label for="voiceSelect">小树声音：</label>
             <select id="voiceSelect"></select>
@@ -297,6 +304,11 @@
               </div>
             </div>
           </div>
+          <form class="member-add-form" id="homeLocationForm">
+            <input id="homeCityInput" type="text" placeholder="天气城市（如：上海 / 北京 / 深圳，仅本机保存）" maxlength="32" autocomplete="off" />
+            <button type="submit">保存城市</button>
+            <span class="meta-line" id="homeCityStatus">天气城市：未设置</span>
+          </form>
           <div class="drawer-row avatar-picker-row">
             <span id="avatarPickerLabel">小树形象：</span>
             <div class="avatar-picker" id="avatarPicker" role="radiogroup" aria-labelledby="avatarPickerLabel"></div>
@@ -306,6 +318,10 @@
               <option value="gentle">柔和舒缓（呼吸光晕+色条）</option>
               <option value="minimal">极简安静（仅文字与静态条）</option>
             </select>
+          </div>
+          </div>
+          <div class="drawer-tab-panel hidden" data-tab="brain" role="tabpanel">
+          <div class="drawer-row">
             <label for="cloudModeSelect">大脑模式：</label>
             <select id="cloudModeSelect">
               <option value="hybrid">本地+云端</option>
@@ -389,17 +405,14 @@
               </label>
             </div>
           </div>
-          <form class="member-add-form" id="homeLocationForm">
-            <input id="homeCityInput" type="text" placeholder="天气城市（如：上海 / 北京 / 深圳，仅本机保存）" maxlength="32" autocomplete="off" />
-            <button type="submit">保存城市</button>
-            <span class="meta-line" id="homeCityStatus">天气城市：未设置</span>
-          </form>
           <div class="drawer-row">
             <label class="mode-check">
               <input type="checkbox" id="autoStopVad" checked />
               说完自动发送
             </label>
           </div>
+          </div>
+          <div class="drawer-tab-panel hidden" data-tab="advanced" role="tabpanel">
           <!-- Cedric / 爸爸 专属高级配置入口（非 Cedric/爸爸角色完全隐藏） -->
           <div class="advanced-gate-bar hidden" id="advancedGateBar">
             <div class="advanced-gate-info">
@@ -599,6 +612,8 @@
               </form>
             </div>
           </div>
+          </div>
+          <div class="drawer-tab-panel hidden" data-tab="status" role="tabpanel">
           <form class="text-test-form" id="textForm">
             <input id="textInput" type="text" placeholder="静音测试：直接输入小朋友的话…" autocomplete="off" />
             <button type="submit">发送</button>
@@ -644,6 +659,7 @@
               <div class="meta-line"><strong>待家长确认的云端提议：</strong></div>
               <div class="history-list" id="proposalsList"></div>
             </div>
+          </div>
           </div>
         </section>
       </div>

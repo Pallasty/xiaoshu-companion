@@ -12,6 +12,13 @@
   --emotion-halo: rgba(227, 202, 255, 0.62);
   --emotion-accent: transparent;
   --sparkle-color: #f5b942;
+
+  /* 语义令牌（新组件只消费这些变量，主题只需覆盖令牌） */
+  --surface-inset: rgba(255, 255, 255, 0.72);
+  --border-subtle: rgba(43, 35, 66, 0.12);
+  --accent: var(--green);
+  --accent-soft: rgba(47, 158, 102, 0.16);
+  --accent-ink: #ffffff;
 }
 
 * {
@@ -2116,6 +2123,10 @@ body {
 
 /* --- Theme A: Storybook Forest (儿童 · 晨曦绘本森林) --- */
 body[data-theme="storybook"] {
+  --accent: #16a34a;
+  --accent-soft: rgba(22, 163, 74, 0.18);
+  --surface-inset: rgba(255, 255, 255, 0.86);
+  --border-subtle: rgba(27, 67, 50, 0.12);
   --bg-top: #fff7df;
   --bg-bottom: #e3f7ee;
   --ink: #1b4332;
@@ -2163,6 +2174,10 @@ body[data-theme="storybook"] .quick-photo-btn {
 
 /* --- Theme B: Soft Editorial Sanctuary (妈妈 · 莫兰迪丝绒沙龙) --- */
 body[data-theme="sanctuary"] {
+  --accent: #5c8a72;
+  --accent-soft: rgba(92, 138, 114, 0.18);
+  --surface-inset: rgba(250, 247, 242, 0.92);
+  --border-subtle: rgba(180, 168, 154, 0.30);
   --bg-top: #faf7f2;
   --bg-bottom: #eef2ee;
   --ink: #343d38;
@@ -2207,6 +2222,10 @@ body[data-theme="sanctuary"] .stage-meta {
 
 /* --- Theme C: Aurora Glass Command Deck (爸爸/工作台 · 极光磨砂中枢) --- */
 body[data-theme="aurora"] {
+  --accent: #34d399;
+  --accent-soft: rgba(52, 211, 153, 0.20);
+  --surface-inset: rgba(30, 41, 59, 0.88);
+  --border-subtle: rgba(148, 163, 184, 0.24);
   --bg-top: #0c1222;
   --bg-bottom: #111827;
   --ink: #f1f5f9;
@@ -2406,6 +2425,10 @@ body[data-theme="aurora"] .history-bar-btn {
 
 /* --- Theme D: Warm Tea High-Contrast (长辈/访客 · 温润茶韵大字版) --- */
 body[data-theme="warmtea"] {
+  --accent: #15803d;
+  --accent-soft: rgba(21, 128, 61, 0.18);
+  --surface-inset: #fffdf7;
+  --border-subtle: #d6cbb5;
   --bg-top: #fcf8ee;
   --bg-bottom: #f3ead6;
   --ink: #17231c;
@@ -2450,6 +2473,67 @@ body[data-theme="warmtea"] .stop-btn {
   min-height: 66px;
   font-size: 19px;
   background: #d97706;
+}
+
+/* ===== 家长抽屉分区（日常 / 大脑与语音 / 高级配置 / 状态与记录） ===== */
+.parent-drawer {
+  background: var(--card);
+  color: var(--ink);
+}
+.drawer-tabs {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  margin: -12px -14px 0;
+  padding: 10px 14px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--card);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.drawer-tabs::-webkit-scrollbar {
+  display: none;
+}
+.drawer-tab {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.drawer-tab:hover:not(.is-active) {
+  border-color: var(--accent);
+}
+.drawer-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  box-shadow: 0 6px 16px var(--accent-soft);
+}
+.drawer-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body[data-theme="aurora"] .drawer-tabs {
+  background: rgba(15, 23, 42, 0.96);
+  border-bottom-color: rgba(148, 163, 184, 0.22);
+}
+body[data-theme="aurora"] .drawer-tab {
+  background: rgba(30, 41, 59, 0.88);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.32);
+}
+body[data-theme="aurora"] .drawer-tab.is-active {
+  color: #052e16;
 }
 
 /* Per-member advanced policy scope & inline chat video preview/player */

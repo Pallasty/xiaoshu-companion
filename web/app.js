@@ -1899,6 +1899,7 @@
       if (metaLine) metaLine.textContent = "高级配置已超时自动重锁";
     }, Math.max(60, Number(ttlS || 900)) * 1000);
     if (advancedConfigPanel) advancedConfigPanel.classList.remove("hidden");
+    if (typeof activateDrawerTab === "function") activateDrawerTab("advanced");
     if (advancedLockNowBtn) advancedLockNowBtn.classList.remove("hidden");
     if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔓 已解锁高级配置";
     if (advancedUnlockStatusLine) {
@@ -2042,6 +2043,13 @@
     const isAdmin = isAdminMemberObj(active);
     if (advancedGateBar) {
       advancedGateBar.classList.toggle("hidden", !isAdmin);
+    }
+    const advancedTabBtn = document.getElementById("advancedTabBtn");
+    if (advancedTabBtn) {
+      advancedTabBtn.classList.toggle("hidden", !isAdmin);
+      if (!isAdmin && advancedTabBtn.classList.contains("is-active")) {
+        activateDrawerTab("daily");
+      }
     }
     if (!isAdmin) {
       lockAdvancedConfig(Boolean(advancedUnlockToken));
@@ -3189,6 +3197,25 @@
       const l1Tag = d.policies && d.policies.home_l1_enabled ? "L1已开" : "L0只读";
       gatewayLine.textContent = `家庭网关[${l1Tag}·L2硬拦截]：${haTag} · ${mqttTag}`;
     } catch (_) {}
+  }
+
+  // 家长抽屉分区切换（日常 / 大脑与语音 / 高级配置 / 状态与记录）
+  function activateDrawerTab(name) {
+    if (!parentDrawer) return;
+    parentDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
+      const on = btn.dataset.tab === name;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    parentDrawer.querySelectorAll(".drawer-tab-panel").forEach((panel) => {
+      panel.classList.toggle("hidden", panel.dataset.tab !== name);
+    });
+    parentDrawer.scrollTop = 0;
+  }
+  if (parentDrawer) {
+    parentDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
+      btn.addEventListener("click", () => activateDrawerTab(btn.dataset.tab));
+    });
   }
 
   parentToggle.addEventListener("click", () => {
