@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -863,6 +864,202 @@ class HostToolExecutor:
         }, "ok"
 
 
+_STRONG_SENTENCE_END = set("。！？!?\n")
+_SOFT_SENTENCE_END = set("，,；;：")
+
+
+class IncrementalReplyExtractor:
+    """Incrementally extract spoken reply sentences from streamed LLM tokens.
+
+    Safely handles:
+    - `<think>...</think>` reasoning spans (even split across arbitrary token chunks),
+    - JSON envelope responses `{"reply": "...", "emotion": "...", "card": ...}` (including escapes),
+    - Optional markdown ```json fences, and plain-text fallback replies.
+    """
+
+    def __init__(self) -> None:
+        self._think_buf = ""
+        self._in_think = False
+        self._mode = "init"  # "init" | "json_seek" | "json_reply" | "json_done" | "plain"
+        self._raw_prefix = ""
+        self._json_seek_buf = ""
+        self._escape = False
+        self._unicode_hex: list[str] | None = None
+        self._sentence_buf = ""
+        self._emitted_count = 0
+        self.emitted_text = ""
+
+    def _strip_think_stream(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._think_buf += chunk
+        out: list[str] = []
+        while self._think_buf:
+            if self._in_think:
+                end_idx = self._think_buf.find("</think>")
+                if end_idx != -1:
+                    self._think_buf = self._think_buf[end_idx + len("</think>") :]
+                    self._in_think = False
+                    continue
+                # Keep tail up to len("</think>") - 1 in case closing tag is split across chunks.
+                if len(self._think_buf) > 7:
+                    self._think_buf = self._think_buf[-7:]
+                break
+            start_idx = self._think_buf.find("<think>")
+            if start_idx != -1:
+                if start_idx > 0:
+                    out.append(self._think_buf[:start_idx])
+                self._think_buf = self._think_buf[start_idx + len("<think>") :]
+                self._in_think = True
+                continue
+            # Preserve potential partial "<think>" prefix at end of buffer.
+            keep = 0
+            for k in range(min(6, len(self._think_buf)), 0, -1):
+                if "<think>".startswith(self._think_buf[-k:]):
+                    keep = k
+                    break
+            if keep > 0:
+                emit_len = len(self._think_buf) - keep
+                if emit_len > 0:
+                    out.append(self._think_buf[:emit_len])
+                    self._think_buf = self._think_buf[emit_len:]
+                break
+            out.append(self._think_buf)
+            self._think_buf = ""
+        return "".join(out)
+
+    def _append_reply_chars(self, text: str, sentences: list[str]) -> None:
+        for ch in text:
+            self._sentence_buf += ch
+            stripped = self._sentence_buf.strip()
+            if not stripped:
+                continue
+            if ch in _STRONG_SENTENCE_END and len(stripped) >= 4:
+                self._emit_sentence(stripped, sentences)
+            elif ch in _SOFT_SENTENCE_END:
+                threshold = 16 if self._emitted_count == 0 else 36
+                if len(stripped) >= threshold:
+                    self._emit_sentence(stripped, sentences)
+
+    def _emit_sentence(self, text: str, sentences: list[str]) -> None:
+        cleaned = text.strip()
+        self._sentence_buf = ""
+        if not cleaned:
+            return
+        self._emitted_count += 1
+        self.emitted_text += cleaned
+        sentences.append(cleaned)
+
+    def _feed_json_reply_chars(self, text: str, sentences: list[str]) -> None:
+        decoded: list[str] = []
+        for ch in text:
+            if self._mode != "json_reply":
+                break
+            if self._unicode_hex is not None:
+                self._unicode_hex.append(ch)
+                if len(self._unicode_hex) == 4:
+                    hex_str = "".join(self._unicode_hex)
+                    self._unicode_hex = None
+                    try:
+                        decoded.append(chr(int(hex_str, 16)))
+                    except ValueError:
+                        decoded.append("\\u" + hex_str)
+                continue
+            if self._escape:
+                self._escape = False
+                if ch == "n":
+                    decoded.append("\n")
+                elif ch == "r":
+                    continue
+                elif ch == "t":
+                    decoded.append(" ")
+                elif ch == "u":
+                    self._unicode_hex = []
+                elif ch in ('"', "\\", "/"):
+                    decoded.append(ch)
+                else:
+                    decoded.append(ch)
+                continue
+            if ch == "\\":
+                self._escape = True
+                continue
+            if ch == '"':
+                self._mode = "json_done"
+                break
+            decoded.append(ch)
+        if decoded:
+            self._append_reply_chars("".join(decoded), sentences)
+
+    def feed(self, token: str) -> list[str]:
+        visible = self._strip_think_stream(token)
+        if not visible:
+            return []
+        sentences: list[str] = []
+
+        if self._mode == "init":
+            self._raw_prefix += visible
+            s = self._raw_prefix.lstrip()
+            if not s:
+                return []
+            if s.startswith("```"):
+                nl = s.find("\n")
+                if nl == -1:
+                    return []
+                s = s[nl + 1 :].lstrip()
+                if not s:
+                    return []
+            if s.startswith("{"):
+                self._mode = "json_seek"
+                self._json_seek_buf = s
+                visible = ""
+            elif len(s) >= 2 and not s.startswith("`"):
+                self._mode = "plain"
+                self._append_reply_chars(s, sentences)
+                return sentences
+            else:
+                return []
+
+        if self._mode == "json_seek":
+            if visible:
+                self._json_seek_buf += visible
+            m = re.search(r'"reply"\s*:\s*"', self._json_seek_buf)
+            if m:
+                rest = self._json_seek_buf[m.end() :]
+                self._json_seek_buf = ""
+                self._mode = "json_reply"
+                if rest:
+                    self._feed_json_reply_chars(rest, sentences)
+            return sentences
+
+        if self._mode == "json_reply":
+            self._feed_json_reply_chars(visible, sentences)
+            return sentences
+
+        if self._mode == "plain":
+            self._append_reply_chars(visible, sentences)
+            return sentences
+
+        return sentences
+
+    def flush(self) -> list[str]:
+        sentences: list[str] = []
+        if not self._in_think and self._think_buf:
+            tail = self._think_buf
+            self._think_buf = ""
+            if self._mode == "plain":
+                self._append_reply_chars(tail, sentences)
+            elif self._mode == "json_reply":
+                self._feed_json_reply_chars(tail, sentences)
+        if self._mode == "init" and self._raw_prefix.strip():
+            s = self._raw_prefix.strip()
+            if not s.startswith("{") and not s.startswith("```"):
+                self._append_reply_chars(s, sentences)
+        leftover = self._sentence_buf.strip()
+        if leftover:
+            self._emit_sentence(leftover, sentences)
+        return sentences
+
+
 async def run_openai_compatible_agent(
     *,
     api_url: str,
@@ -875,6 +1072,7 @@ async def run_openai_compatible_agent(
     tool_executor: HostToolExecutor | None = None,
     http_client: httpx.AsyncClient | None = None,
     extra_body: dict[str, Any] | None = None,
+    on_reply_sentence: Callable[[str], Awaitable[None]] | None = None,
 ) -> CloudAgentResult:
     """Run an OpenAI-compatible chat completion with optional host-side tool loop.
 
@@ -913,6 +1111,64 @@ async def run_openai_compatible_agent(
                 tool_executor.available_tools() if tool_executor is not None else CLOUD_AGENT_TOOLS
             )
             req_body["tool_choice"] = "auto"
+
+        # Stream final direct completion when caller wants early sentence-level TTS prefetch.
+        can_stream = bool(on_reply_sentence is not None and "tools" not in req_body and http_client is None)
+        if can_stream:
+            stream_body = dict(req_body)
+            stream_body["stream"] = True
+            extractor = IncrementalReplyExtractor()
+            chunks_raw: list[str] = []
+            stream_ok = False
+            try:
+                async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as sclient:
+                    async with sclient.stream("POST", api_url, headers=headers, json=stream_body) as sresp:
+                        ctype = (sresp.headers.get("content-type") or "").lower()
+                        if sresp.status_code == 200 and "event-stream" in ctype:
+                            stream_ok = True
+                            async for line in sresp.aiter_lines():
+                                if not line:
+                                    continue
+                                sline = line.strip()
+                                if not sline.startswith("data:"):
+                                    continue
+                                payload_str = sline[5:].strip()
+                                if payload_str == "[DONE]":
+                                    break
+                                try:
+                                    ev = json.loads(payload_str)
+                                except json.JSONDecodeError:
+                                    continue
+                                if isinstance(ev, dict) and ev.get("model"):
+                                    reported_model = str(ev["model"])
+                                ev_choices = ev.get("choices") or []
+                                if not ev_choices:
+                                    continue
+                                delta = ev_choices[0].get("delta") or {}
+                                piece = delta.get("content")
+                                if not piece:
+                                    continue
+                                piece_str = str(piece)
+                                chunks_raw.append(piece_str)
+                                for sent in extractor.feed(piece_str):
+                                    assert on_reply_sentence is not None
+                                    await on_reply_sentence(sent)
+                            for sent in extractor.flush():
+                                assert on_reply_sentence is not None
+                                await on_reply_sentence(sent)
+            except Exception as exc:
+                if chunks_raw:
+                    logger.warning("Streaming completion interrupted mid-reply (%s); using partial content", exc)
+                    stream_ok = True
+                else:
+                    logger.debug("Streaming completion unavailable (%s); falling back to non-streaming POST", exc)
+            if stream_ok:
+                return CloudAgentResult(
+                    raw_content="".join(chunks_raw).strip(),
+                    reported_model=reported_model,
+                    op_steps=steps,
+                    tool_fallback=tool_fallback,
+                )
 
         resp = await _post(req_body)
         if resp.status_code in (400, 422) and "tools" in req_body:

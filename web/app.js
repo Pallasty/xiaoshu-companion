@@ -2516,6 +2516,32 @@
           }
           break;
         }
+        case "assistant_delta": {
+          const deltaTurnId = msg.turn_id || activeTurnId;
+          if (deltaTurnId < activeTurnId) break;
+          activeTurnId = Math.max(activeTurnId, deltaTurnId);
+          const piece = String(msg.text || "");
+          if (!piece) break;
+          if (!currentReply || currentReply.turnId !== activeTurnId || !currentReply.isStreaming) {
+            currentReply = {
+              turnId: activeTurnId,
+              fullText: piece,
+              emotion: "happy",
+              chunksShown: [piece],
+              receivedAudio: false,
+              fallbackTimer: null,
+              isStreaming: true,
+            };
+          } else {
+            currentReply.fullText += piece;
+            currentReply.chunksShown.push(piece);
+          }
+          botBubble.textContent = currentReply.fullText;
+          liveTurnMeta.botText = currentReply.fullText;
+          liveTurnArchived = false;
+          scrollFeedToBottom(false);
+          break;
+        }
         case "assistant_text": {
           activeTurnId = Math.max(activeTurnId, msg.turn_id || 0);
           clearReplyFallbackTimer();
@@ -2526,10 +2552,17 @@
             chunksShown: [],
             receivedAudio: false,
             fallbackTimer: null,
+            isStreaming: false,
           };
           // Immediately show full reply text in the scrollable feed so pausing/interrupting voice NEVER loses text.
           if (currentReply.fullText) {
             botBubble.textContent = currentReply.fullText;
+            if (msg.vision_lens_badge) {
+              const lensDiv = document.createElement("div");
+              lensDiv.className = "vision-lens-badge";
+              lensDiv.textContent = `🔍 佩戴：${msg.vision_lens_badge}`;
+              botBubble.appendChild(lensDiv);
+            }
             if (msg.exec_audit) {
               const auditDiv = document.createElement("div");
               auditDiv.className = "exec-audit-badge";
@@ -3218,6 +3251,67 @@
     });
   }
 
+  const VISION_SCENE_LABELS = {
+    homework_ocr: "📝 作业与算式",
+    chart_table: "📊 图表与数据",
+    two_frame_delta: "🎞️ 双帧变化对比",
+    ui_verify: "🖥️ 界面断言核验",
+    general_scene: "🌈 常规空间画面",
+  };
+
+  async function refreshVisionLensStats() {
+    const grid = document.getElementById("visionLensGrid");
+    if (!grid) return;
+    try {
+      const resp = await fetch("/api/vision/lenses", { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const policy = data.active_policy || {};
+      const stats = Array.isArray(data.stats) ? data.stats : [];
+      const statsByKey = new Map();
+      stats.forEach((row) => {
+        statsByKey.set(`${row.scene_type}::${row.lens_combo}`, row);
+      });
+      grid.innerHTML = "";
+      Object.entries(VISION_SCENE_LABELS).forEach(([sceneKey, sceneTitle]) => {
+        const entry = policy[sceneKey] || {};
+        const item = document.createElement("div");
+        item.className = "vision-rsi-item";
+        const scDiv = document.createElement("div");
+        scDiv.className = "rsi-scene";
+        scDiv.textContent = sceneTitle;
+        const badgeDiv = document.createElement("div");
+        badgeDiv.className = "rsi-badge";
+        badgeDiv.textContent = entry.badge || "👁️ 原配裸眼";
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "rsi-meta";
+        const st = statsByKey.get(`${sceneKey}::${entry.combo_key || ""}`);
+        const srcText = entry.source === "rsi_evidence" ? "RSI 客观胜出" : "默认先验";
+        if (st && (st.success_count + st.fail_count) > 0) {
+          const total = st.success_count + st.fail_count;
+          const pct = Math.round((st.success_count / total) * 100);
+          const avgS = ((st.avg_elapsed_ms || 0) / 1000).toFixed(1);
+          metaDiv.textContent = `${srcText} · 客观 ${pct}% (${st.success_count}/${total}) · ${avgS}s`;
+        } else {
+          metaDiv.textContent = `${srcText} · 积累客观反馈后自动优化`;
+        }
+        item.appendChild(scDiv);
+        item.appendChild(badgeDiv);
+        item.appendChild(metaDiv);
+        grid.appendChild(item);
+      });
+    } catch (_) {
+      grid.innerHTML = '<span class="meta-line">暂时无法读取视觉眼镜统计。</span>';
+    }
+  }
+
+  const visionLensRefreshBtn = document.getElementById("visionLensRefreshBtn");
+  if (visionLensRefreshBtn) {
+    visionLensRefreshBtn.addEventListener("click", () => {
+      refreshVisionLensStats();
+    });
+  }
+
   parentToggle.addEventListener("click", () => {
     parentDrawer.classList.toggle("hidden");
     if (!parentDrawer.classList.contains("hidden")) {
@@ -3226,6 +3320,7 @@
       refreshHouseholdStatus();
       refreshProposals();
       refreshVoiceprintStatus();
+      refreshVisionLensStats();
       renderParentWorkspacePanel();
     }
   });

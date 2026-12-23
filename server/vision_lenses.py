@@ -57,6 +57,7 @@ SCENE_CANDIDATE_COMBOS: dict[str, tuple[tuple[str, ...], ...]] = {
 _OCR_LOCK = threading.Lock()
 _OCR_ENGINE: Any = None
 _OCR_UNAVAILABLE = False
+OCR_MAX_LONG_EDGE = 1024
 
 
 @dataclass(frozen=True)
@@ -185,11 +186,42 @@ def _get_ocr_engine() -> Any:
             return None
 
 
+def warmup_vision_lenses_sync() -> bool:
+    """Eagerly initialize RapidOCR ONNX session with a tiny dry-run frame so first real frame has 0 cold-start."""
+    engine = _get_ocr_engine()
+    if engine is None:
+        return False
+    try:
+        import numpy as np
+
+        dummy = np.full((64, 128, 3), 255, dtype=np.uint8)
+        engine(dummy)
+        return True
+    except Exception as exc:
+        logger.debug("Vision lenses warmup dry-run skipped: %s", exc)
+        return False
+
+
 def _decode_pil_rgb(frame: VisionFrame) -> Any:
     from PIL import Image
 
     raw = base64.b64decode(frame.b64)
     return Image.open(io.BytesIO(raw)).convert("RGB")
+
+
+def _resize_for_ocr(img: Any, max_long_edge: int = OCR_MAX_LONG_EDGE) -> Any:
+    """Downscale oversized camera frames proportionally to keep CPU OCR crisp and ~2-3x faster."""
+    w, h = img.size
+    long_edge = max(w, h)
+    if long_edge <= max_long_edge or long_edge <= 0:
+        return img
+    from PIL import Image
+
+    scale = max_long_edge / float(long_edge)
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BILINEAR)
+    return img.resize((nw, nh), resample)
 
 
 def _grid_position_label(cx_norm: float, cy_norm: float) -> str:
@@ -211,7 +243,7 @@ def _run_ocr_lens(frames: list[VisionFrame]) -> tuple[str, int]:
     total_lines = 0
     for idx, frame in enumerate(frames[:2], start=1):
         try:
-            img = _decode_pil_rgb(frame)
+            img = _resize_for_ocr(_decode_pil_rgb(frame))
             w, h = img.size
             arr = np.asarray(img)
             result, _ = engine(arr)

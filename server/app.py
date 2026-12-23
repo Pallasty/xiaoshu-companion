@@ -58,6 +58,7 @@ from .vision_lenses import (
     classify_vision_scene,
     format_lens_badge,
     lens_combo_key,
+    warmup_vision_lenses_sync,
 )
 from .weather import geocode_city, home_location_configured
 
@@ -340,8 +341,13 @@ class CompanionRuntime:
             self.advanced_tokens.pop(tok, None)
 
     async def warmup(self) -> None:
-        logger.info("Warming up local ASR, speaker ID, and Kokoro Mandarin TTS...")
-        await asyncio.gather(self.asr.warmup(), self.tts.warmup(), self.speaker_id.warmup())
+        logger.info("Warming up local ASR, speaker ID, Kokoro Mandarin TTS, and CPU vision lenses...")
+        await asyncio.gather(
+            self.asr.warmup(),
+            self.tts.warmup(),
+            self.speaker_id.warmup(),
+            asyncio.to_thread(warmup_vision_lenses_sync),
+        )
         ab_status = await self.ab.get_status()
         fast_ok = await self.router.check_fast_llm_health()
         logger.info(
@@ -1786,6 +1792,149 @@ async def _stream_tts_reply(
             next_task.cancel()
 
 
+class _StreamingTtsPipeline:
+    """Prefetch-and-stream TTS chunks sentence-by-sentence while local LLM tokens are still arriving."""
+
+    def __init__(
+        self,
+        ws: WebSocket,
+        session: SessionRecord,
+        turn_id: int,
+        *,
+        emotion: str = "happy",
+    ) -> None:
+        self.ws = ws
+        self.session = session
+        self.turn_id = turn_id
+        self.emotion = emotion
+        self.ready_to_send = asyncio.Event()
+        self._queue: asyncio.Queue[tuple[str, asyncio.Task[tuple[bytes, int]]] | None] = asyncio.Queue()
+        self._worker: asyncio.Task[None] | None = None
+        self._speaking_announced = False
+        self.enqueued_count = 0
+        self.sent_chunks = 0
+        self.enqueued_texts: list[str] = []
+        member_adv_tts = _effective_member_advanced_policy(
+            session.member_id,
+            session.member_name,
+            session.member_role,
+        )["resolved_tts_engine_mode"]
+        self._member_adv_tts = member_adv_tts
+
+    def _start_worker(self) -> None:
+        if self._worker is None:
+            self._worker = asyncio.create_task(self._drain())
+
+    async def enqueue_sentence(self, sentence: str) -> None:
+        if self.session.turn_seq != self.turn_id:
+            return
+        chunks = split_sentences_for_tts(sentence)
+        if not chunks:
+            return
+        self._start_worker()
+        for chunk in chunks:
+            if self.session.turn_seq != self.turn_id:
+                return
+            chosen_engine = _resolve_tts_engine_for_turn(self._member_adv_tts, chunk)
+            if chosen_engine == "kokoro":
+                synth_task = asyncio.create_task(
+                    RUNTIME.tts.synthesize(chunk, voice=self.session.voice, speed=self.session.tts_speed)
+                )
+            else:
+                synth_task = asyncio.create_task(
+                    RUNTIME.tts.synthesize(
+                        chunk,
+                        voice=self.session.voice,
+                        speed=self.session.tts_speed,
+                        engine=chosen_engine,
+                    )
+                )
+            self.enqueued_count += 1
+            self.enqueued_texts.append(chunk)
+            await self._queue.put((chunk, synth_task))
+
+    async def _drain(self) -> None:
+        await self.ready_to_send.wait()
+        seq = 0
+        while True:
+            item = await self._queue.get()
+            if item is None:
+                break
+            chunk, synth_task = item
+            if self.session.turn_seq != self.turn_id:
+                if not synth_task.done():
+                    synth_task.cancel()
+                continue
+            try:
+                wav_bytes, tts_ms = await synth_task
+                RUNTIME.meter.tts_samples_ms.append(tts_ms)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming TTS prefetch failed for %r: %s", chunk, exc)
+                continue
+            if self.session.turn_seq != self.turn_id:
+                continue
+            if not self._speaking_announced:
+                self.session.state = "speaking"
+                await _send_json(
+                    self.ws,
+                    {"type": "state", "state": "speaking", "emotion": self.emotion, "turn_id": self.turn_id},
+                )
+                self._speaking_announced = True
+            await _send_json(
+                self.ws,
+                {
+                    "type": "assistant_delta",
+                    "turn_id": self.turn_id,
+                    "seq": seq,
+                    "text": chunk,
+                },
+            )
+            chosen_engine = _resolve_tts_engine_for_turn(self._member_adv_tts, chunk)
+            await _send_json(
+                self.ws,
+                {
+                    "type": "audio_chunk",
+                    "turn_id": self.turn_id,
+                    "seq": seq,
+                    "total": max(seq + 1, self.enqueued_count),
+                    "text": chunk,
+                    "emotion": self.emotion,
+                    "tts_engine": chosen_engine,
+                    "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                    "elapsed_ms": tts_ms,
+                },
+            )
+            seq += 1
+            self.sent_chunks += 1
+
+    async def finish(self) -> None:
+        self.ready_to_send.set()
+        if self._worker is None:
+            return
+        await self._queue.put(None)
+        try:
+            await self._worker
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Streaming TTS worker exited: %s", exc)
+
+    def cancel(self) -> None:
+        if self._worker is not None and not self._worker.done():
+            self._worker.cancel()
+        while not self._queue.empty():
+            try:
+                item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if item is not None:
+                _, task = item
+                if not task.done():
+                    task.cancel()
+
+
 _THINKING_STAGE_LABELS: dict[str, str] = {
     "hearing": "🎧 正在认真听清你说的话…",
     "routing": "🌱 小树正在动脑筋想一想…",
@@ -2402,6 +2551,10 @@ async def _handle_turn(
             session.member_role,
         )
 
+        stream_tts: _StreamingTtsPipeline | None = (
+            _StreamingTtsPipeline(ws, session, turn_id) if plan.backend == "local_qwen4" else None
+        )
+
         def _spawn_slow_task() -> asyncio.Task[RouteDecision]:
             return asyncio.create_task(
                 RUNTIME.router.slow_reason(
@@ -2413,6 +2566,7 @@ async def _handle_turn(
                     allow_cloud_fallback=plan.allow_cloud_fallback,
                     tool_executor=tool_executor,
                     cli_params=effective_cli_params,
+                    on_reply_sentence=stream_tts.enqueue_sentence if stream_tts is not None else None,
                 )
             )
 
@@ -2465,6 +2619,8 @@ async def _handle_turn(
                     },
                 )
                 await _stream_tts_reply(ws, session, turn_id, bridge_text, "thinking")
+            if stream_tts is not None:
+                stream_tts.ready_to_send.set()
             if session.turn_seq != turn_id:
                 if prefetch_task is not None and not prefetch_task.done():
                     prefetch_task.cancel()
@@ -2528,15 +2684,16 @@ async def _handle_turn(
             if session.turn_seq != turn_id:
                 return
 
-            await _send_json(
-                ws,
-                _build_thinking_state_payload(
-                    turn_id,
-                    stage="organizing",
-                    emotion=deep_decision.emotion or "happy",
-                    backend=deep_decision.source,
-                ),
-            )
+            if stream_tts is None or stream_tts.enqueued_count == 0:
+                await _send_json(
+                    ws,
+                    _build_thinking_state_payload(
+                        turn_id,
+                        stage="organizing",
+                        emotion=deep_decision.emotion or "happy",
+                        backend=deep_decision.source,
+                    ),
+                )
 
             deep_card = (
                 _merge_card_with_cn_links(
@@ -2583,7 +2740,10 @@ async def _handle_turn(
                     "turn_id": turn_id,
                 },
             )
-            await _stream_tts_reply(ws, session, turn_id, deep_decision.reply, deep_decision.emotion)
+            if stream_tts is not None and stream_tts.enqueued_count > 0:
+                await stream_tts.finish()
+            else:
+                await _stream_tts_reply(ws, session, turn_id, deep_decision.reply, deep_decision.emotion)
             if session.turn_seq != turn_id:
                 return
             _append_history(session, child_text, deep_decision.reply)
@@ -2669,6 +2829,8 @@ async def _handle_turn(
                 {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
             )
         finally:
+            if stream_tts is not None:
+                stream_tts.cancel()
             if prefetch_task is not None and not prefetch_task.done():
                 prefetch_task.cancel()
             if slow_task is not None and not slow_task.done():

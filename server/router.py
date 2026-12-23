@@ -818,6 +818,7 @@ class CognitiveRouter:
         allow_cloud_fallback: bool = True,
         tool_executor: HostToolExecutor | None = None,
         cli_params: dict[str, Any] | None = None,
+        on_reply_sentence: Any = None,
     ) -> RouteDecision:
         selected = normalize_cloud_backend(backend or SETTINGS.cloud_backend)
         if selected == "kilo_autofree":
@@ -827,7 +828,12 @@ class CognitiveRouter:
         if selected == "cursor_cli":
             return await self._slow_reason_cursor_cli(session_id, turn, reason, cli_params=cli_params)
         if selected == "local_qwen4":
-            decision = await self._slow_reason_local_qwen4(turn, reason, tool_executor=tool_executor)
+            decision = await self._slow_reason_local_qwen4(
+                turn,
+                reason,
+                tool_executor=tool_executor,
+                on_reply_sentence=on_reply_sentence,
+            )
             if decision.source == "fallback" and allow_cloud_fallback and Path(SETTINGS.codex_bin).exists():
                 logger.info("Local Qwen4 unavailable (%s); falling back to codex_exec", decision.cloud_reason)
                 return await self._slow_reason_codex_exec(
@@ -1176,6 +1182,7 @@ class CognitiveRouter:
         reason: str,
         *,
         tool_executor: HostToolExecutor | None = None,
+        on_reply_sentence: Any = None,
     ) -> RouteDecision:
         """Local Qwen4 deep tier on loopback (no key, no internet)."""
         t0 = time.perf_counter()
@@ -1239,6 +1246,7 @@ class CognitiveRouter:
                 max_steps=turn.max_lookup_steps,
                 tool_executor=tool_executor,
                 extra_body=extra_body,
+                on_reply_sentence=on_reply_sentence,
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             parsed = parse_cloud_decision(

@@ -140,3 +140,54 @@ def test_household_store_records_and_aggregates_vision_lens_stats(tmp_path: Path
     assert row["fail_count"] == 1
     assert row["total_elapsed_ms"] == 15000
     assert abs(row["avg_elapsed_ms"] - 5000.0) < 1e-6
+
+
+def test_incremental_reply_extractor_strips_split_think_and_parses_json_reply() -> None:
+    from server.cloud_agent import IncrementalReplyExtractor
+
+    ex = IncrementalReplyExtractor()
+    chunks = [
+        "<thi",
+        "nk>秘密思考过程不应该被朗读出来。</thi",
+        'nk>```json\n{"emotion": "happy", "re',
+        'ply": "哇，这是一道有趣的算术题！',
+        '第二题应该是 34，不是 44 哦。\\n我们再核对一遍吧！", "card": {"title": "批改"}}```',
+    ]
+    emitted: list[str] = []
+    for c in chunks:
+        emitted.extend(ex.feed(c))
+    emitted.extend(ex.flush())
+
+    joined = "".join(emitted)
+    assert "秘密思考" not in joined
+    assert "emotion" not in joined
+    assert "批改" not in joined
+    assert len(emitted) >= 2
+    assert "这是一道有趣的算术题！" in emitted[0]
+    assert "34" in joined and "再核对一遍" in joined
+
+
+def test_incremental_reply_extractor_handles_plain_text_and_unicode_escape() -> None:
+    from server.cloud_agent import IncrementalReplyExtractor
+
+    ex_plain = IncrementalReplyExtractor()
+    out = ex_plain.feed("你好呀！小树正在陪你学习呢。") + ex_plain.flush()
+    assert "".join(out) == "你好呀！小树正在陪你学习呢。"
+
+    ex_uni = IncrementalReplyExtractor()
+    out_u = ex_uni.feed('{"reply": "\\u5c0f\\u6811\\u4f60\\u597d\\uff01"}') + ex_uni.flush()
+    assert "".join(out_u) == "小树你好！"
+
+
+def test_ocr_resize_caps_oversized_frame_and_warmup_succeeds() -> None:
+    from PIL import Image
+    from server.vision_lenses import OCR_MAX_LONG_EDGE, _resize_for_ocr, warmup_vision_lenses_sync
+
+    big = Image.new("RGB", (2400, 1600), (255, 255, 255))
+    resized = _resize_for_ocr(big)
+    assert max(resized.size) == OCR_MAX_LONG_EDGE
+    assert resized.size == (1024, 683)
+
+    small = Image.new("RGB", (640, 420), (255, 255, 255))
+    assert _resize_for_ocr(small).size == (640, 420)
+    assert warmup_vision_lenses_sync() is True
