@@ -43,7 +43,9 @@
           </form>
         </dialog>
         <span class="route-badge hidden" id="routeBadge">本地快答</span>
-        <button class="icon-btn" id="parentToggle" type="button" title="家长/测试面板" aria-label="家长与设置面板">⚙️</button>
+        <button class="icon-btn" id="parentToggle" type="button" title="家长/设置面板" aria-label="家长与设置面板">
+          <svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        </button>
       </div>
     </header>
     <div class="vp-toast hidden" id="vpToast" role="status" aria-live="polite"></div>
@@ -199,11 +201,15 @@
         </section>
 
         <section class="parent-drawer hidden" id="parentDrawer">
+          <div class="drawer-sheet-header">
+            <span class="drawer-sheet-title">控制与偏好</span>
+            <button class="mini-btn drawer-close-btn" id="parentDrawerCloseBtn" type="button" aria-label="收起设置面板">收起</button>
+          </div>
           <nav class="drawer-tabs" role="tablist" aria-label="家长设置分区">
-            <button class="drawer-tab is-active" type="button" role="tab" data-tab="daily" aria-selected="true">🏠 日常</button>
-            <button class="drawer-tab" type="button" role="tab" data-tab="brain" aria-selected="false">🧠 大脑与语音</button>
-            <button class="drawer-tab hidden" type="button" role="tab" data-tab="advanced" aria-selected="false" id="advancedTabBtn">🔐 高级配置</button>
-            <button class="drawer-tab" type="button" role="tab" data-tab="status" aria-selected="false">📊 状态与记录</button>
+            <button class="drawer-tab is-active" type="button" role="tab" data-tab="daily" aria-selected="true">日常</button>
+            <button class="drawer-tab" type="button" role="tab" data-tab="brain" aria-selected="false">大脑</button>
+            <button class="drawer-tab hidden" type="button" role="tab" data-tab="advanced" aria-selected="false" id="advancedTabBtn">高级</button>
+            <button class="drawer-tab" type="button" role="tab" data-tab="status" aria-selected="false">状态</button>
           </nav>
           <div class="drawer-tab-panel" data-tab="daily" role="tabpanel">
           <div class="drawer-row">
@@ -754,24 +760,26 @@
       <input id="quickPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
       <input id="quickAlbumInput" type="file" accept="image/*" class="hidden" />
       <button class="talk-btn" id="talkBtn" type="button">
-        <span class="btn-icon" id="talkIcon">🎤</span>
+        <span class="btn-icon" id="talkIcon"><svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></span>
         <span class="btn-text" id="talkText">点击说话</span>
       </button>
       <button class="hold-talk-btn" id="holdTalkBtn" type="button">
-        <span class="btn-icon" id="holdTalkIcon">🎙️</span>
+        <span class="btn-icon" id="holdTalkIcon"><svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></span>
         <span class="btn-text" id="holdTalkText">按住说话，松开发送</span>
       </button>
-      <button class="kb-toggle-btn" id="keyboardToggleBtn" type="button" title="切换到键盘打字输入" aria-label="键盘输入">⌨️</button>
+      <button class="kb-toggle-btn" id="keyboardToggleBtn" type="button" title="切换到键盘打字输入" aria-label="键盘输入">
+        <svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8"/></svg>
+      </button>
       <button class="quick-photo-btn" id="quickPhotoBtn" type="button" title="拍照或选图发给小树看">
-        <span class="btn-icon">📸</span>
-        <span class="btn-text" id="quickPhotoText">一键拍图问</span>
+        <span class="btn-icon"><svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
+        <span class="btn-text" id="quickPhotoText">拍图问</span>
       </button>
       <button class="vision-btn" id="visionToggleBtn" type="button" title="按需开启镜头给小树看图">
-        <span class="btn-icon">📷</span>
+        <span class="btn-icon"><svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
         <span class="btn-text">看一看</span>
       </button>
       <button class="stop-btn" id="stopBtn" type="button">
-        <span class="btn-icon">🛑</span>
+        <span class="btn-icon"><svg class="ui-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></span>
         <span class="btn-text">停止</span>
       </button>
     </footer>

@@ -3033,11 +3033,12 @@
     }
 
     talkBtn.classList.add("recording");
-    talkIcon.textContent = "🟢";
+    const recSvg = '<svg class="ui-svg-icon is-recording" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>';
+    talkIcon.innerHTML = recSvg;
     talkText.textContent = "说完点我发送";
     if (holdTalkBtn) {
       holdTalkBtn.classList.add("recording");
-      if (holdTalkIcon) holdTalkIcon.textContent = "🟠";
+      if (holdTalkIcon) holdTalkIcon.innerHTML = recSvg;
       if (holdTalkText) holdTalkText.textContent = "正在听… 松开发送";
     }
     setVisualState("listening", "curious");
@@ -3083,11 +3084,12 @@
     stopPartialAsrLoop();
     vuFill.style.width = "0%";
     talkBtn.classList.remove("recording");
-    talkIcon.textContent = "🎤";
+    const micSvg = '<svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>';
+    talkIcon.innerHTML = micSvg;
     talkText.textContent = currentUiProfile === "child_easy" ? "按一下说话" : "点击说话";
     if (holdTalkBtn) {
       holdTalkBtn.classList.remove("recording");
-      if (holdTalkIcon) holdTalkIcon.textContent = "🎙️";
+      if (holdTalkIcon) holdTalkIcon.innerHTML = micSvg;
       if (holdTalkText) holdTalkText.textContent = "按住说话，松开发送";
     }
 
@@ -3444,6 +3446,17 @@
   if (parentDrawer) {
     parentDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
       btn.addEventListener("click", () => activateDrawerTab(btn.dataset.tab));
+    });
+    const closeBtn = document.getElementById("parentDrawerCloseBtn");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => parentDrawer.classList.add("hidden"));
+    }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !parentDrawer.classList.contains("hidden")) {
+        if (!advancedUnlockModal || advancedUnlockModal.classList.contains("hidden")) {
+          parentDrawer.classList.add("hidden");
+        }
+      }
     });
   }
 

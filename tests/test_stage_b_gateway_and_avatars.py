@@ -24,7 +24,10 @@ from server.router import RouteDecision, TurnInput
 
 def test_all_nine_xidengpu_avatars_have_assets_and_api_exposure():
     web_dir = Path(__file__).resolve().parent.parent / "web"
-    expected_ids = {"dengdou", "paotuan", "feiya", "mianer", "lurong", "taoqiu", "linglian", "helv", "yesui"}
+    expected_ids = {
+        "dengdou", "paotuan", "feiya", "mianer", "lurong", "taoqiu", "linglian", "helv", "yesui",
+        "yuya", "xinghe", "chayun", "yunshu",
+    }
     assert {a.avatar_id for a in AVATAR_CATALOG} == expected_ids
 
     for spec in AVATAR_CATALOG:
