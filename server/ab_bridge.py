@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from .config import SETTINGS
+from .memory_policy import RECALL_TOPIC
 
 logger = logging.getLogger("xiaoshu.ab_bridge")
 
@@ -287,7 +288,7 @@ class AgentBridgeAdapter:
         """Filter by scope before LIMIT. A miss must not turn into a recent-history feed."""
         terms = [text]
         # One narrow follow-up term for conversational Chinese.
-        topic = re.search(r"三角龙|恐龙|太空|天文|睡前故事|围棋|编程|钢琴|数学|英语|绘画", text)
+        topic = RECALL_TOPIC.search(text)
         if topic and topic.group() != text:
             terms.append(topic.group())
         slots = ",".join("?" for _ in scopes)

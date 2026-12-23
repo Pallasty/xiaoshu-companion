@@ -29,6 +29,7 @@ def test_scope_before_relevance_and_no_padding(tmp_path: Path) -> None:
         for key, scope, content in [
             ("old", scopes[0], "星图 anchorword 喜欢三角龙"),
             ("shared", "family:shared", "家庭公用显微镜"),
+            ("science", scopes[0], "我喜欢科学"),
             ("forbidden", "family:parent", "anchorword 三角龙"),
             ("sibling", "family:member:bob", "anchorword 三角龙"),
             *((f"n{i}", scopes[0], f"other{i}") for i in range(7)),
@@ -38,14 +39,14 @@ def test_scope_before_relevance_and_no_padding(tmp_path: Path) -> None:
             conn.execute("UPDATE memories SET updated_at=1 WHERE key='old'")
         for q, expected in [("anchorword", ["old"]), ("三角龙", ["old"]),
                             ("能讲讲三角龙吗", ["old"]), ("显微镜", ["shared"]),
-                            ("找不到这个主题", []), ("", [])]:
+                            ("能讲讲科学吗", ["science"]), ("找不到这个主题", []), ("", [])]:
             hits = await ab.search_family_memories(query=q, allowed_scopes=scopes)
             assert [hit.key for hit in hits] == expected
         assert ab.memory_ready()
 
     asyncio.run(scenario())
     dest = tmp_path / "private/state.db"
-    assert migrate(db, dest, Path(ab.cli_bin)) == 11
+    assert migrate(db, dest, Path(ab.cli_bin)) == 12
     assert rows(db) == rows(dest)
     with pytest.raises(ValueError):
         migrate(db, dest, Path(ab.cli_bin))
@@ -84,6 +85,9 @@ def test_expiry_and_custom_mode(tmp_path: Path) -> None:
     assert store.retention_days == 30
     assert store.set_member_ai_prefs("child", {"memory_mode": "history_only"})
     assert store.resolve_member("child").effective_ai_prefs()["memory_mode"] == "history_only"
+    store.set_member_ai_prefs("child", {"memory_mode": "typo"})
+    assert store.resolve_member("child").effective_ai_prefs()["memory_mode"] == "history_only"
+    assert not durable_fact("记住我喜欢围棋", "child", "typo")
     now = 2_000_000_000
     for days in (29, 31):
         store.record_turn(member_id="child", session_id="s", device_name="p", user_text="test",

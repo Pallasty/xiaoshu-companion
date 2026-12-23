@@ -15,7 +15,7 @@ from .cn_search import (
     VALID_ALL_RESOURCE_SITES,
     VALID_CN_RESOURCE_SITES,
 )
-from .memory_policy import memory_mode
+from .memory_policy import MEMORY_MODES, memory_mode
 from .parent_workspace import normalize_policy_paths
 
 VALID_ROLES = ("child", "parent", "guest")
@@ -656,8 +656,9 @@ class HouseholdStore:
             return None
         cur = member.effective_ai_prefs()
         merged = dict(cur)
+        if patch.get("memory_mode") in MEMORY_MODES:
+            merged["memory_mode"] = patch["memory_mode"]
         for key in (
-            "memory_mode",
             "max_record_s",
             "max_input_chars",
             "reasoning_depth",
