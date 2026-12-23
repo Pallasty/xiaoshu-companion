@@ -27,6 +27,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .rust_media import RUST_MEDIA
 from .vision import MAX_FRAMES_PER_TURN, VisionFrame
 
 logger = logging.getLogger("xiaoshu.vision_lenses")
@@ -388,6 +389,14 @@ def _find_dense_detail_crop_box(rgb: Any) -> tuple[int, int, int, int, str]:
     import numpy as np
 
     h, w = rgb.shape[:2]
+    if RUST_MEDIA.active:
+        native = RUST_MEDIA.find_dense_crop_box(rgb, grad_threshold=18.0)
+        if native is not None:
+            x0, y0, x1, y1, _ = native
+            cx = (x0 + x1) / (2.0 * max(w, 1))
+            cy = (y0 + y1) / (2.0 * max(h, 1))
+            return x0, y0, x1, y1, _grid_position_label(cx, cy)
+
     gray = rgb.mean(axis=2)
     # Gradient energy highlights tiny text / dense UI tables while ignoring blank background.
     gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
@@ -435,18 +444,25 @@ def _run_crop_zoom_lens(frames: list[VisionFrame]) -> tuple[list[VisionFrame], s
             w, h = img1.size
             if img2.size != (w, h):
                 img2 = img2.resize((w, h), resample)
-            a1 = np.asarray(img1, dtype=np.int16)
-            a2 = np.asarray(img2, dtype=np.int16)
-            changed = np.abs(a1 - a2).mean(axis=2) > 22.0
-            ys, xs = np.where(changed)
-            if xs.size < 20:
-                return list(frames), "", ()
-            pad_x = max(24, int(round((xs.max() - xs.min()) * 0.25)))
-            pad_y = max(20, int(round((ys.max() - ys.min()) * 0.25)))
-            x0 = max(0, int(xs.min()) - pad_x)
-            y0 = max(0, int(ys.min()) - pad_y)
-            x1 = min(w, int(xs.max()) + pad_x)
-            y1 = min(h, int(ys.max()) + pad_y)
+            a1_u8 = np.asarray(img1, dtype=np.uint8)
+            a2_u8 = np.asarray(img2, dtype=np.uint8)
+            if RUST_MEDIA.active:
+                ndiff = RUST_MEDIA.two_frame_diff_grid(a1_u8, a2_u8, threshold=22.0)
+                if ndiff is None or ndiff.changed_pixels < 20:
+                    return list(frames), "", ()
+                raw_x0, raw_y0, raw_x1, raw_y1 = ndiff.bbox
+            else:
+                changed = np.abs(a1_u8.astype(np.int16) - a2_u8.astype(np.int16)).mean(axis=2) > 22.0
+                ys, xs = np.where(changed)
+                if xs.size < 20:
+                    return list(frames), "", ()
+                raw_x0, raw_y0, raw_x1, raw_y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+            pad_x = max(24, int(round((raw_x1 - raw_x0) * 0.25)))
+            pad_y = max(20, int(round((raw_y1 - raw_y0) * 0.25)))
+            x0 = max(0, raw_x0 - pad_x)
+            y0 = max(0, raw_y0 - pad_y)
+            x1 = min(w, raw_x1 + pad_x)
+            y1 = min(h, raw_y1 + pad_y)
             # Keep crop bounded so 2x zoom stays crisp and compact.
             c1 = img1.crop((x0, y0, x1, y1))
             c2 = img2.crop((x0, y0, x1, y1))
@@ -544,6 +560,26 @@ def compute_two_frame_diff_stats(frame1: VisionFrame, frame2: VisionFrame) -> tu
 
         img1 = _decode_pil_rgb(frame1).resize((240, 160))
         img2 = _decode_pil_rgb(frame2).resize((240, 160))
+        row_names = ("上", "中", "下")
+        col_names = ("左", "中", "右")
+        if RUST_MEDIA.active:
+            ndiff = RUST_MEDIA.two_frame_diff_grid(
+                np.asarray(img1, dtype=np.uint8),
+                np.asarray(img2, dtype=np.uint8),
+                threshold=22.0,
+            )
+            if ndiff is not None:
+                if ndiff.overall_pct < 0.35:
+                    return ndiff.overall_pct, ()
+                hotspots: list[tuple[float, str]] = []
+                for idx, pct in enumerate(ndiff.grid_pct):
+                    if pct >= 4.0:
+                        r, c = divmod(idx, 3)
+                        label = "正中" if (r == 1 and c == 1) else f"{col_names[c]}{row_names[r]}"
+                        hotspots.append((pct, label))
+                hotspots.sort(reverse=True)
+                return ndiff.overall_pct, tuple(f"{lbl}({pct:.0f}%)" for pct, lbl in hotspots[:4])
+
         a1 = np.asarray(img1, dtype=np.int16)
         a2 = np.asarray(img2, dtype=np.int16)
         diff = np.abs(a1 - a2).mean(axis=2)
@@ -552,9 +588,7 @@ def compute_two_frame_diff_stats(frame1: VisionFrame, frame2: VisionFrame) -> tu
         if overall_pct < 0.35:
             return overall_pct, ()
 
-        hotspots: list[tuple[float, str]] = []
-        row_names = ("上", "中", "下")
-        col_names = ("左", "中", "右")
+        hotspots = []
         gh, gw = changed.shape
         for r in range(3):
             y0, y1 = (r * gh) // 3, ((r + 1) * gh) // 3

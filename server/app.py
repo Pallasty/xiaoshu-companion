@@ -60,6 +60,7 @@ from .skill_catalog import SkillCoach, directory
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
+from .rust_media import RUST_MEDIA
 from .vision import VisionFrame, parse_ws_images
 from .vision_lenses import (
     ALL_VISION_SCENES,
@@ -877,7 +878,14 @@ async def get_vision_lenses_status():
             "badge": format_lens_badge(combo),
             "source": src,
         }
-    return JSONResponse({"ok": True, "active_policy": active, "stats": stats})
+    return JSONResponse(
+        {
+            "ok": True,
+            "active_policy": active,
+            "stats": stats,
+            "native_accel": RUST_MEDIA.status_dict(),
+        }
+    )
 
 
 @app.post("/api/embodied/verify-frames")

@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import SETTINGS
+from .rust_media import RUST_MEDIA
 
 logger = logging.getLogger("xiaoshu.asr")
 
@@ -37,6 +38,10 @@ def normalize_audio_samples(samples: np.ndarray, target_peak: float = 0.72) -> n
     """Remove DC offset and gently boost quiet far-field mic recordings without amplifying silence."""
     if samples.size == 0:
         return samples
+    if RUST_MEDIA.active:
+        res = RUST_MEDIA.normalize_and_vad_f32(samples, target_peak=target_peak, sample_rate=16000)
+        if res is not None:
+            return res[0]
     centered = samples.astype(np.float32) - float(np.mean(samples))
     peak = float(np.max(np.abs(centered)))
     if peak < 0.008:
@@ -48,12 +53,16 @@ def normalize_audio_samples(samples: np.ndarray, target_peak: float = 0.72) -> n
 
 
 def decode_audio_to_16k_float32(audio_bytes: bytes, mime_type: str = "audio/wav") -> tuple[np.ndarray, float]:
-    """Decode WAV (fast path) or browser audio (webm/ogg/mp4 via ffmpeg) to 16kHz mono float32."""
+    """Decode WAV (Rust native fast path for any PCM/float rate & channels) or browser containers via ffmpeg."""
     if not audio_bytes:
         return np.zeros(0, dtype=np.float32), 0.0
 
-    # Fast path: uncompressed PCM WAV generated directly by our WebAudio client.
+    # Fast path: uncompressed WAV (any sample rate 8k-96kHz, 8/16/24/32-bit PCM or float32, any channels).
     if audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        if RUST_MEDIA.active:
+            decoded = RUST_MEDIA.decode_wav_to_16k_f32(audio_bytes, target_rate=16000)
+            if decoded is not None:
+                return decoded
         try:
             with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
                 channels = wf.getnchannels()

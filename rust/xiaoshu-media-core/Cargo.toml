@@ -1,0 +1,15 @@
+[package]
+name = "xiaoshu-media-core"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust native audio & vision preprocessing core for Xiaoshu Companion (C-ABI + rlib ready for agent-bridge workspace)"
+
+[lib]
+name = "xiaoshu_media_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
