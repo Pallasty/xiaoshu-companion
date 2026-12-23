@@ -60,6 +60,9 @@ from .skill_catalog import SkillCoach, directory
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .bitemporal_memory import BitemporalFamilyMemory
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
+from .turn_detector import build_turn_detector
+from .story_director_bridge import FamilyCastRegistry, StoryDirectorBridge
+from .creative_studio_bridge import CreativeStudioBridge
 from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
@@ -289,6 +292,11 @@ class CompanionRuntime:
         self.skill_contracts = SkillContractStore(self.store.db_path)
         self.skill_anti_patterns = AntiPatternRegistry(self.store.db_path)
         self.bitemporal = BitemporalFamilyMemory(self.store.db_path)
+        self.turn_detector_model, self.turn_detector_status = build_turn_detector()
+        self.story_director = StoryDirectorBridge(
+            family_cast=FamilyCastRegistry(SETTINGS.runtime_dir / "story_cast.json"),
+        )
+        self.creative_studio = CreativeStudioBridge(SETTINGS.runtime_dir / "creative_workspace")
         self.controls = ParentControls()
         vp_saved = self.store.get_setting("voiceprint_enabled", "").strip().lower()
         if vp_saved in ("1", "true", "yes"):
@@ -676,7 +684,67 @@ async def home_gateway_action(payload: dict[str, Any] = Body(...)):
 def household_skills() -> dict[str, Any]:
     return {"catalog": directory(RUNTIME.ab), "member": RUNTIME.store.skill_summary(),
             "public": RUNTIME.store.skill_summary("public"),
-            "pedagogy": RUNTIME.store.pedagogy_summary()}
+            "pedagogy": RUNTIME.store.pedagogy_summary(),
+            "turn_detector": RUNTIME.turn_detector_status}
+
+
+@app.post("/api/household/story/direct")
+async def direct_household_story(payload: dict[str, Any] = Body(...)) -> JSONResponse:
+    """Read-only multi-character picture-book story director (graceful fallback when story-reader is absent)."""
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text is required"}, status_code=400)
+    title = str(payload.get("title") or "").strip()
+    book_id = str(payload.get("book_id") or "").strip()
+    plan = await asyncio.to_thread(
+        RUNTIME.story_director.direct_story,
+        text,
+        title=title or "家庭绘本",
+        book_id=book_id,
+    )
+    return JSONResponse({
+        "ok": True,
+        "title": plan.title,
+        "degraded": plan.degraded,
+        "note": plan.note,
+        "segments": [
+            {
+                "index": seg.index,
+                "kind": seg.kind,
+                "speaker": seg.speaker,
+                "text": seg.text,
+                "voice_id": seg.voice_id,
+                "voice_source": seg.voice_source,
+                "speed": seg.speed,
+                "pause_ms": seg.pause_ms,
+            }
+            for seg in plan.segments
+        ],
+    })
+
+
+@app.post("/api/household/creative/execute")
+async def execute_household_creative(payload: dict[str, Any] = Body(...)) -> JSONResponse:
+    """Whitelisted offline child creative studio action (PhotoCraft loopback or Pillow fallback)."""
+    action = str(payload.get("action") or "").strip()
+    if not action:
+        return JSONResponse({"ok": False, "error": "action is required"}, status_code=400)
+    kwargs = {k: v for k, v in payload.items() if k != "action"}
+    try:
+        res = await asyncio.to_thread(RUNTIME.creative_studio.execute, action, **kwargs)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse(
+        {
+            "ok": res.ok,
+            "action": res.action,
+            "backend": res.backend,
+            "degraded": res.degraded,
+            "output_path": res.output_path,
+            "detail": res.detail,
+        },
+        status_code=200 if res.ok else 400,
+    )
 
 
 @app.get("/api/household/members/{member_id}/growth_timeline")
