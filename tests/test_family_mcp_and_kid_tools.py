@@ -58,6 +58,12 @@ def test_isolated_codex_home_mounts_only_xiaoshu_family_mcp(tmp_path: Path) -> N
     cfg = (iso / "config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.xiaoshu_family]" in cfg
     assert "server.family_mcp" in cfg
+    import tomllib
+
+    keys = tomllib.loads(cfg)["mcp_servers"]["xiaoshu_family"]["env_vars"]
+    assert {"XIAOSHU_AB_DB", "XIAOSHU_HOUSEHOLD_DB", "XIAOSHU_MCP_MEMBER_ID",
+            "XIAOSHU_MCP_MEMBER_ROLE"} <= set(keys)
+    assert "AGENT_BRIDGE_DB" not in keys and "OPENAI_API_KEY" not in keys
     assert "agent-bridge" not in cfg
 
 

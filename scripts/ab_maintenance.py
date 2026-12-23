@@ -80,6 +80,20 @@ def main() -> None:
                     line for line in body.splitlines()[:6] if line != "Environment=") + "\n":
                 raise FileExistsError(dest)
         pending[dest] = body
+    family = db.parent / "family/state.db"
+    if not family.is_file() or family.is_symlink() or family.stat().st_uid != os.getuid():
+        raise ValueError("Migrate to the private family partition before enabling the service")
+    service = home / ".config/systemd/user/xiaoshu-companion.service.d/70-ab-family.conf"
+    policy = (
+        "[Service]\nUMask=0077\n"
+        "Environment=XIAOSHU_AB_DB=%h/.agent-bridge-secure/data/agent-bridge/family/state.db\n"
+        "ExecStartPre=/usr/bin/test -s %h/.agent-bridge-secure/data/agent-bridge/family/state.db\n"
+        "ExecStartPre=/usr/bin/test -O %h/.agent-bridge-secure/data/agent-bridge/family/state.db\n"
+    )
+    if not service.exists():
+        pending[service] = policy
+    elif service.read_text() != policy:
+        raise FileExistsError(service)
     wrapper = home / ".agent-bridge-secure/maintenance/replay_local.py"
     if args.install:
         wrapper.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

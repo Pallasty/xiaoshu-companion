@@ -29,7 +29,10 @@ def check() -> dict[str, bool]:
     core = home / ".agent-bridge-secure/data/agent-bridge/state.db"
     family = core.parent / "family/state.db"
     daemon = Path("/proc") / prop("agent-bridge-daemon", "MainPID") / "fd"
+    pid = prop("xiaoshu-companion", "MainPID")
+    settings = (Path("/proc") / pid / "environ").read_bytes().split(b"\0")
     result = {
+        "family_binding": f"XIAOSHU_AB_DB={family}".encode() in settings,
         "daemon_core": any(fd.resolve() == core for fd in daemon.iterdir()),
         "private_files": all(p.stat().st_uid == os.getuid() and not p.stat().st_mode & 0o077
                              for p in (core, family, family.parent, core.parent)),

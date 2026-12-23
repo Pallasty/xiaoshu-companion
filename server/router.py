@@ -609,6 +609,8 @@ def prepare_isolated_codex_home(
                 f'command = "{py_bin}"',
                 'args = ["-m", "server.family_mcp"]',
                 f'cwd = "{repo_root}"',
+                'env_vars = ["XIAOSHU_AB_DB", "XIAOSHU_HOUSEHOLD_DB", "XIAOSHU_MCP_MEMBER_ID", '
+                '"XIAOSHU_MCP_MEMBER_ROLE", "XIAOSHU_MCP_SESSION_ID", "XIAOSHU_MCP_MAX_CALLS"]',
             ]
         )
     minimal_cfg = "\n".join(lines) + "\n"
@@ -917,6 +919,9 @@ class CognitiveRouter:
         # or ~/.claude/skills (saves ~80% input tokens per turn and prevents personal skill leakage).
         child_env["HOME"] = str(isolated_home)
         child_env["CODEX_HOME"] = str(isolated_home)
+        # Resolve database paths before HOME changes for the isolated family tool.
+        child_env["XIAOSHU_AB_DB"] = SETTINGS.ab_db_path
+        child_env["XIAOSHU_HOUSEHOLD_DB"] = str(SETTINGS.household_db_path)
         child_env["XIAOSHU_MCP_MEMBER_ID"] = turn.member_id
         child_env["XIAOSHU_MCP_MEMBER_ROLE"] = turn.member_role
         child_env["XIAOSHU_MCP_SESSION_ID"] = session_id

@@ -11,14 +11,16 @@
 [局域网主节点 (FastAPI + Xeon CPU + MI50 Vulkan)]
    ├── VAD + 本地 ASR (faster-whisper small int8, CPU)
    ├── 儿童安全护栏 & 急停拦截 (确定性规则)
-   ├── 本地快模型 & 路由 (MI50 Vulkan llama-server, Qwen2.5-3B)
-   │     ├── route=local  -> 直接回答 (<2s)
-   │     └── route=cloud  -> 立即播过渡语 + 异步 `codex exec` 深度推理
-   ├── 本地中文 TTS (Kokoro v1.0 ONNX + misaki ZHG2P, CPU)
-   └── Agent-Bridge 桥接 (127.0.0.1:7878 身份与记忆)
+   ├── 默认 Qwen4 直连本地 18082，按成员权限及预算选择深度后端
+   ├── Kokoro 与可选 OmniVoice（18083）
+   └── AB 身份与健康（7878）及独立家庭记忆分区（agent-cli --db）
 ```
 
+[家庭记忆治理、离线回放与验收](docs/AB_MEMORY_GOVERNANCE.md)
+
 ## 快速启动
+
+已由 systemd 托管时使用 `systemctl --user status xiaoshu-{qwen4,omnivoice,companion}` 检查服务，避免重复占用 8443。以下脚本供手动部署参考。
 
 ```bash
 ./scripts/start_all.sh
@@ -33,9 +35,9 @@
 ./scripts/stop_all.sh
 ```
 
-## 阶段规划
+## 原始阶段规划
 
-- **阶段 1（当前）**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。
+- **阶段 1**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。
 - **阶段 2**：按需前置/环境抽帧 + 本地 VLM 理解 + 屏幕可视化图文/步骤卡片 + 家长隐私开关。
 - **阶段 3**：四轮载具独立安全控制域（高层意图、低速上限、本地避障、断联/口令硬急停）。
 
