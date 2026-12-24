@@ -284,16 +284,21 @@ class LocalAsrEngine:
         async with self._lock:
             await asyncio.to_thread(self._warmup_sync)
 
-    def _transcribe_sync(self, audio_bytes: bytes, mime_type: str) -> TranscriptResult:
+    def _transcribe_sync(self, audio_bytes: bytes, mime_type: str, *, preview: bool = False) -> TranscriptResult:
         t0 = time.perf_counter()
         samples, duration_s = decode_audio_to_16k_float32(audio_bytes, mime_type)
         if duration_s < 0.2 or float(np.max(np.abs(samples))) < 0.004:
-            default_eng = "qwen3_asr" if self._use_qwen3_http() else (self._active_engine or self.backend)
+            default_eng = (
+                "sensevoice"
+                if preview
+                else ("qwen3_asr" if self._use_qwen3_http() else (self._active_engine or self.backend))
+            )
             return TranscriptResult(text="", language="zh", duration_s=duration_s, elapsed_ms=0, engine=default_eng)
 
         norm_samples = normalize_audio_samples(samples)
 
-        if self._use_qwen3_http():
+        # Live captions stay on CPU SenseVoice so WX3200 remains free for the final utterance.
+        if self._use_qwen3_http() and not preview:
             now = time.monotonic()
             if duration_s > self.qwen3_asr_max_duration_s:
                 logger.info(
@@ -349,5 +354,15 @@ class LocalAsrEngine:
             engine="whisper",
         )
 
-    async def transcribe(self, audio_bytes: bytes, mime_type: str = "audio/wav") -> TranscriptResult:
-        return await asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type)
+    async def transcribe(
+        self,
+        audio_bytes: bytes,
+        mime_type: str = "audio/wav",
+        *,
+        preview: bool = False,
+    ) -> TranscriptResult:
+        return await asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type, preview=preview)
+
+    async def transcribe_preview(self, audio_bytes: bytes, mime_type: str = "audio/wav") -> TranscriptResult:
+        """CPU-only live caption path used by audio_partial while the child is still speaking."""
+        return await self.transcribe(audio_bytes, mime_type=mime_type, preview=True)

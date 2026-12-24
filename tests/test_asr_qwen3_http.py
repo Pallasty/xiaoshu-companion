@@ -128,3 +128,23 @@ def test_qwen3_http_duration_guard_routes_long_audio_to_cpu() -> None:
     assert res.engine == "sensevoice"
     assert res.text == "超长录音走CPU"
     assert http_mock.call_count == 0
+
+
+def test_preview_stays_on_sensevoice_and_never_hits_qwen3_http() -> None:
+    eng = LocalAsrEngine(backend="qwen3_http", qwen3_asr_url="http://127.0.0.1:18084/v1/audio/transcriptions")
+    fake_sv = _FakeSenseVoice("预览字幕")
+    eng._sensevoice = fake_sv
+    eng._active_engine = "sensevoice"
+    wav = _make_sine_wav(1.2)
+
+    http_mock = MagicMock(return_value=_FakeHttpResp({"text": "不该走这里", "language": "zh"}))
+    with patch("server.asr.urllib.request.urlopen", http_mock):
+        preview = eng._transcribe_sync(wav, "audio/wav", preview=True)
+        final = eng._transcribe_sync(wav, "audio/wav")
+
+    assert preview.engine == "sensevoice"
+    assert preview.text == "预览字幕"
+    assert fake_sv.calls == 1
+    assert final.engine == "qwen3_asr"
+    assert final.text == "不该走这里"
+    assert http_mock.call_count == 1

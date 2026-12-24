@@ -3809,7 +3809,7 @@ async def companion_ws(ws: WebSocket):
                     continue
                 try:
                     partial_bytes = base64.b64decode(b64)
-                    tr = await RUNTIME.asr.transcribe(partial_bytes, mime_type=mime)
+                    tr = await RUNTIME.asr.transcribe_preview(partial_bytes, mime_type=mime)
                     if tr.text.strip():
                         await _send_json(
                             ws,
