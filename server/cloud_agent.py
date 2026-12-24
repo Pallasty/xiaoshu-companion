@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -29,13 +30,15 @@ import httpx
 from .ab_bridge import FAMILY_SHARED_SCOPE, AgentBridgeAdapter, allowed_scopes_for
 from .cn_search import search_cn_knowledge_and_videos
 from .config import SETTINGS
+from .freehand_auth import resolve_freehand_auth
 from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, memory_scope_for_member, sanitize_agent_policy
 from .parent_workspace import parent_fs_read, parent_fs_write, query_node_tasks
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
-VALID_CLOUD_BACKENDS = ("auto", "local_qwen4", "codex_exec", "cursor_cli", "kilo_autofree", "grok_http")
+DESKTOP_CLI_BACKENDS = ("codex_exec", "freehand_cli", "cursor_cli")
+VALID_CLOUD_BACKENDS = ("auto", "local_qwen4", *DESKTOP_CLI_BACKENDS, "kilo_autofree", "grok_http")
 DEFAULT_CODEX_MODELS: tuple[str, ...] = (
     "gpt-6.3-astra",
     "gpt-6.2-astra",
@@ -87,6 +90,8 @@ def normalize_cloud_backend(raw: str | None) -> str:
         return "grok_http"
     if val in ("qwen4", "local", "local-qwen4"):
         return "local_qwen4"
+    if val in ("freehand", "freehand-cli", "freehand_exec"):
+        return "freehand_cli"
     if val in ("cursor", "cursor-agent", "cursor_agent", "cursor-cli"):
         return "cursor_cli"
     if val in VALID_CLOUD_BACKENDS:
@@ -139,8 +144,39 @@ def allowed_github_repos(raw: str | None = None) -> set[str]:
     return repos
 
 
-def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, dict[str, Any]]:
+def normalize_freehand_params(params: dict[str, Any]) -> dict[str, Any]:
+    """Validate partial updates from the UI and persisted CLI settings."""
+    result: dict[str, Any] = {}
+    model = params.get("freehand_model")
+    if isinstance(model, str) and _CODEX_MODEL_SLUG_RE.fullmatch(model.strip()):
+        result["freehand_model"] = model.strip()
+    effort = params.get("freehand_effort")
+    if effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        result["freehand_effort"] = effort
+    if "freehand_timeout_s" in params:
+        try:
+            result["freehand_timeout_s"] = max(15, min(180, int(params["freehand_timeout_s"])))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return result
+
+
+def freehand_params(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "freehand_model": "auto", "freehand_effort": "low", "freehand_timeout_s": 60,
+        **normalize_freehand_params(vars(SETTINGS)),
+        **normalize_freehand_params(overrides or {}),
+    }
+
+
+def describe_cloud_backends(
+    active_codex_model: str | None = None, cli_params: dict[str, Any] | None = None,
+    *, public: bool = False,
+) -> dict[str, dict[str, Any]]:
     """Return non-secret status metadata for all selectable deep/cloud backends."""
+    fh = freehand_params(cli_params)
+    freehand_auth = resolve_freehand_auth(SETTINGS.runtime_dir)
+    freehand_installed = bool(shutil.which(SETTINGS.freehand_bin))
     codex_ok = Path(SETTINGS.codex_bin).exists()
     cursor_bin_ok = Path(SETTINGS.cursor_cli_bin).exists()
     cursor_key_ok = has_secret_env(SETTINGS.cursor_cli_api_key_env)
@@ -176,6 +212,17 @@ def describe_cloud_backends(active_codex_model: str | None = None) -> dict[str, 
             "reasoning_effort": SETTINGS.codex_reasoning_effort,
             "isolated_home": str(SETTINGS.codex_isolated_home),
             "note": "支持 GPT 全系列（含 gpt-6.3-astra / gpt-6.2-sol），已隔离 HOME 与全局 skills",
+        },
+        "freehand_cli": {
+            "id": "freehand_cli",
+            "label": "Freehand CLI（无头文本问答）",
+            "ready": freehand_installed and freehand_auth is not None,
+            "installed": freehand_installed,
+            **({} if public else {"auth_source": freehand_auth.source if freehand_auth else "missing"}),
+            "model": fh["freehand_model"],
+            "reasoning_effort": fh["freehand_effort"],
+            "timeout_s": fh["freehand_timeout_s"],
+            "note": "freehand -p - · 优先复用本机 Freehand 凭据，不挂载桌面 MCP",
         },
         "cursor_cli": {
             "id": "cursor_cli",

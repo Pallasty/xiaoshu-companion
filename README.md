@@ -1,6 +1,6 @@
 # Xiaoshu Companion (小树具身移动交互节点)
 
-面向 7–12 岁儿童的局域网实时具身交互系统：手机/平板作为移动感知与投影节点，局域网主机负责本地快速语音推理与路由，必要时按需调用云端深度推理（当前通过 `codex exec`），并复用 Agent-Bridge 的身份与记忆能力。
+面向 7–12 岁儿童的局域网实时具身交互系统：手机/平板作为移动感知与投影节点，局域网主机负责本地快速语音推理与路由，必要时按需调用云端深度推理（可选 `codex exec`、`freehand -p -` 等），并复用 Agent-Bridge 的身份与记忆能力。
 
 成员辨认、家长授权和撤销步骤见[本机成员辨认](docs/LOCAL_IDENTITY.md)。
 
@@ -36,6 +36,24 @@
 ```bash
 ./scripts/stop_all.sh
 ```
+
+## 可选后端：Freehand CLI（无头文本问答）
+
+1. 确认小树服务账户能执行 `freehand --version`（已核对 0.1.5）。默认路径是 `~/.local/bin/freehand`，也可用 `XIAOSHU_FREEHAND_BIN` 指定可执行文件。
+2. **已有本机登录时无需重新配置。** 每次调用按以下顺序选择凭据，只选一次，不会在请求失败后换账号重试：
+
+   - 服务运行用户的 `$FREEHAND_HOME`（默认 `~/.freehand`）：优先 ChatGPT 订阅登录，其次是 `freehand login openai` 保存的 `OPENAI_API_KEY`。
+   - 旧版小树专用的 `${XIAOSHU_RUNTIME_DIR}/freehand` 登录。
+   - 服务进程的 `OPENAI_API_KEY` 环境变量。
+
+   仅在以上凭据都不可用时，面板才会提示以服务运行用户执行 `freehand login`（ChatGPT）或 `freehand login openai`（API 密钥），完成后刷新页面。服务用户和终端用户不同时，先确认服务账户及其 `FREEHAND_HOME`，不要将令牌粘贴到聊天框或复制凭据文件。检测只确认本地凭据状态，不联网验证额度或有效期。
+
+   本机登录使用 Freehand Python 入口（uv/pip 的绝对解释器路径），只将原生 `auth.Store` 指向登录目录，以复用同一刷新锁和原子写入；不复制 `auth.json`，不导入个人配置、网关、MCP、技能或会话。每轮使用临时 `HOME` 和 `FREEHAND_HOME`，退出时清理。本后端只使用默认 OpenAI Responses 通道，已保存的 API 密钥调用可能按量计费。
+3. 加载新版服务后，解锁家长高级配置，在深度后端或成员策略中选择 **Freehand CLI**，也可在重答时单次指定。需开启混合模式且成员有电脑端 Agent 权限；离线、预算、访客和本地隐私限制仍生效。自动路由不会主动选用 Freehand。要设为服务启动默认值，用 `XIAOSHU_CLOUD_BACKEND=freehand_cli`。
+
+模型、思考强度和单轮超时可在面板独立保存，初始值分别为 `XIAOSHU_FREEHAND_MODEL=auto`（不传 `--model`）、`XIAOSHU_FREEHAND_EFFORT=low`、`XIAOSHU_FREEHAND_TIMEOUT=60`（秒，15–180）。
+
+每轮以 `freehand -p -` 从标准输入读取本轮问题（问题本身会送至外部模型，不应输入隐私），不附带历史、姓名、长期记忆、语气备注、路由摘要或游戏状态，不预取外部链接。只解析标准输出中的最终小树 JSON 答复。不会续接个人会话、上传相机图片、挂载 MCP 或继承 Codex/Cursor 的工作区权限。Freehand 本身没有只读沙箱；本接入用独立工作目录、受限 PATH 和 `pre_bash` 拒绝钩子阻止命令执行，并非操作系统级沙箱。
 
 ## 原始阶段规划
 

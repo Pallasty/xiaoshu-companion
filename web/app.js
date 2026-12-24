@@ -54,6 +54,9 @@
   const codexEffortSelect = document.getElementById("codexEffortSelect");
   const codexTimeoutSelect = document.getElementById("codexTimeoutSelect");
   const codexEphemeralCheck = document.getElementById("codexEphemeralCheck");
+  const freehandModelInput = document.getElementById("freehandModelInput");
+  const freehandEffortSelect = document.getElementById("freehandEffortSelect");
+  const freehandTimeoutInput = document.getElementById("freehandTimeoutInput");
   const cursorModelSelect = document.getElementById("cursorModelSelect");
   const cursorModeSelect = document.getElementById("cursorModeSelect");
   const cursorTimeoutSelect = document.getElementById("cursorTimeoutSelect");
@@ -298,9 +301,26 @@
   portraitDialog.addEventListener("close", () => { stopPortrait(); portraitResult.textContent = ""; });
   document.addEventListener("visibilitychange", () => { if (document.hidden) portraitDialog.close(); });
 
+  const draftDialog = document.getElementById("memoryDraftDialog");
+  const draftText = document.getElementById("memoryDraftText");
+  let draftTimer, draftGrant = "", draftMember = "";
+  function closeDraft(confirm = false) {
+    clearTimeout(draftTimer);
+    if (draftGrant && draftGrant === personalKey && draftMember === activeMemberId) {
+      sendJson({type: "confirm_memory_draft", confirm, member_id: draftMember, history_token: draftGrant});
+    }
+    draftGrant = draftMember = draftText.textContent = "";
+    draftDialog.close();
+  }
+  document.getElementById("memoryDraftSave").onclick = () => closeDraft(true);
+  document.getElementById("memoryDraftSkip").onclick = () => closeDraft();
+  draftDialog.addEventListener("cancel", () => closeDraft());
+  document.addEventListener("visibilitychange", () => { if (document.hidden && draftDialog.open) closeDraft(); });
+
   function clearPersonalAccess() {
     clearTimeout(personalTimer);
     personalKey = "";
+    closeDraft();
     stopIdentity();
     idDialog.close();
     personalDialog.close();
@@ -824,6 +844,7 @@
     ["", "自动模型"],
     ["local_qwen4", "本地 Qwen4"],
     ["codex_exec", "Codex/GPT"],
+    ["freehand_cli", "Freehand CLI"],
     ["cursor_cli", "Cursor CLI"],
     ["kilo_autofree", "Kilo Free"],
     ["grok_http", "Grok"],
@@ -1948,6 +1969,9 @@
     if (codexEffortSelect && c.codex_reasoning_effort) codexEffortSelect.value = c.codex_reasoning_effort;
     if (codexTimeoutSelect && c.codex_timeout_s) codexTimeoutSelect.value = String(c.codex_timeout_s);
     if (codexEphemeralCheck && typeof c.codex_ephemeral === "boolean") codexEphemeralCheck.checked = c.codex_ephemeral;
+    if (freehandModelInput && c.freehand_model) freehandModelInput.value = c.freehand_model;
+    if (freehandEffortSelect && c.freehand_effort) freehandEffortSelect.value = c.freehand_effort;
+    if (freehandTimeoutInput && c.freehand_timeout_s) freehandTimeoutInput.value = String(c.freehand_timeout_s);
     if (cursorModelSelect && c.cursor_cli_model) cursorModelSelect.value = c.cursor_cli_model;
     if (cursorModeSelect && c.cursor_cli_mode) cursorModeSelect.value = c.cursor_cli_mode;
     if (cursorTimeoutSelect && c.cursor_cli_timeout_s) cursorTimeoutSelect.value = String(c.cursor_cli_timeout_s);
@@ -2850,6 +2874,9 @@
             portraitResult.textContent = msg.text;
           }
           break;
+        case "memory_draft_result":
+          if (personalKey) metaLine.textContent = msg.text;
+          break;
         case "personal_access": {
           if (!msg.enabled) {
             lockAdvancedConfig(true);
@@ -2858,6 +2885,13 @@
           clearPersonalAccess();
           if (msg.enabled && msg.history_token && msg.member_id === activeMemberId) {
             personalKey = msg.history_token;
+            if (msg.memory_draft && msg.draft_ms > 0 && !document.hidden) {
+              draftGrant = personalKey;
+              draftMember = activeMemberId;
+              draftText.textContent = `${getActiveMemberObj()?.display_name || activeMemberId}：${msg.memory_draft}`;
+              draftDialog.showModal();
+              draftTimer = setTimeout(() => closeDraft(), msg.draft_ms);
+            }
             portraitOpen.hidden = false;
             personalLock.textContent = "🔓";
             personalLock.title = "结束个人对话";
@@ -2888,6 +2922,16 @@
           });
           if (msg.tts_speed) currentTtsSpeed = msg.tts_speed;
           syncCodexModelOptions(msg.cloud_backends, msg.controls && msg.controls.codex_model);
+          const freehandHint = document.getElementById("freehandSetupHint");
+          const freehand = msg.cloud_backends?.freehand_cli;
+          if (freehandHint && freehand) {
+            freehandHint.hidden = freehand.ready;
+            freehandHint.textContent = !freehand.installed
+              ? "未找到 Freehand，请检查服务端的 XIAOSHU_FREEHAND_BIN。"
+              : !freehand.ready
+                ? "未检测到凭据。请在电脑端用服务账号运行 freehand login（ChatGPT）或 freehand login openai（API 密钥），完成后刷新页面。"
+                : "";
+          }
           applyControls(msg.controls);
           // The server binds its default member before our hello restores this Pad's stored member,
           // so keep the stored member id here; hello's member_updated / member_prefs syncs prefs next.
@@ -4417,6 +4461,20 @@
       triggerQuestionTurn(val);
     });
   }
+
+  // Freehand settings are independent of Codex/Cursor desktop permissions.
+  [freehandModelInput, freehandEffortSelect, freehandTimeoutInput].forEach((el) => {
+    if (!el) return;
+    el.addEventListener("change", () => {
+      sendJson({
+        type: "set_controls",
+        advanced_token: advancedUnlockToken,
+        freehand_model: freehandModelInput.value.trim() || "auto",
+        freehand_effort: freehandEffortSelect.value,
+        freehand_timeout_s: Number(freehandTimeoutInput.value || 60),
+      });
+    });
+  });
 
   // Codex Exec / Cursor CLI runtime parameter switches
   function sendCliParamControls() {

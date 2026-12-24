@@ -15,6 +15,8 @@ _TEST_ROOT = Path(tempfile.mkdtemp(prefix="xiaoshu_pytest_isolated_"))
 os.environ["XIAOSHU_HOUSEHOLD_DB"] = str(_TEST_ROOT / "household.db")
 os.environ["XIAOSHU_AB_DB"] = str(_TEST_ROOT / "ab_state.db")
 os.environ["XIAOSHU_RUNTIME_DIR"] = str(_TEST_ROOT / "runtime")
+os.environ["FREEHAND_HOME"] = str(_TEST_ROOT / "freehand")
+os.environ.pop("OPENAI_API_KEY", None)
 
 
 import pytest

@@ -40,7 +40,7 @@ class Settings:
     fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "edgeinstant")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
-    # Deep reasoning (5 selectable modes: auto | local_qwen4 | codex_exec | kilo_autofree | grok_http)
+    # Selectable deep reasoning backends
     # Tiered default: L0 EdgeIn-2B (policy router + fast) -> L1 local_qwen4 -> L2 gpt-6.2-sol -> L3 gpt-6.3-astra
     cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "auto")
     codex_bin: str = os.environ.get("XIAOSHU_CODEX_BIN", "/home/pallasting/.npm-global/bin/codex")
@@ -80,6 +80,11 @@ class Settings:
         os.environ.get("XIAOSHU_CLOUD_HTTP_MODEL", "grok-3-mini"),
     )
     grok_api_key_env: str = os.environ.get("XIAOSHU_GROK_API_KEY_ENV", "XAI_API_KEY")
+    # Freehand headless text backend (OpenAI Responses, no desktop tool access)
+    freehand_bin: str = os.environ.get("XIAOSHU_FREEHAND_BIN", str(Path.home() / ".local/bin/freehand"))
+    freehand_model: str = os.environ.get("XIAOSHU_FREEHAND_MODEL", "auto")
+    freehand_effort: str = os.environ.get("XIAOSHU_FREEHAND_EFFORT", "low")
+    freehand_timeout_s: int = int(os.environ.get("XIAOSHU_FREEHAND_TIMEOUT", "60"))
     # Cursor CLI headless read-only backend (`cursor-agent -p --mode ask`)
     cursor_cli_bin: str = os.environ.get(
         "XIAOSHU_CURSOR_CLI_BIN", "/home/pallasting/.local/bin/cursor-agent"

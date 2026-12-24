@@ -32,16 +32,19 @@ from .ab_bridge import (
 from .asr import LocalAsrEngine
 from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
 from .cloud_agent import (
+    DESKTOP_CLI_BACKENDS,
     VALID_CLOUD_BACKENDS,
     HostToolExecutor,
     describe_cloud_backends,
+    freehand_params,
+    normalize_freehand_params,
     list_available_codex_models,
     normalize_cloud_backend,
     normalize_codex_model,
     record_and_sync_op_logs,
 )
 from .cn_search import filter_card_links, search_cn_knowledge_and_videos
-from .memory_policy import needs_context, recall_subject, withdrawal
+from .memory_policy import durable_fact, needs_context, recall_subject, withdrawal
 from .learning import nominate, private_cue, suggest
 from .evidence_bridge import observe_preference_evidence, skill_is_applicable
 from .skill_catalog import SkillCoach, directory, identify_skill
@@ -51,7 +54,7 @@ from .methods import MethodCoach
 from .personal import personal_answer
 from .identity import MAX_AGE, VAULT_ERRORS, Decision, FaceVault, Observation, decide
 from .portrait import Portrait, extract_vectors
-from .verified import Answer, PublicCoach, Resource, identify, mixed_help
+from .verified import LESSONS, Answer, PublicCoach, Resource, identify, mixed_help
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
@@ -135,7 +138,7 @@ class ParentControls:
     """Parent-configurable runtime policy (inspired by opensky + freefall consent)."""
 
     cloud_mode: str = "hybrid"  # "hybrid" (MI50 + cloud) | "offline" (local MI50 only)
-    cloud_backend: str = normalize_cloud_backend(SETTINGS.cloud_backend)  # "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http"
+    cloud_backend: str = normalize_cloud_backend(SETTINGS.cloud_backend)
     codex_model: str = normalize_codex_model(SETTINGS.codex_model)  # e.g. "gpt-6.3-astra" | "gpt-6.2-sol"
     vision_cloud_consent: bool = False  # Must be explicitly opted in before Stage 2 sends frames to cloud
     onkyo_l1_enabled: bool = False  # Must be explicitly opted in before sending L1 AVR commands
@@ -145,10 +148,11 @@ class ParentControls:
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
     tts_engine_mode: str = "kokoro"  # "kokoro" | "dual_story" | "omnivoice"
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
-    # Codex Exec & Cursor CLI runtime parameters (human-friendly parent controls)
+    # CLI runtime parameters (human-friendly parent controls)
     codex_reasoning_effort: str = SETTINGS.codex_reasoning_effort  # "low" | "medium" | "high"
     codex_timeout_s: int = int(SETTINGS.codex_timeout_s)  # 30..180s
     codex_ephemeral: bool = True  # isolated ephemeral session per turn
+    freehand: dict[str, Any] = field(default_factory=freehand_params)
     cursor_cli_model: str = SETTINGS.cursor_cli_model or "auto"
     cursor_cli_timeout_s: int = int(SETTINGS.cursor_cli_timeout_s)  # 30..180s
     cursor_cli_mode: str = "ask"  # "ask" | "plan"
@@ -164,6 +168,7 @@ class ParentControls:
             "codex_reasoning_effort": self.codex_reasoning_effort,
             "codex_timeout_s": self.codex_timeout_s,
             "codex_ephemeral": self.codex_ephemeral,
+            **self.freehand,
             "cursor_cli_model": self.cursor_cli_model,
             "cursor_cli_timeout_s": self.cursor_cli_timeout_s,
             "cursor_cli_mode": self.cursor_cli_mode,
@@ -219,6 +224,14 @@ class RuntimeMeter:
         }
 
 
+@dataclass(frozen=True)
+class PreferenceDraft:
+    """One closed-vocabulary explicit request; not a grant, transcript or saved fact."""
+    fact: str = field(repr=False)
+    observation: Observation = field(repr=False)
+    deadline: float
+
+
 @dataclass
 class SessionRecord:
     session_id: str
@@ -241,6 +254,10 @@ class SessionRecord:
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
     last_public_topic: str = ""
+    public_lesson: str = ""
+    public_lesson_until: float = 0.0
+    draft: PreferenceDraft | None = field(default=None, repr=False)
+    draft_timer: asyncio.TimerHandle | None = field(default=None, repr=False)
     expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
     observation: Observation | None = field(default=None, repr=False)
     portrait: Portrait = field(default_factory=Portrait, repr=False)
@@ -248,6 +265,18 @@ class SessionRecord:
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
     admin_header: str = field(default="", repr=False)
+
+    def keep_draft(self, draft: PreferenceDraft) -> None:
+        self.clear_draft()
+        self.draft = draft
+        self.draft_timer = asyncio.get_running_loop().call_later(
+            max(0, draft.deadline - time.monotonic()), self.clear_draft)
+
+    def clear_draft(self) -> None:
+        self.draft = None
+        if self.draft_timer:
+            self.draft_timer.cancel()
+            self.draft_timer = None
 
     def set_observation(self, observed: Observation | None) -> None:
         if self.expiry:
@@ -312,12 +341,13 @@ class CompanionRuntime:
         tts_mode_saved = self.store.get_setting("tts_engine_mode", "").strip().lower()
         if tts_mode_saved in TTS_ENGINE_MODES:
             self.controls.tts_engine_mode = tts_mode_saved
-        # Restore persisted Codex Exec / Cursor CLI runtime parameters if present
+        # Restore persisted CLI runtime parameters if present
         raw_cli = self.store.get_setting("cli_params_json", "").strip()
         if raw_cli:
             try:
                 cp = json.loads(raw_cli)
                 if isinstance(cp, dict):
+                    self.controls.freehand.update(normalize_freehand_params(cp))
                     if cp.get("codex_reasoning_effort") in ("low", "medium", "high"):
                         self.controls.codex_reasoning_effort = cp["codex_reasoning_effort"]
                     if "codex_timeout_s" in cp:
@@ -600,7 +630,7 @@ async def healthz():
             "ok": True,
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model, RUNTIME.controls.freehand, public=True),
             "ab_connected": ab.reachable,
             "resident_name": ab.resident_name,
             "family_memory_ready": await asyncio.to_thread(RUNTIME.ab.memory_ready),
@@ -1345,6 +1375,9 @@ async def enroll_household_voiceprint(payload: dict[str, Any] = Body(...)):
 async def clear_household_voiceprints(member_id: str | None = None):
     """Revoke/delete local voiceprint vectors for one member or all members."""
     deleted = RUNTIME.store.clear_voiceprints(member_id=member_id or None)
+    for live in RUNTIME.sessions.values():
+        if not member_id or live.member_id == member_id:
+            live.clear_draft()
     return JSONResponse(
         {
             "ok": True,
@@ -1366,7 +1399,7 @@ async def parent_status():
             "uptime_s": int(time.time() - RUNTIME.started_at),
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model, RUNTIME.controls.freehand),
             "home_location": _home_location_payload(),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget),
@@ -1471,7 +1504,7 @@ def _effective_member_advanced_policy(
     elif raw_backend:
         norm_b = normalize_cloud_backend(raw_backend)
         if norm_b in VALID_CLOUD_BACKENDS:
-            if not can_desktop_cli and norm_b in ("codex_exec", "cursor_cli"):
+            if not can_desktop_cli and norm_b in DESKTOP_CLI_BACKENDS:
                 policy["cloud_backend"] = "local_qwen4"
             else:
                 policy["cloud_backend"] = norm_b
@@ -1513,7 +1546,7 @@ def _effective_member_advanced_policy(
     policy["resolved_cloud_backend"] = (
         RUNTIME.controls.cloud_backend if policy["cloud_backend"] == "auto" else policy["cloud_backend"]
     )
-    if not can_desktop_cli and policy["resolved_cloud_backend"] in ("codex_exec", "cursor_cli"):
+    if not can_desktop_cli and policy["resolved_cloud_backend"] in DESKTOP_CLI_BACKENDS:
         # Members without desktop_agent_enabled stay safely on local_qwen4 when global backend changes.
         policy["resolved_cloud_backend"] = "local_qwen4"
     policy["resolved_tts_engine_mode"] = (
@@ -1602,6 +1635,9 @@ def _apply_parent_controls(
     if "voiceprint_enabled" in payload:
         enabled = bool(payload["voiceprint_enabled"])
         RUNTIME.controls.voiceprint_enabled = enabled
+        if not enabled:
+            for live in RUNTIME.sessions.values():
+                live.clear_draft()
         RUNTIME.store.set_setting("voiceprint_enabled", "1" if enabled else "0")
     if "tts_engine_mode" in payload:
         raw_tts_mode = str(payload["tts_engine_mode"] or "").strip().lower()
@@ -1614,7 +1650,9 @@ def _apply_parent_controls(
             RUNTIME.controls.cloud_turn_budget = max(0, min(500, budget))
         except (TypeError, ValueError):
             pass
-    cli_changed = False
+    fh_updates = normalize_freehand_params(payload)
+    RUNTIME.controls.freehand.update(fh_updates)
+    cli_changed = bool(fh_updates)
     if payload.get("codex_reasoning_effort") in ("low", "medium", "high"):
         RUNTIME.controls.codex_reasoning_effort = str(payload["codex_reasoning_effort"])
         cli_changed = True
@@ -1675,7 +1713,7 @@ async def update_parent_controls(request: Request, payload: dict[str, Any] = Bod
     updated, err = _apply_parent_controls(payload, advanced_token=tok)
     if err:
         return JSONResponse({"ok": False, "error": err, "controls": updated}, status_code=403)
-    return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model)})
+    return JSONResponse({"ok": True, "controls": updated, "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model, RUNTIME.controls.freehand)})
 
 
 def _resolve_admin_member(member_id: str | None):
@@ -1819,7 +1857,7 @@ async def update_member_advanced_policy(
         else:
             norm_b = normalize_cloud_backend(raw_b)
             if norm_b in VALID_CLOUD_BACKENDS:
-                cur["cloud_backend"] = "local_qwen4" if (not can_desktop_cli and norm_b in ("codex_exec", "cursor_cli")) else norm_b
+                cur["cloud_backend"] = "local_qwen4" if (not can_desktop_cli and norm_b in DESKTOP_CLI_BACKENDS) else norm_b
     if "tts_engine_mode" in payload:
         raw_t = str(payload.get("tts_engine_mode") or "").strip().lower()
         if raw_t == "auto" or raw_t in TTS_ENGINE_MODES:
@@ -2296,6 +2334,8 @@ def _check_pin(code: str) -> bool:
 
 
 def _clear_personal(session: SessionRecord) -> None:
+    session.clear_draft()
+    session.public_lesson = ""
     session.set_observation(None)
     session.admin_header = ""
     RUNTIME.pedagogy_state.clear_session(session.session_id)
@@ -2380,15 +2420,63 @@ async def _handle_identity(ws: WebSocket, session: SessionRecord, msg: dict[str,
         await _send_json(ws, {"type": "identity_result", "member_id": bound, "ok": ok, "text": text})
 
 
+_LESSON_FOLLOW_UPS = {"还是没懂", "我还是没懂", "再举两个例子", "我想练习"}
+
+
+def _draft_allowed(session: SessionRecord, observation: Observation, fact: str) -> bool:
+    # Check enrollment at both ends of the handoff. No raw samples or free text.
+    if (not RUNTIME.controls.voiceprint_enabled or session.member_id != observation.context
+            or set(observation.matches) != {session.member_id}):
+        return False
+    member = RUNTIME.store.get_member(session.member_id)
+    if not member or member.role != session.member_role or member.role not in {"parent", "child"}:
+        return False
+    mode = member.effective_ai_prefs().get("memory_mode")
+    if not fact or durable_fact("记住" + fact, member.role, mode) != fact:
+        return False
+    try:
+        return bool(RUNTIME.store.voiceprint_counts().get(session.member_id)
+                    and FaceVault(RUNTIME.store).current(observation))
+    except VAULT_ERRORS:
+        return False
+
+
+async def _confirm_draft(ws: WebSocket, session: SessionRecord, msg: dict[str, Any]) -> None:
+    # The client cannot supply / edit the fact or reuse a previous unlock.
+    draft, grant = session.draft, session.history_token
+    session.clear_draft()
+    result = "未保存。请重新确认当前成员与记忆设置。"
+    if (draft and grant and msg.get("confirm") is True and msg.get("history_token") == grant
+            and session.authorized() and msg.get("member_id") == session.member_id == session.private_member
+            and time.monotonic() < draft.deadline and _draft_allowed(session, draft.observation, draft.fact)):
+        answer = await personal_answer(RUNTIME.ab, "记住" + draft.fact, session.member_id,
+                                       session.member_role, "explicit", bitemporal=RUNTIME.bitemporal)
+        if answer and answer[1] in {"saved", "updated", "duplicate"}:
+            result = "已确认这条个人偏好。"
+    await _send_json(ws, {"type": "memory_draft_result", "text": result})
+
+
 async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text: str,
-                       frames: list[VisionFrame]) -> None:
+                       frames: list[VisionFrame], *, solo: Observation | None = None) -> None:
     """An unverified selection grants public answers, never profile access or delegation."""
     session.history.clear()
     session.last_reply = ""
     session.last_public_topic = ""
     _mark_homework_look(session, text, frames)
-    request = identify(text) if not frames else None
+    plain = not frames and session.game_context is None
+    request = identify(text) if plain else None
+    if (plain and session.public_lesson in LESSONS and time.monotonic() < session.public_lesson_until
+            and text.rstrip("。！？?!") in _LESSON_FOLLOW_UPS):
+        request = Resource(session.public_lesson, "practice")
+    session.public_lesson = ""
     answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
+    reviewed_topic = request.topic if request and answer and request.topic in LESSONS else ""
+    if plain and solo and not answer and session.turn_seq == turn_id:
+        fact = durable_fact(text, session.member_role, "explicit")
+        if (fact and 0 <= time.monotonic() - solo.created <= MAX_AGE
+                and _draft_allowed(session, solo, fact)):
+            session.keep_draft(PreferenceDraft(fact, solo, time.monotonic() + 60))
+            answer = Answer("还没有保存。请在一分钟内解锁当前成员，再确认是否记住。", "memory_pending")
     if not answer and not frames and not session.game_context and not mixed_help(text):
         if _skill_call_allowed(text, public=True):
             answer = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, text, lambda: False, public=True)
@@ -2410,6 +2498,9 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
         answer = Answer(local.reply, "public_local")
     if session.turn_seq != turn_id:
         return
+    if reviewed_topic:
+        session.public_lesson = reviewed_topic
+        session.public_lesson_until = time.monotonic() + 120
     await _send_json(ws, {"type": "assistant_text", "text": answer.text, "route": "local",
                           "decision": answer.source, "phase": "direct", "emotion": "gentle",
                           "turn_id": turn_id, "card": None})
@@ -2439,6 +2530,7 @@ async def _handle_turn(
     child_text = (raw_text or "").strip()
     frames = list(vision_frames or [])
     ducked = False
+    solo = None
     observed = session.observation
     session.set_observation(None)
 
@@ -2473,6 +2565,8 @@ async def _handle_turn(
                                   observed, FaceVault(RUNTIME.store), voice_attempted=bool(enrolled_vps))
             except VAULT_ERRORS:
                 decision = Decision(None, "unavailable", True)
+            if decision.reason == "joint" and not decision.lock:
+                solo = observed
             if decision.lock:
                 _clear_personal(session)
                 await _send_json(ws, {"type": "personal_access", "enabled": False, "identity_lock": True})
@@ -2563,7 +2657,7 @@ async def _handle_turn(
             return
 
         if not session.authorized():
-            await _public_turn(ws, session, turn_id, child_text, frames)
+            await _public_turn(ws, session, turn_id, child_text, frames, solo=solo)
             return
         # 1.5. Zero-latency instant voice commands (no LLM call; inspired by freefall).
         instant = match_instant_command(child_text)
@@ -2667,7 +2761,7 @@ async def _handle_turn(
         direct: Answer | None = None
         resource = identify(child_text) if not frames and session.game_context is None else None
         if (not frames and session.game_context is None and session.last_public_topic
-                and child_text.rstrip("。！？?!") in {"还是没懂", "我还是没懂", "再举两个例子", "我想练习"}):
+                and child_text.rstrip("。！？?!") in _LESSON_FOLLOW_UPS):
             resource = Resource(session.last_public_topic, "practice")
         session.last_public_topic = ""
 
@@ -2952,7 +3046,7 @@ async def _handle_turn(
         # Wire overrides cannot grant desktop access or silently turn a local lock into a cloud call.
         if (not member_adv["desktop_agent_enabled"] or session.member_role == "guest" or
                 (override_backend and member_adv["resolved_cloud_backend"] == "local_qwen4")):
-            if effective_backend in {"auto", "codex_exec", "cursor_cli"} or override_backend:
+            if effective_backend in ("auto", *DESKTOP_CLI_BACKENDS) or override_backend:
                 effective_backend = "local_qwen4"
         plan = resolve_dispatch_target(
             fast_decision,
@@ -3085,7 +3179,8 @@ async def _handle_turn(
             turn_in.recommend_links_enabled = False
             turn_in.web_search_enabled = False
         should_prefetch_links = (
-            not memory_snippets
+            plan.backend != "freehand_cli"
+            and not memory_snippets
             and not needs_context(child_text)
             and (turn_in.web_search_enabled or turn_in.recommend_links_enabled)
             and (turn_in.cn_resources_enabled or turn_in.overseas_resources_enabled)
@@ -3112,6 +3207,9 @@ async def _handle_turn(
             session.member_role,
             elevated=bool(RUNTIME.verify_advanced_token(admin_token or session.admin_header)),
         )
+
+        if plan.backend == "freehand_cli":
+            exec_audit_badge = "Freehand · 仅文本，无桌面工具"
 
         stream_tts: _StreamingTtsPipeline | None = (
             _StreamingTtsPipeline(ws, session, turn_id) if plan.backend == "local_qwen4" else None
@@ -3160,10 +3258,12 @@ async def _handle_turn(
 
         try:
             bridge_text = (fast_decision.reply or "").strip()
-            if not bridge_text and (should_prefetch_links or plan.backend in ("codex_exec", "cursor_cli")):
+            if plan.backend == "freehand_cli" and (not bridge_text or _admin_desktop_cli_cue):
+                bridge_text = "好的，小树认真想一想，马上告诉你。"
+            if not bridge_text and (should_prefetch_links or plan.backend in DESKTOP_CLI_BACKENDS):
                 bridge_text = (
                     "好的，我来帮你检查电脑端工作目录和权限，稍等一下！"
-                    if plan.backend in ("codex_exec", "cursor_cli")
+                    if plan.backend in DESKTOP_CLI_BACKENDS
                     else "好的，小树帮你搜一下资料并认真整理，马上告诉你哦！"
                 )
             if bridge_text:
@@ -3302,7 +3402,7 @@ async def _handle_turn(
                     "reported_model": deep_decision.reported_model,
                     "vision_lens_badge": deep_decision.vision_lens_badge,
                     "agent_tool_steps": len(deep_decision.op_steps),
-                    "exec_audit": exec_audit_badge if deep_decision.source in ("codex_exec", "cursor_cli") else "",
+                    "exec_audit": exec_audit_badge if deep_decision.source in DESKTOP_CLI_BACKENDS else "",
                     "emotion": deep_decision.emotion,
                     "card": _card_to_dict(
                         deep_card,
@@ -3594,7 +3694,7 @@ async def companion_ws(ws: WebSocket):
             "ab_connected": ab.reachable,
             "fast_llm_ok": fast_ok,
             "cloud_backend": RUNTIME.controls.cloud_backend,
-            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model),
+            "cloud_backends": describe_cloud_backends(RUNTIME.controls.codex_model, RUNTIME.controls.freehand, public=True),
             "controls": RUNTIME.controls.to_dict(),
             "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2),
             "active_member": _member_payload(active_member),
@@ -3618,6 +3718,10 @@ async def companion_ws(ws: WebSocket):
                 await _cancel_active_turn(session)
                 _clear_personal(session)
                 await _send_json(ws, {"type": "personal_access", "enabled": False})
+            if mtype in {"stop", "set_member", "hello", "portrait", "identity", "text_turn", "audio_turn", "interrupt"}:
+                session.clear_draft()
+            if mtype in {"stop", "set_member", "hello", "portrait", "identity"}:
+                session.public_lesson = ""
             if mtype in {"stop", "set_member", "text_turn", "hello", "portrait"}:
                 session.set_observation(None)
             if mtype == "identity":
@@ -3647,8 +3751,14 @@ async def companion_ws(ws: WebSocket):
                 msg.clear()
                 await _send_json(ws, {"type": "portrait_result", "text": result, "member_id": bound})
                 continue
+            if mtype == "confirm_memory_draft":
+                await _confirm_draft(ws, session, msg)
+                msg.clear()
+                continue
             if mtype in {"unlock_member", "lock_member"}:
                 await _cancel_active_turn(session)
+                pending = session.draft if mtype == "unlock_member" and not session.authorized() else None
+                offer = {}
                 _clear_personal(session)
                 session.admin_header = ""
                 if mtype == "unlock_member":
@@ -3659,10 +3769,18 @@ async def companion_ws(ws: WebSocket):
                         session.private_until = time.monotonic() + 900
                         session.history_token = secrets.token_urlsafe(32)
                         _bind_session_member(session, member)
+                        if (pending and time.monotonic() < pending.deadline
+                                and _draft_allowed(session, pending.observation, pending.fact)):
+                            # Show only behind the PIN. This is not a write or a queued replay.
+                            session.keep_draft(pending)
+                            offer = {"memory_draft": pending.fact,
+                                     "draft_ms": max(0, int((pending.deadline - time.monotonic()) * 1000))}
+                pending = None
                 msg.clear()
                 await _send_json(ws, {"type": "personal_access", "enabled": session.authorized(),
-                                      "history_token": session.history_token,
+                                      "history_token": session.history_token, **offer,
                                       "member_id": session.member_id, "expires_in_s": 900})
+                offer.clear()
                 continue
             if mtype == "set_ai_prefs" and (
                 not session.authorized() or (msg.get("member_id") and msg["member_id"] != session.member_id)

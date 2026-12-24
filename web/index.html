@@ -24,7 +24,7 @@
         <button id="identityOpen" type="button" class="mini-btn">认人</button>
         <dialog id="identityDialog" aria-labelledby="identityTitle" style="max-width:min(92vw,420px);border:0;border-radius:18px;white-space:normal">
           <strong id="identityTitle">本机认人</strong>
-          <p>请先征得所有入镜者同意。拍一张后，在 20 秒内说一句话。需要已登记的声纹和人脸。多人同框只聊公共话题，认人不能解锁。</p>
+          <p>请先征得所有入镜者同意。拍一张后，在 20 秒内说一句话。需要已登记的声纹和人脸。多人同框只聊公共话题，认人不能解锁。仅本人声脸一致、明确说“记住…”时，支持的偏好在内存暂留一分钟，解锁确认后才保存。</p>
           <video id="identityVideo" autoplay muted playsinline style="width:100%;max-height:28vh;transform:scaleX(-1)"></video>
           <button id="identityPreview" type="button" class="mini-btn">打开预览</button>
           <button id="identityProbe" type="button" class="mini-btn primary">已同意，拍一张辨认</button>
@@ -48,6 +48,13 @@
           <button class="mini-btn primary" id="portraitCheck" type="button">同意拍一张辨认</button>
           <button class="mini-btn" id="portraitClear" type="button">清除登记</button>
           <button class="mini-btn" id="portraitClose" type="button">关闭</button>
+        </dialog>
+        <dialog id="memoryDraftDialog" aria-labelledby="memoryDraftTitle" style="max-width:min(92vw,400px);border:0;border-radius:18px;white-space:normal">
+          <strong id="memoryDraftTitle">记到我的个人偏好？</strong>
+          <p id="memoryDraftText"></p>
+          <p>只保存这条偏好，不补录公开聊天。关闭或超时将放弃。</p>
+          <button type="button" id="memoryDraftSkip" class="mini-btn" autofocus>放弃</button>
+          <button type="button" id="memoryDraftSave" class="mini-btn primary">确认记住</button>
         </dialog>
         <dialog id="personalDialog">
           <form id="personalForm">
@@ -204,6 +211,7 @@
                 <option value="">自动模型</option>
                 <option value="local_qwen4">本地 Qwen4</option>
                 <option value="codex_exec">Codex/GPT</option>
+                <option value="freehand_cli">Freehand CLI</option>
                 <option value="cursor_cli">Cursor CLI</option>
                 <option value="kilo_autofree">Kilo Free</option>
                 <option value="grok_http">Grok</option>
@@ -404,6 +412,7 @@
               <option value="auto">自动分级路由（2B策略→L1/L2/L3）</option>
               <option value="local_qwen4">锁定：本地 Qwen4 深脑（MI50）</option>
               <option value="codex_exec">锁定：Codex Exec / GPT 系列</option>
+              <option value="freehand_cli">锁定：Freehand CLI（无头文本问答）</option>
               <option value="cursor_cli">锁定：Cursor CLI（无头只读）</option>
               <option value="kilo_autofree">锁定：Kilo AutoFree（免费+Agent）</option>
               <option value="grok_http">锁定：xAI Grok API（备用+Agent）</option>
@@ -423,7 +432,7 @@
           </div>
           <div class="cli-params-box" id="cliParamsBox">
             <div class="ai-prefs-header">
-              <strong>⚙️ Codex Exec / Cursor CLI 运行参数开关</strong>
+              <strong>⚙️ Codex Exec / Freehand / Cursor CLI 运行参数</strong>
               <span class="meta-line">调整思考深度、超时与会话隔离，实时生效并自动保存</span>
             </div>
             <div class="cli-params-grid">
@@ -444,6 +453,26 @@
                   <option value="90">90 秒</option>
                   <option value="120">120 秒</option>
                 </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Freehand 模型 <em class="param-desc">（auto 使用 CLI 默认模型）</em></span>
+                <span class="meta-line" id="freehandSetupHint" hidden></span>
+                <input id="freehandModelInput" type="text" maxlength="64" value="auto" placeholder="auto" autocomplete="off" />
+              </label>
+              <label class="cli-param-field">
+                <span>Freehand 思考强度</span>
+                <select id="freehandEffortSelect">
+                  <option value="none">关闭</option>
+                  <option value="low" selected>低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                  <option value="xhigh">超高</option>
+                  <option value="max">最大</option>
+                </select>
+              </label>
+              <label class="cli-param-field">
+                <span>Freehand 超时 <em class="param-desc">（15–180 秒）</em></span>
+                <input id="freehandTimeoutInput" type="number" min="15" max="180" value="60" />
               </label>
               <label class="cli-param-field">
                 <span>Cursor CLI 首选模型 <em class="param-desc">（自动或指定）</em></span>
@@ -536,6 +565,7 @@
                     <option value="kilo_autofree">云端 Kilo Free（轻快云端）</option>
                     <option value="grok_http">云端 Grok（深度回答）</option>
                     <option value="codex_exec" data-admin-only="1">电脑端 Codex Exec Agent（仅管理员）</option>
+                    <option value="freehand_cli" data-admin-only="1">Freehand CLI（仅文本，需电脑端授权）</option>
                     <option value="cursor_cli" data-admin-only="1">电脑端 Cursor CLI Agent（仅管理员）</option>
                   </select>
                 </label>
@@ -577,7 +607,7 @@
                 </label>
                 <label class="mode-check">
                   <input type="checkbox" id="advMemberDesktopAgentCheck" />
-                  🎓 允许该成员使用电脑端编程 Agent（Codex / Cursor CLI，家长按需开放学编程）
+                  🎓 允许该成员使用电脑端编程 Agent（Codex / Freehand / Cursor CLI，家长按需开放学编程）
                 </label>
               </div>
             </div>

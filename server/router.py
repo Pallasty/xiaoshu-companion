@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ import httpx
 from .cloud_agent import (
     AgentOpStep,
     HostToolExecutor,
+    freehand_params,
     normalize_cloud_backend,
     normalize_codex_model,
     resolve_secret_env,
@@ -27,6 +29,7 @@ from .cloud_agent import (
 )
 from .cn_search import RESOURCE_SITES_BY_ID, filter_card_links
 from .config import SETTINGS
+from .freehand_auth import FreehandAuth, resolve_freehand_auth, with_freehand_auth
 from .game_context import GameContext, format_game_context_prompt
 from .safety import sanitize_spoken_reply
 from .vision import VisionFrame, build_openai_multimodal_content, cleanup_paths, materialize_ephemeral_frames
@@ -143,7 +146,7 @@ class RouteDecision:
     card: CardPayload | None
     cloud_reason: str
     elapsed_ms: int
-    source: str  # "mi50_fast" | "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http" | "fallback"
+    source: str  # "mi50_fast" | "local_qwen4" | "codex_exec" | "freehand_cli" | "cursor_cli" | "kilo_autofree" | "grok_http" | "fallback"
     memory_note: str = ""
     proposal: dict[str, Any] | None = None
     reported_model: str = ""
@@ -159,7 +162,7 @@ class RouteDecision:
 class DispatchPlan:
     """Deterministic host-enforced dispatch plan produced from 2B policy output + guardrails."""
 
-    backend: str  # "fast_2b" | "local_qwen4" | "codex_exec" | "kilo_autofree" | "grok_http"
+    backend: str  # "fast_2b" | "local_qwen4" | "codex_exec" | "freehand_cli" | "cursor_cli" | "kilo_autofree" | "grok_http"
     codex_model: str = ""
     policy_mode: str = "auto"  # "auto" | "manual" | "intent_rule"
     proposed_tier: str = "fast_2b"
@@ -631,6 +634,33 @@ def prepare_isolated_codex_home(
     return target
 
 
+def build_freehand_cli_command(
+    *, freehand_bin: str, model: str = "auto", effort: str = "low",
+) -> list[str]:
+    """Read the task from stdin; stdout contains only the final answer (not JSONL events)."""
+    params = freehand_params({"freehand_model": model, "freehand_effort": effort})
+    cmd = [freehand_bin, "-p", "-", "--effort", params["freehand_effort"]]
+    if params["freehand_model"] != "auto":
+        cmd.extend(["--model", params["freehand_model"]])
+    return cmd
+
+
+def _freehand_env(root: Path, credential: FreehandAuth) -> dict[str, str]:
+    """Keep personal config, sessions, tools and unrelated credentials out of the child."""
+    home = root / "home"
+    profile = home / ".freehand"
+    profile.mkdir(mode=0o700, parents=True)
+    env = {k: os.environ[k] for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE") if k in os.environ}
+    if credential.home is None:
+        env["OPENAI_API_KEY"] = os.environ["OPENAI_API_KEY"].strip()
+    # Freehand 0.1.5 exposes bash even in print mode. Block it at the hook and
+    # leave no shell on PATH. Never merge personal hooks, MCP or gateway settings.
+    policy = {"hooks": {"pre_bash": ["exit 1"]}}
+    (profile / "config.json").write_text(json.dumps(policy), encoding="utf-8")
+    env.update(HOME=str(home), FREEHAND_HOME=str(profile), PATH=str(home), LANG="C.UTF-8")
+    return env
+
+
 def build_codex_exec_command(
     out_file: Path,
     codex_bin: str = SETTINGS.codex_bin,
@@ -833,6 +863,8 @@ class CognitiveRouter:
             return await self._slow_reason_kilo_autofree(turn, reason, tool_executor=tool_executor)
         if selected == "grok_http":
             return await self._slow_reason_grok_http(turn, reason, tool_executor=tool_executor)
+        if selected == "freehand_cli":
+            return await self._slow_reason_freehand_cli(session_id, turn, reason, cli_params=cli_params)
         if selected == "cursor_cli":
             return await self._slow_reason_cursor_cli(session_id, turn, reason, cli_params=cli_params)
         if selected == "local_qwen4":
@@ -1307,6 +1339,76 @@ class CognitiveRouter:
                 elapsed_ms=elapsed_ms,
                 source="fallback",
             )
+
+    async def _slow_reason_freehand_cli(
+        self, session_id: str, turn: TurnInput, reason: str, *, cli_params: dict[str, Any] | None = None,
+    ) -> RouteDecision:
+        started = time.perf_counter()
+        params = freehand_params(cli_params)
+        model = params["freehand_model"]
+
+        def fallback(code: str, reply: str = "Freehand 暂时没有给出回答，请稍后重试或切换到本地模型。") -> RouteDecision:
+            return RouteDecision(
+                route="cloud", emotion="gentle", reply=reply, card=None, cloud_reason=code,
+                elapsed_ms=int((time.perf_counter() - started) * 1000), source="fallback", reported_model=model,
+            )
+
+        binary = shutil.which(SETTINGS.freehand_bin)
+        if not binary:
+            return fallback("missing_freehand_bin", "没有找到 Freehand，请检查安装路径或切换到本地模型。")
+        credential = resolve_freehand_auth(SETTINGS.runtime_dir)
+        if credential is None:
+            return fallback("freehand_cli_auth_required", "还没有可用的 Freehand 凭据，请家长在电脑端运行 freehand login 完成登录。")
+        cmd = build_freehand_cli_command(
+            freehand_bin=os.path.abspath(binary), model=model, effort=params["freehand_effort"],
+        )
+        # Construct from the allowed fields, rather than attempting to redact the
+        # normal desktop prompt (history, memory, identity and game/vision state).
+        prompt = (
+            "你是小树，面向家庭的问答助手。仅限文本，回答要适合儿童，启发思考，不代写作业。"
+            "没有图片、命令、文件、记忆或工具权限；信息不足请询问，不要索取个人资料。"
+            '只输出 JSON 对象：{"reply":"简短的中文回答","emotion":"gentle",'
+            '"card_title":"可选标题","card_points":["可选要点"]}。\n本轮问题：' + turn.text
+        )
+        try:
+            with tempfile.TemporaryDirectory(prefix="xiaoshu_freehand_") as tmp:
+                root = Path(tmp)
+                work = root / "work"
+                work.mkdir()
+                child_env = _freehand_env(root, credential)
+                cmd = with_freehand_auth(cmd, credential)
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL, cwd=str(work), env=child_env,
+                )
+                self._active_procs[session_id] = proc
+                try:
+                    stdout, _ = await asyncio.wait_for(
+                        proc.communicate(prompt.encode("utf-8")), timeout=params["freehand_timeout_s"],
+                    )
+                finally:
+                    if self._active_procs.get(session_id) is proc:
+                        await self.cancel_session_slow_path(session_id)
+        except asyncio.TimeoutError:
+            return fallback("freehand_cli_timeout", "这次等得有点久，请稍后再试。")
+        except (OSError, ValueError):
+            return fallback("freehand_cli_setup_failed", "请检查 Freehand 的安装路径和 Python 运行环境。")
+        if proc.returncode == 2:
+            return fallback("freehand_cli_config_error", "请检查 Freehand 的模型名称和思考强度设置。")
+        if proc.returncode != 0:
+            return fallback(f"freehand_cli_exit_{proc.returncode}")
+        raw = stdout.decode("utf-8", errors="replace").strip()
+        data = extract_json_object(raw)
+        if not data or not isinstance(data.get("reply"), str) or not data["reply"].strip():
+            return fallback("freehand_cli_invalid_reply")
+        # A text-only response cannot propose member/household changes or links.
+        raw = json.dumps({key: data[key] for key in ("reply", "emotion", "card_title", "card_points") if key in data})
+        return parse_cloud_decision(
+            raw, int((time.perf_counter() - started) * 1000), source="freehand_cli", reported_model=model,
+            max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
+            allow_cn=turn.cn_resources_enabled, allow_overseas=turn.overseas_resources_enabled,
+            child_safe_only=turn.child_safe_filter_enabled, allowed_sites=turn.resource_sites or None,
+        )
 
     async def _slow_reason_cursor_cli(
         self,

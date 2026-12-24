@@ -364,6 +364,7 @@ def test_parent_controls_switch_3_cloud_backends_and_agent_ops_api() -> None:
                 "auto",
                 "local_qwen4",
                 "codex_exec",
+                "freehand_cli",
                 "cursor_cli",
                 "kilo_autofree",
                 "grok_http",
