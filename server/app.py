@@ -1986,6 +1986,44 @@ async def set_parent_location(payload: dict[str, Any] = Body(...)):
     return JSONResponse({"ok": True, "location": _home_location_payload()})
 
 
+@app.get("/api/parent/smart_turn/summary")
+async def get_parent_smart_turn_summary():
+    """Return local household Smart Turn calibration dataset counts and latest sweep status."""
+    from .turn_calibration import summarize_dataset
+
+    summary = summarize_dataset()
+    summary["turn_detector_mode"] = RUNTIME.turn_detector_status
+    return JSONResponse({"ok": True, **summary})
+
+
+@app.post("/api/parent/smart_turn/samples")
+async def post_parent_smart_turn_sample(payload: dict[str, Any] = Body(...)):
+    """Save a locally labelled household audio clip for Smart Turn threshold calibration."""
+    from .turn_calibration import save_labelled_sample, summarize_dataset
+
+    b64 = str(payload.get("audio_b64") or "").strip()
+    if not b64 or len(b64) > 3_000_000:
+        return JSONResponse({"ok": False, "error": "audio_b64 缺失或超过大小上限"}, status_code=400)
+    try:
+        audio_bytes = base64.b64decode(b64)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "audio_b64 解码失败"}, status_code=400)
+
+    try:
+        record = await asyncio.to_thread(
+            save_labelled_sample,
+            audio_bytes,
+            label=str(payload.get("label") or ""),
+            profile=str(payload.get("profile") or "child_relaxed"),
+            mime_type=str(payload.get("mime_type") or "audio/wav"),
+            speaker_note=str(payload.get("speaker_note") or ""),
+        )
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    return JSONResponse({"ok": True, "sample": record, "summary": summarize_dataset()})
+
+
 async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:
     await ws.send_json(payload)
 
