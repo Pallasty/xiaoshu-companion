@@ -45,8 +45,8 @@ def test_all_nine_xidengpu_avatars_have_assets_and_api_exposure():
     avatars = resp.json()["avatars"]
     assert expected_ids.issubset({a["id"] for a in avatars})
     by_id = {a["id"]: a for a in avatars}
-    for flagship in ("yuya", "xinghe", "longya", "chayun"):
-        assert set(by_id[flagship].get("expressions", {}).keys()) == {"thinking", "happy", "curious"}
+    for aid in expected_ids:
+        assert set(by_id[aid].get("expressions", {}).keys()) == {"thinking", "happy", "curious"}
 
 
 def test_xidengpu_avatar_selection_persists_and_injects_persona(legacy_2b):

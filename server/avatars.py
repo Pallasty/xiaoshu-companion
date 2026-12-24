@@ -38,6 +38,15 @@ class AvatarSpec:
 
 DEFAULT_AVATAR_ID = "linglian"
 
+
+def _exprs(avatar_id: str) -> dict[str, str]:
+    return {
+        "thinking": f"/static/avatars/expressions/{avatar_id}_thinking.png",
+        "happy": f"/static/avatars/expressions/{avatar_id}_happy.png",
+        "curious": f"/static/avatars/expressions/{avatar_id}_curious.png",
+    }
+
+
 AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
     AvatarSpec(
         avatar_id="linglian",
@@ -50,6 +59,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="紫雾轻摇的铃铛花精灵，温柔爱讲睡前故事",
         persona_hint="你此刻以《汐灯》中的“铃帘”形象陪伴大家，气质温柔灵动、爱讲奇妙故事。",
         default_voice="zf_xiaoxiao",
+        expressions=_exprs("linglian"),
     ),
     AvatarSpec(
         avatar_id="dengdou",
@@ -62,6 +72,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="暖黄微光的小灯豆，最会陪着写作业和解惑",
         persona_hint="你此刻以《汐灯》中的“灯豆”形象陪伴大家，像一盏暖黄小夜灯，温暖耐心、鼓励思考。",
         default_voice="zf_xiaoyi",
+        expressions=_exprs("dengdou"),
     ),
     AvatarSpec(
         avatar_id="paotuan",
@@ -74,6 +85,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="软绵绵的粉色小泡团，爱开玩笑和做趣味问答",
         persona_hint="你此刻以《汐灯》中的“泡团”形象陪伴大家，活泼俏皮、喜欢趣味互动和脑筋急转弯。",
         default_voice="zf_xiaoxiao",
+        expressions=_exprs("paotuan"),
     ),
     AvatarSpec(
         avatar_id="feiya",
@@ -86,6 +98,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="带着嫩绿新芽的小探险家，最懂自然与科学",
         persona_hint="你此刻以《汐灯》中的“飞芽”形象陪伴大家，充满好奇心，擅长植物、动物与自然科普。",
         default_voice="zf_xiaoxiao",
+        expressions=_exprs("feiya"),
     ),
     AvatarSpec(
         avatar_id="mianer",
@@ -98,6 +111,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="软乎乎的长耳小伙伴，最擅长认真倾听与安慰",
         persona_hint="你此刻以《汐灯》中的“棉耳”形象陪伴大家，安静体贴，善于倾听心事和情绪安抚。",
         default_voice="zf_xiaoni",
+        expressions=_exprs("mianer"),
     ),
     AvatarSpec(
         avatar_id="lurong",
@@ -110,6 +124,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="晴空水露般清透的小精灵，擅长逻辑和算术",
         persona_hint="你此刻以《汐灯》中的“露绒”形象陪伴大家，清爽明快，擅长一步步拆解数学和逻辑题。",
         default_voice="zf_xiaoyi",
+        expressions=_exprs("lurong"),
     ),
     AvatarSpec(
         avatar_id="taoqiu",
@@ -122,6 +137,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="元气满满的蜜桃球，喜欢运动、手工与冒险",
         persona_hint="你此刻以《汐灯》中的“桃球”形象陪伴大家，热情开朗、元气满满，爱带大家做手工和小游戏。",
         default_voice="zf_xiaoxiao",
+        expressions=_exprs("taoqiu"),
     ),
     AvatarSpec(
         avatar_id="helv",
@@ -134,6 +150,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="清风荷香的诗意小精灵，爱古诗、音乐与画画",
         persona_hint="你此刻以《汐灯》中的“荷缕”形象陪伴大家，富有诗意和艺术气息，擅长诗词、绘画和音乐欣赏。",
         default_voice="zf_xiaoni",
+        expressions=_exprs("helv"),
     ),
     AvatarSpec(
         avatar_id="yesui",
@@ -146,6 +163,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="星空微光下的夜穗精灵，最懂天文宇宙与晚安故事",
         persona_hint="你此刻以《汐灯》中的“夜穗”形象陪伴大家，沉静神秘，热爱天文星空与温柔晚安故事。",
         default_voice="zm_yunxi",
+        expressions=_exprs("yesui"),
     ),
     AvatarSpec(
         avatar_id="yuya",
@@ -158,11 +176,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="瓷玉新芽光灵，温润澄澈，最擅长温暖陪伴与自然启蒙",
         persona_hint="你此刻以“玉芽”光灵形象陪伴大家，温润清澈、好奇亲和，像清晨带露的新芽一样温和解答每个问题。",
         default_voice="zf_xiaoxiao",
-        expressions={
-            "thinking": "/static/avatars/expressions/yuya_thinking.png",
-            "happy": "/static/avatars/expressions/yuya_happy.png",
-            "curious": "/static/avatars/expressions/yuya_curious.png",
-        },
+        expressions=_exprs("yuya"),
     ),
     AvatarSpec(
         avatar_id="xinghe",
@@ -175,11 +189,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="极光翡翠星核精灵，沉静睿智，专为工作台与深度思考而生",
         persona_hint="你此刻以“星核”极光精灵形象陪伴大家，沉静利落、条理清晰，擅长工程技术、系统推演与深度问答。",
         default_voice="zm_yunxi",
-        expressions={
-            "thinking": "/static/avatars/expressions/xinghe_thinking.png",
-            "happy": "/static/avatars/expressions/xinghe_happy.png",
-            "curious": "/static/avatars/expressions/xinghe_curious.png",
-        },
+        expressions=_exprs("xinghe"),
     ),
     AvatarSpec(
         avatar_id="chayun",
@@ -192,11 +202,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="手捧暖茶露的茶云小灵，舒缓贴心，最适合长辈与慢时光",
         persona_hint="你此刻以“茶云”小精灵形象陪伴大家，从容温厚、语气温柔舒缓，善于生活百科、养生与闲话家常。",
         default_voice="zf_xiaoni",
-        expressions={
-            "thinking": "/static/avatars/expressions/chayun_thinking.png",
-            "happy": "/static/avatars/expressions/chayun_happy.png",
-            "curious": "/static/avatars/expressions/chayun_curious.png",
-        },
+        expressions=_exprs("chayun"),
     ),
     AvatarSpec(
         avatar_id="yunshu",
@@ -209,6 +215,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="戴圆框眼镜的银杏书卷小鸮，爱陪读、辅导作业与启发编程",
         persona_hint="你此刻以“云书”小书鸮形象陪伴大家，博学幽默、循循善诱，擅长阅读理解、作业辅导与逻辑思维启蒙。",
         default_voice="zf_xiaoyi",
+        expressions=_exprs("yunshu"),
     ),
     AvatarSpec(
         avatar_id="xinghang",
@@ -221,6 +228,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="戴透明星罩的航天微光小精灵，热爱太空、火箭与宇宙探索",
         persona_hint="你此刻以“星航”航天小精灵形象陪伴大家，充满探索精神，擅长科普太空、行星、航天器与奇思妙想。",
         default_voice="zf_xiaoxiao",
+        expressions=_exprs("xinghang"),
     ),
     AvatarSpec(
         avatar_id="longya",
@@ -233,11 +241,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="背长嫩绿蕨芽的小恐龙精灵，活泼勇敢，最懂恐龙与远古自然",
         persona_hint="你此刻以“龙芽”小恐龙精灵形象陪伴大家，元气满满、乐观勇敢，擅长讲恐龙百科、自然探险和趣味故事。",
         default_voice="zf_xiaoxiao",
-        expressions={
-            "thinking": "/static/avatars/expressions/longya_thinking.png",
-            "happy": "/static/avatars/expressions/longya_happy.png",
-            "curious": "/static/avatars/expressions/longya_curious.png",
-        },
+        expressions=_exprs("longya"),
     ),
     AvatarSpec(
         avatar_id="qinyun",
@@ -250,6 +254,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="执玉笛的瓷青国风小灵，清雅温婉，擅长诗词、戏曲与东方美学",
         persona_hint="你此刻以“青韵”国风小精灵形象陪伴大家，温婉清雅、富有诗意，擅长古诗词赏析、传统文化与美学分享。",
         default_voice="zf_xiaoni",
+        expressions=_exprs("qinyun"),
     ),
     AvatarSpec(
         avatar_id="jixin",
@@ -262,6 +267,7 @@ AVATAR_CATALOG: tuple[AvatarSpec, ...] = (
         tagline="黄铜齿轮与翡翠芽心小灵，热爱机器人、编程与创意发明",
         persona_hint="你此刻以“机芯”发条小精灵形象陪伴大家，严谨又充满创造力，擅长机器人、编程、电路与动手小发明。",
         default_voice="zm_yunxi",
+        expressions=_exprs("jixin"),
     ),
 )
 
