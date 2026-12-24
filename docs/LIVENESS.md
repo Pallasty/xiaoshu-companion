@@ -48,7 +48,7 @@ Hugging Face 模型卡写了 `/255` 和 `[live, print, replay]`。原仓库与�
 
 1. 输入人脸框为 YuNet 风格 `[x, y, w, h, ...]`。
 2. 按 `CropImage` 以 **2.7×** 边长绕框中心扩裁，越界则内移，再缩放到 80×80。
-3. **BGR**，`float32`，像素保持 **0–255**。原仓库 `ToTensor` 注释掉了 `/255`。
+3. **BGR**，`float32`，像素保持 **0–255**。原仓库 `functional.to_tensor` 把 `/255` 注释掉了；二手模型卡写的 `/255` 会让这份 ONNX 的类别分布整体漂移。
 4. NCHW `(1, 3, 80, 80)`，CPU `onnxruntime`，单线程。
 5. 网络输出是 **logits**。类别：`0=print`，`1=live`，`2=replay`。先 softmax，再取 argmax。
 6. 通过条件：标签为 `live` 且 live 概率 ≥ `0.50`。该阈值是首版工程值，尚未用家庭真人样本校准。
@@ -75,6 +75,7 @@ CPU only，不占用 MI50。模块内记录最近 128 次 `elapsed_ms` 的 P50 /
 
 - 只用合成图、空白图、打印网点启发式、屏幕条纹启发式。
 - 不采集、不保存真人照片。
+- MiniFASNet 假定输入已经是人脸 crop。纯随机噪声在本机实测可被判成 `live`，所以必须先过 YuNet；活体门不能单独当人脸检测器用。空白图在本机实测为 `replay`，fail-closed。
 - 隔离回归：`bash scripts/verify_memory.sh tests/test_liveness.py`
 - 权重不在磁盘时，真实模型用例跳过；缺模型 / 哈希失败用例仍然要红线失败关闭。
 

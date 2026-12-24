@@ -23,6 +23,7 @@ class ScriptedSession:
     def __init__(self, logits: list[list[float]]) -> None:
         self._logits = [list(row) for row in logits]
         self.calls = 0
+        self.last_tensor: np.ndarray | None = None
 
     def get_inputs(self) -> list[_Node]:
         return [_Node("input")]
@@ -31,6 +32,7 @@ class ScriptedSession:
         tensor = feeds["input"]
         assert tensor.shape == (1, 3, 80, 80)
         assert tensor.dtype == np.float32
+        self.last_tensor = np.array(tensor, copy=True)
         row = self._logits[min(self.calls, len(self._logits) - 1)]
         self.calls += 1
         return [np.asarray([row], dtype=np.float32)]
@@ -157,6 +159,17 @@ def test_any_failed_face_rejects_the_whole_frame() -> None:
     assert session.calls == 2
     empty = checker.check_frame(_frame(), [])
     assert empty.passed is False and empty.reason == "no_face"
+
+
+def test_preprocess_keeps_bgr_float_0_255() -> None:
+    """Upstream MiniFASNet ToTensor keeps 0-255; dividing by 255 is a silent break."""
+    session = ScriptedSession([[-4.0, 6.0, -4.0]])
+    result = _checker(session).check(_frame(), _box())
+    assert result.passed is True
+    assert session.last_tensor is not None
+    assert float(session.last_tensor.max()) > 1.5
+    assert float(session.last_tensor.max()) <= 255.0
+    assert float(session.last_tensor.min()) >= 0.0
 
 
 def test_latency_snapshot_records_p50_p95() -> None:
