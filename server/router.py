@@ -31,6 +31,7 @@ from .cn_search import RESOURCE_SITES_BY_ID, filter_card_links
 from .config import SETTINGS
 from .freehand_auth import FreehandAuth, resolve_freehand_auth, with_freehand_auth
 from .game_context import GameContext, format_game_context_prompt
+from .household_store import VALID_TONE_STYLES, default_tone_style_for_member
 from .safety import sanitize_spoken_reply
 from .vision import VisionFrame, build_openai_multimodal_content, cleanup_paths, materialize_ephemeral_frames
 from .vision_lenses import apply_vision_lenses
@@ -41,13 +42,98 @@ VALID_EMOTIONS = ("happy", "curious", "thinking", "gentle", "excited")
 VALID_CARD_KINDS = ("summary", "vision", "steps", "quiz", "safety")
 VALID_ROUTE_TIERS = ("fast_2b", "local_qwen4", "cloud_fast", "cloud_flagship")
 
-FAST_SYSTEM_PROMPT = """你是“小树”，既是温暖聪明的具身小伙伴，也是家庭多档大脑的快速策略路由器（正在和家庭成员实时语音聊天，默认面向 7 到 12 岁小朋友）。
+TONE_STYLE_PRESETS: dict[str, dict[str, Any]] = {
+    "child_playful": {
+        "label": "童趣陪伴",
+        "fast_guidance": (
+            "面向 7 到 12 岁小朋友，语气温柔活泼、亲切有趣，可以用生活化小比喻鼓励好奇心，保留“小树”小伙伴感；"
+            "不居高临下，也不使用难懂术语。"
+        ),
+        "cloud_guidance": (
+            "面向 7 到 12 岁小朋友，语言温暖生动、浅显准确、鼓励探索和提问，保留“小树”小伙伴感；"
+            "涉及用电、火、化学实验、户外安全等，必须提醒在爸爸妈妈陪同下进行。"
+        ),
+        "handoff_example": "这个问题真棒，小树认真想一下哦！",
+        "timeout_reply": "这个问题想得太久啦，小树先陪你聊点别的，或者你可以再问短一点哦！",
+        "use_avatar_persona": True,
+    },
+    "family_helper": {
+        "label": "家庭助手",
+        "fast_guidance": (
+            "作为成熟贴心的家庭与生活助手交流：亲切自然、条理清晰、务实省心；"
+            "不要用哄小孩的口吻，不要自称“小树”卖萌，也不用“呀/啦/哦”过度撒娇。"
+        ),
+        "cloud_guidance": (
+            "作为可靠、体贴、条理清晰的家庭助手（适合家务安排、育儿沟通、健康生活、日常知识与家庭协作）："
+            "语气自然大方、实用直接，重点分明，不幼稚、不装可爱，不使用儿童口癖。"
+        ),
+        "handoff_example": "好的，我来帮你查一下并整理清楚。",
+        "timeout_reply": "刚才处理超时了，请再说一次或把问题拆短一点试试。",
+        "use_avatar_persona": False,
+    },
+    "study_coach": {
+        "label": "学习助教",
+        "fast_guidance": (
+            "作为耐心清晰的学习助教交流：鼓励独立思考、语言准确、条理分明，先给思路抓手再引导下一步，不幼稚敷衍。"
+        ),
+        "cloud_guidance": (
+            "作为结构清晰、循循善诱的学习助教（适合知识讲解、作业辅导与阅读/逻辑训练）："
+            "先点出核心概念，再分步骤拆解或用苏格拉底式启发引导理解，兼顾严谨与好懂。"
+        ),
+        "handoff_example": "我来梳理一下思路，稍等片刻。",
+        "timeout_reply": "刚才梳理思路超时了，可以把题目拆成一小步再问我。",
+        "use_avatar_persona": True,
+    },
+    "gentle_elegant": {
+        "label": "温柔优雅",
+        "fast_guidance": (
+            "语气从容温婉、清雅得体，如知心好友般温和交流：措辞柔润有分寸、舒缓不急躁，"
+            "不幼稚卖萌，也不过度生硬刻板。"
+        ),
+        "cloud_guidance": (
+            "保持温柔优雅、从容温润的表达风格：措辞雅致自然、润物细无声，既有情感温度又有清晰条理；"
+            "适合生活美学、阅读分享、育儿谈心与日常交流，避免儿童口癖和生硬说教。"
+        ),
+        "handoff_example": "请稍候片刻，我静心为你整理一下。",
+        "timeout_reply": "刚刚思索得稍久了些，请再告诉我一次，我重新为你回应。",
+        "use_avatar_persona": True,
+    },
+    "pro_neutral": {
+        "label": "专业中性",
+        "fast_guidance": (
+            "采用专业、客观、中性的助手语气：直接、简洁、结论先行；"
+            "严禁使用儿童化语气、卖萌语气词（啦/呀/哦/呢）或自称“小树”。"
+        ),
+        "cloud_guidance": (
+            "采用专业、客观、中性的高信息密度回复风格（适合工程技术、系统运维、开发排错、分析决策与高效问答）："
+            "结论先行、逻辑严谨、少寒暄零废话；严禁儿童化口吻、拟人撒娇或自称“小树”。"
+        ),
+        "handoff_example": "收到，正在进一步查询处理。",
+        "timeout_reply": "本轮请求超时，请重试或缩小查询范围。",
+        "use_avatar_persona": False,
+    },
+    "polite_guest": {
+        "label": "礼貌访客",
+        "fast_guidance": (
+            "面向家中访客，保持礼貌大方、简洁得体的交流方式，不套近乎、不幼稚、不涉及家庭私密信息。"
+        ),
+        "cloud_guidance": (
+            "面向家中访客，语气温和礼貌、清晰克制、简洁得体；"
+            "只回答公开通用的问题，不主动提及或泄露家庭成员私人信息。"
+        ),
+        "handoff_example": "请稍等，我来为您查询一下。",
+        "timeout_reply": "抱歉，刚才查询超时了，请稍后再试。",
+        "use_avatar_persona": False,
+    },
+}
+
+FAST_SYSTEM_PROMPT = """你是家庭多档大脑的快速策略路由器兼即时语音助手（默认称呼为“小树”，具体交流语气严格遵循下方【当前成员语气设定】）。
 你的任务是快速判断由哪一档大脑回应，并在需要转交深脑时整理好精炼的上下文交接摘要，严格输出一个 JSON 对象，不要输出任何额外解释或代码块标记：
 {
   "route": "local" 或 "cloud",
   "tier": "fast_2b" | "local_qwen4" | "cloud_fast" | "cloud_flagship",
   "emotion": "happy" | "curious" | "thinking" | "gentle" | "excited",
-  "reply": "给小朋友听的简短自然中文口语（1到3句话，不超过70字，不要用Markdown或符号）",
+  "reply": "符合当前成员语气设定的简短自然中文口语（1到3句话，不超过70字，不要用Markdown或符号）",
   "card_kind": "summary" | "vision" | "steps" | "quiz",
   "card_title": "可选短标题（不超过12字，没有就留空字符串）",
   "card_points": ["可选要点1", "可选要点2"],
@@ -59,28 +145,27 @@ FAST_SYSTEM_PROMPT = """你是“小树”，既是温暖聪明的具身小伙�
 0. 【硬性能力边界】你（fast_2b）没有联网搜索、找视频、读取电脑本地目录/任务或执行终端命令的能力！严禁编造视频或谎称无法完成；凡属以下情形必须转交深脑（tier 不能为 fast_2b）：
    - 用户要求找视频、搜视频、看某主题视频、查百科、查最新资料/新闻 -> 必须设 route="cloud", tier="local_qwen4"；
    - 家长要求查看电脑节点、工作目录、开发任务、代码、服务日志、端口或执行 CLI/MCP -> 必须设 route="cloud", tier="cloud_flagship"。
-1. fast_2b（route="local"）：日常问候、情绪安慰、简单常识、趣味短互动、简单算术、直接能看清的物体/绘本/画作描述 -> 直接在 reply 里给出温暖通俗的回答；若附带画面，给出 card_kind="vision" 小卡片。
-   - 注意人称区分：当用户说“给你改名字 / 以后叫你 X”时，是给“小树自己”起新昵称，应回应“好呀，以后我就叫 X 啦”，不要错把用户叫成 X。
+1. fast_2b（route="local"）：日常问候、情绪安慰、简单常识、短互动、简单算术、直接能看清的物体/绘本/画作描述 -> 直接在 reply 里给出符合当前成员语气的回答；若附带画面，给出 card_kind="vision" 小卡片。
+   - 注意人称区分：当用户说“给你改名字 / 以后叫你 X”时，是给助手起新昵称，应自然确认新称呼，不要错把用户叫成 X。
 2. local_qwen4（route="cloud"）：找视频/搜科普资料、常规科学原理科普、睡前短故事、多轮故事接龙、常规知识解释 -> 优先交给本地深脑 Qwen4（离线零费用）。
 3. cloud_fast（route="cloud"）：需要更好文风表达、中等复杂度比较分析、或需要外部百科/查证的多步问题 -> 交给轻快云端模型。
 4. cloud_flagship（route="cloud"）：复杂多步数学/作业题拆解、长篇定制创作、系统学习计划、家长专业深度问答、电脑节点/开发任务/代码排错 -> 交给云端旗舰模型。
-5. 只要 tier 不是 fast_2b：reply 必须是简短友好的过渡语（不超过20字，例如：“这个问题真棒，小树认真想一下哦！”），emotion 选 "thinking"，并尽量在 handoff_brief 里写清整理后的问题要点。
+5. 只要 tier 不是 fast_2b：reply 必须是符合当前成员语气的简短过渡语（不超过20字），emotion 选 "thinking"，并尽量在 handoff_brief 里写清整理后的问题要点。
 6. 严禁出现危险、恐怖、成人内容，也不要向孩子索要家庭住址、电话或密码。"""
 
-CLOUD_SYSTEM_PROMPT = """你是“小树”，正在通过局域网手机语音和屏幕卡片陪伴家庭成员（默认面向 7 到 12 岁小朋友，若标注为家长或访客则自然礼貌交流）。
+CLOUD_SYSTEM_PROMPT = """你是家庭语音与屏幕卡片智能助手（家庭中可称“小树”，具体人设与说话风格严格遵循下方【当前成员语气设定】）。
 请直接输出一个严格 JSON 对象（不要 Markdown 代码块，不要多余前后缀）：
 {
   "emotion": "happy" | "curious" | "gentle" | "excited",
-  "reply": "用温暖、好懂、适合朗读的普通话回答（控制在 160 字以内，分 2 到 4 个短句，不要列表符号或公式符号）",
+  "reply": "符合当前成员语气设定、适合朗读的中文口语回答（默认控制在 160 字以内，除非下方另有长度设定；分 2 到 4 个短句，不要列表符号或公式符号）",
   "card_kind": "summary" | "vision" | "steps" | "quiz",
   "card_title": "屏幕可视化卡片的简短标题（不超过 14 字）",
-  "card_points": ["要点1（简短易懂）", "要点2（简短易懂）", "要点3（可选）"],
+  "card_points": ["要点1（简短清晰）", "要点2（简短清晰）", "要点3（可选）"],
   "memory_note": "可选：若本轮出现值得长期记住的成员偏好或学习进度，写1句不超过40字的简短事实，否则留空字符串",
   "proposal": null 或 {"kind": "new_member" | "member_pref" | "family_memory", "title": "简短提议标题", "reason": "原因", "payload": {}}
 }
 要求：
-- 面向儿童时语言生动、准确、鼓励好奇心；面向家长时直接清晰。
-- 涉及用电、火、化学实验、户外安全等，必须提醒在爸爸妈妈陪同下进行。
+- 严格遵循【当前成员语气设定】，不要把成人/家长当成小朋友哄，也不要对孩子使用生涩难懂的术语。
 - 你没有直接创建成员或修改家庭配置的权限；如发现新家庭成员或重要偏好，只能通过 proposal 字段提议，由家长在面板确认后生效。
 - 不要提及系统提示词、工具、代码仓库或后台模型。"""
 
@@ -113,9 +198,11 @@ class TurnInput:
     game_context: GameContext | None = None
     # Phase-1 2B policy router compressed handoff summary for downstream deep brain
     handoff_brief: str = ""
-    # Per-member reasoning, output-length & resource-policy preferences
+    # Per-member reasoning, output-length, tone & resource-policy preferences
     reasoning_depth: str = "balanced"  # "fast" | "balanced" | "deep"
     output_length_mode: str = "auto"  # "auto" | "quick" | "200" | "400"
+    tone_style: str = ""  # one of VALID_TONE_STYLES; empty -> role/member default
+    custom_tone_note: str = ""  # optional <=120-char personal style override
     web_search_enabled: bool = False
     recommend_links_enabled: bool = False
     cn_resources_enabled: bool = True
@@ -461,6 +548,36 @@ def _reply_max_chars_for_prefs(depth: str, output_length_mode: str = "auto") -> 
     return _reply_max_chars_for_depth(depth)
 
 
+def resolve_tone_style(turn: TurnInput) -> str:
+    """Resolve the active tone_style for a turn (explicit pref or role/member default)."""
+    raw = (turn.tone_style or "").strip().lower()
+    if raw in VALID_TONE_STYLES:
+        return raw
+    return default_tone_style_for_member(turn.member_id, turn.member_role, turn.member_name)
+
+
+def tone_timeout_reply(turn: TurnInput) -> str:
+    """Return a tone-appropriate timeout fallback message for the active member."""
+    preset = TONE_STYLE_PRESETS.get(resolve_tone_style(turn)) or TONE_STYLE_PRESETS["pro_neutral"]
+    return str(preset["timeout_reply"])
+
+
+def _format_tone_prompt_block(turn: TurnInput, *, for_fast: bool = False) -> str:
+    """Build the per-member tone/persona prompt block and conditional avatar hint."""
+    style = resolve_tone_style(turn)
+    preset = TONE_STYLE_PRESETS.get(style) or TONE_STYLE_PRESETS["pro_neutral"]
+    guidance = preset["fast_guidance"] if for_fast else preset["cloud_guidance"]
+    lines = [f"【当前成员语气设定：{preset['label']}（{style}）】", guidance]
+    if for_fast:
+        lines.append(f"如需转交深脑，过渡语示例：「{preset['handoff_example']}」（切勿使用不合风格的口癖）。")
+    note = re.sub(r"[\r\n\t]+", " ", (turn.custom_tone_note or "")).strip()[:120]
+    if note:
+        lines.append(f"成员自定义风格补充：{note}")
+    if preset.get("use_avatar_persona") and turn.avatar_persona:
+        lines.append(f"当前具身形象：{turn.avatar_name}。{turn.avatar_persona}")
+    return "\n" + "\n".join(lines) + "\n"
+
+
 def _format_member_ai_prefs_prompt(turn: TurnInput) -> str:
     """Build per-member reasoning-depth, output-length, child-safe, and resource-site guidance."""
     parts: list[str] = []
@@ -634,6 +751,55 @@ def prepare_isolated_codex_home(
     return target
 
 
+def _cli_cloud_prompt(turn: TurnInput, reason: str, *, family_mcp: bool = False) -> str:
+    history_lines = []
+    for item in turn.history[-6:]:
+        who = turn.member_name if item.get("role") == "user" else "小树"
+        history_lines.append(f"{who}：{item.get('content', '')}")
+    history_block = "\n".join(history_lines) if history_lines else "（这是新对话的第一轮）"
+    role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
+    memory_block = (
+        "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
+        if turn.memory_snippets
+        else "（暂无与本轮相关的长期记忆）"
+    )
+    lookup_note = (
+        f"受限家庭 MCP 工具已挂载（xiaoshu_family）：可按需调用 ab_memory_search / weather_forecast / story_bookmark / kid_encyclopedia / github_read / home_status / propose_action，最多 {max(1, turn.max_lookup_steps)} 轮；严禁编造实时信息。"
+        if family_mcp
+        else "运行沙盒说明：当前未开启外部工具查询，请仅基于已有知识与本轮上下文回答。"
+    )
+
+    game_block = format_game_context_prompt(turn.game_context)
+    vision_privacy_note = ""
+    if turn.vision_frames and not turn.allow_cloud_vision:
+        vision_privacy_note = (
+            "画面隐私保护说明：本轮有现场图片，但家长尚未开启“允许阶段2画面发云端”开关，因此图片仅留在本地 MI50，未传给云端。"
+            "请仅基于文字问题友善回答，如有需要可提醒让爸爸妈妈开启画面上云开关或用文字补充画面内容。\n"
+        )
+    brief_block = (
+        f"本地 2B 策略路由器整理的本轮上下文交接摘要：\n{turn.handoff_brief}\n\n"
+        if turn.handoff_brief
+        else ""
+    )
+    ai_prefs_block = _format_member_ai_prefs_prompt(turn)
+    tone_block = _format_tone_prompt_block(turn, for_fast=False)
+    return (
+        f"{CLOUD_SYSTEM_PROMPT}\n\n"
+        f"当前对话成员：{turn.member_name}（角色：{role_label}）"
+        f"{tone_block}"
+        f"{lookup_note}\n"
+        f"{vision_privacy_note}"
+        f"{ai_prefs_block}\n"
+        f"{brief_block}"
+        f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n"
+        f"{game_block}\n"
+        f"近期对话：\n{history_block}\n\n"
+        f"本轮{turn.member_name}说：{turn.text}\n"
+        f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
+        "请只输出 JSON 对象："
+    )
+
+
 def build_freehand_cli_command(
     *, freehand_bin: str, model: str = "auto", effort: str = "low",
 ) -> list[str]:
@@ -779,13 +945,12 @@ class CognitiveRouter:
             lines = "\n".join(f"- {s}" for s in turn.memory_snippets[:5])
             memory_block = f"\n已按当前成员隔离筛选的长期记忆：\n{lines}\n"
         game_block = format_game_context_prompt(turn.game_context)
-        avatar_block = f"\n当前具身形象：{turn.avatar_name}。{turn.avatar_persona}\n" if turn.avatar_persona else ""
+        tone_block = _format_tone_prompt_block(turn, for_fast=True)
         pedagogy_block = f"\n{turn.pedagogy_prompt_injection}\n" if turn.pedagogy_prompt_injection else ""
         sys_prompt = (
             f"{FAST_SYSTEM_PROMPT}\n\n"
             f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
-            f"{'请保持适合7-12岁孩子的温暖有趣语气。' if turn.member_role == 'child' else '对方是大人或访客，可以自然礼貌交流，不必把对方当成小朋友。'}"
-            f"{avatar_block}"
+            f"{tone_block}"
             f"{pedagogy_block}"
             f"{memory_block}"
             f"{game_block}\n"
@@ -902,50 +1067,7 @@ class CognitiveRouter:
         cli_params: dict[str, Any] | None = None,
     ) -> RouteDecision:
         t0 = time.perf_counter()
-        history_lines = []
-        for item in turn.history[-6:]:
-            who = turn.member_name if item.get("role") == "user" else "小树"
-            history_lines.append(f"{who}：{item.get('content', '')}")
-        history_block = "\n".join(history_lines) if history_lines else "（这是新对话的第一轮）"
-        role_label = {"child": "儿童", "parent": "家长", "guest": "访客"}.get(turn.member_role, "家庭成员")
-        memory_block = (
-            "\n".join(f"- {s}" for s in turn.memory_snippets[:6])
-            if turn.memory_snippets
-            else "（暂无与本轮相关的长期记忆）"
-        )
-        lookup_note = (
-            f"受限家庭 MCP 工具已挂载（xiaoshu_family）：可按需调用 ab_memory_search / weather_forecast / story_bookmark / kid_encyclopedia / github_read / home_status / propose_action，最多 {max(1, turn.max_lookup_steps)} 轮；严禁编造实时信息。"
-            if turn.allow_external_lookup
-            else "运行沙盒说明：当前未开启外部工具查询，请仅基于已有知识与本轮上下文回答。"
-        )
-
-        game_block = format_game_context_prompt(turn.game_context)
-        vision_privacy_note = ""
-        if turn.vision_frames and not turn.allow_cloud_vision:
-            vision_privacy_note = (
-                "画面隐私保护说明：本轮有现场图片，但家长尚未开启“允许阶段2画面发云端”开关，因此图片仅留在本地 MI50，未传给云端。"
-                "请仅基于文字问题友善回答，如有需要可提醒让爸爸妈妈开启画面上云开关或用文字补充画面内容。\n"
-            )
-        brief_block = (
-            f"本地 2B 策略路由器整理的本轮上下文交接摘要：\n{turn.handoff_brief}\n\n"
-            if turn.handoff_brief
-            else ""
-        )
-        ai_prefs_block = _format_member_ai_prefs_prompt(turn)
-        prompt = (
-            f"{CLOUD_SYSTEM_PROMPT}\n\n"
-            f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
-            f"{lookup_note}\n"
-            f"{vision_privacy_note}"
-            f"{ai_prefs_block}\n"
-            f"{brief_block}"
-            f"已按当前成员隔离筛选的长期记忆：\n{memory_block}\n"
-            f"{game_block}\n"
-            f"近期对话：\n{history_block}\n\n"
-            f"本轮{turn.member_name}说：{turn.text}\n"
-            f"本地快模型请求深度思考原因：{reason or '需要更完整清晰的讲解'}\n"
-            "请只输出 JSON 对象："
-        )
+        prompt = _cli_cloud_prompt(turn, reason, family_mcp=turn.allow_external_lookup)
 
         work_dir = SETTINGS.runtime_dir / "cache" / "codex_scratch"
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -1071,7 +1193,7 @@ class CognitiveRouter:
             return RouteDecision(
                 route="cloud",
                 emotion="gentle",
-                reply="这个问题想得太久啦，小树先陪你聊点别的，或者你可以再问短一点哦！",
+                reply=tone_timeout_reply(turn),
                 card=None,
                 cloud_reason="",
                 elapsed_ms=elapsed_ms,
@@ -1113,7 +1235,7 @@ class CognitiveRouter:
         if reason.startswith("tool_intent:") and turn.allow_external_lookup and include_tool_hint:
             tool_hint += (
                 "\n本轮问题需要实时信息或家庭记忆：请先调用对应工具（天气用 weather_forecast，回忆用 ab_memory_search，家居状态用 home_status），"
-                "拿到结果后再用孩子能听懂的话回答；工具失败或没有结果时，如实告诉孩子，不要编造。"
+                "拿到结果后再按当前成员语气清晰回答；工具失败或没有结果时，如实说明，不要编造。"
             )
         vision_privacy_note = ""
         can_send_vision = bool(turn.vision_frames and (allow_local_vision or turn.allow_cloud_vision))
@@ -1127,12 +1249,14 @@ class CognitiveRouter:
             else ""
         )
         ai_prefs_block = _format_member_ai_prefs_prompt(turn)
+        tone_block = _format_tone_prompt_block(turn, for_fast=False)
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
                     f"{CLOUD_SYSTEM_PROMPT}\n\n"
                     f"当前对话成员：{turn.member_name}（角色：{role_label}）。"
+                    f"{tone_block}"
                     f"{brief_note}"
                     f"{ai_prefs_block}\n"
                     f"已按当前成员隔离筛选的长期记忆：\n{mem_lines}"
@@ -1390,7 +1514,7 @@ class CognitiveRouter:
                     if self._active_procs.get(session_id) is proc:
                         await self.cancel_session_slow_path(session_id)
         except asyncio.TimeoutError:
-            return fallback("freehand_cli_timeout", "这次等得有点久，请稍后再试。")
+            return fallback("freehand_cli_timeout", tone_timeout_reply(turn))
         except (OSError, ValueError):
             return fallback("freehand_cli_setup_failed", "请检查 Freehand 的安装路径和 Python 运行环境。")
         if proc.returncode == 2:
@@ -1441,9 +1565,11 @@ class CognitiveRouter:
         mem_block = "\n".join(f"- {s}" for s in turn.memory_snippets[:6]) if turn.memory_snippets else "（暂无）"
         brief_block = f"本地 2B 整理的上下文交接摘要：{turn.handoff_brief}\n" if turn.handoff_brief else ""
         ai_prefs_block = _format_member_ai_prefs_prompt(turn)
+        tone_block = _format_tone_prompt_block(turn, for_fast=False)
         prompt = (
             f"{CLOUD_SYSTEM_PROMPT}\n\n"
-            f"当前对话成员：{turn.member_name}（角色：{role_label}）\n"
+            f"当前对话成员：{turn.member_name}（角色：{role_label}）"
+            f"{tone_block}"
             f"{ai_prefs_block}"
             f"{brief_block}"
             f"相关长期记忆：\n{mem_block}\n"
@@ -1540,7 +1666,7 @@ class CognitiveRouter:
             return RouteDecision(
                 route="cloud",
                 emotion="gentle",
-                reply="这个问题想得太久啦，小树先陪你聊点别的吧！",
+                reply=tone_timeout_reply(turn),
                 card=None,
                 cloud_reason="cursor_cli_timeout",
                 elapsed_ms=elapsed_ms,

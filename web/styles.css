@@ -1664,7 +1664,9 @@ body[data-ui-profile="child_easy"] {
   color: var(--muted);
   font-size: 11px;
 }
+.cli-param-field input,
 .cli-param-field select {
+  min-width: 0;
   min-height: 36px;
   padding: 5px 9px;
   border-radius: 10px;
@@ -2880,7 +2882,16 @@ body[data-state="thinking"] .avatar-rig { animation: sway 1.6s ease-in-out infin
 body[data-state="thinking"][data-stage="searching"] .avatar-rig { animation: searchPeek 1.5s ease-in-out infinite; }
 body[data-state="thinking"][data-stage="deep_thinking"] .avatar-rig { animation: deepThinkBob 2.0s ease-in-out infinite; }
 body[data-state="thinking"][data-stage="organizing"] .avatar-rig { animation: organizeLift 0.95s ease-in-out infinite; }
-body[data-state="speaking"] .avatar-rig { animation: bounceSpeak 0.65s ease-in-out infinite; }
+body[data-state="speaking"] .avatar-rig {
+  animation: talkCadence 0.42s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transform-origin: center 78%;
+}
+@keyframes talkCadence {
+  0%, 100% { transform: translateY(0) scaleX(1) scaleY(1); }
+  28% { transform: translateY(-3px) scaleX(1.018) scaleY(0.985); }
+  58% { transform: translateY(-1px) scaleX(0.988) scaleY(1.022); }
+  82% { transform: translateY(-2.5px) scaleX(1.012) scaleY(0.992); }
+}
 body[data-state="idle"] .avatar-rig .linglian-avatar,
 body[data-state="thinking"] .avatar-rig .linglian-avatar,
 body[data-state="speaking"] .avatar-rig .linglian-avatar {

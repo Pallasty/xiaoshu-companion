@@ -100,7 +100,7 @@ print(json.dumps({"emotion":"happy", "reply":"你好呀！", "card_title":"小�
     result = asyncio.run(agent.slow_reason(
         "test", TurnInput("测试问题", history=[{"role": "user", "content": "上一轮"}],
                           allow_cloud_vision=True, image_paths=["private.png"], member_name="名字哨兵",
-                          memory_snippets=["家庭私事"],
+                          custom_tone_note="语气哨兵", memory_snippets=["家庭私事"],
                           handoff_brief="交接哨兵"), reason="路由哨兵",
         backend="freehand_cli", cli_params={"freehand_model": "gpt-6.1-sol", "freehand_effort": "medium",
                                            "agent_workspace_dir": str(fake_cli.parent), "codex_trust_mcp": True},

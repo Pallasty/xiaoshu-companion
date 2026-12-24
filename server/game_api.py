@@ -279,6 +279,8 @@ def build_game_companion_router(runtime: Any) -> tuple[APIRouter, GameSessionReg
         active_av = get_avatar(sess.avatar_id)
         game_mems = runtime.store.list_game_memories(member_id=sess.member_id, game_id=sess.game_id, limit=6)
         mem_snippets = [f"[{m['category']}] {m['mem_key']}: {m['content']}" for m in game_mems]
+        member_obj = runtime.store.get_member(sess.member_id)
+        member_ai_prefs = member_obj.effective_ai_prefs() if member_obj is not None else {}
         return TurnInput(
             text=user_text,
             history=list(sess.history),
@@ -299,6 +301,8 @@ def build_game_companion_router(runtime: Any) -> tuple[APIRouter, GameSessionReg
             game_context=game_context,
             reasoning_depth="fast",
             output_length_mode=output_length_mode,
+            tone_style=str(member_ai_prefs.get("tone_style") or ""),
+            custom_tone_note=str(member_ai_prefs.get("custom_tone_note") or ""),
             web_search_enabled=False,
             recommend_links_enabled=False,
             cn_resources_enabled=False,

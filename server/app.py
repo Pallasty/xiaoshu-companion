@@ -146,6 +146,7 @@ class ParentControls:
     home_l1_enabled: bool = False  # Stage B: Parent gate for non-AVR L1 home devices (HA/MQTT lights/scenes)
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
+    family_daily_mode: bool = False  # Admin-gated trusted-LAN mode: auto-enable L0 chat/tone/history/memory for household members while keeping L2/CLI hard-locked
     tts_engine_mode: str = "kokoro"  # "kokoro" | "dual_story" | "omnivoice"
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
     # CLI runtime parameters (human-friendly parent controls)
@@ -190,6 +191,7 @@ class ParentControls:
             "home_l1_enabled": self.home_l1_enabled,
             "cloud_lookup_enabled": self.cloud_lookup_enabled,
             "voiceprint_enabled": self.voiceprint_enabled,
+            "family_daily_mode": self.family_daily_mode,
             "tts_engine_mode": self.tts_engine_mode,
             "cloud_turn_budget": self.cloud_turn_budget,
             **self.cli_params_dict(),
@@ -294,6 +296,12 @@ class SessionRecord:
         return bool((self.private_member == self.member_id and self.private_until > time.monotonic())
                     or RUNTIME.verify_advanced_token(self.admin_header))
 
+    def daily_access(self, *, family_daily_mode: bool = False) -> bool:
+        """L0 everyday companion access (turns/tone/own-memory) without elevating L2/CLI privileges."""
+        if self.authorized():
+            return True
+        return bool(family_daily_mode and self.member_role in {"child", "parent"})
+
 
 
 class CompanionRuntime:
@@ -338,6 +346,11 @@ class CompanionRuntime:
         elif self.store.voiceprint_counts():
             # Restore enabled state automatically if parent already enrolled local voiceprints
             self.controls.voiceprint_enabled = True
+        fdm_saved = self.store.get_setting("family_daily_mode", "").strip().lower()
+        if fdm_saved in ("1", "true", "yes"):
+            self.controls.family_daily_mode = True
+        elif fdm_saved in ("0", "false", "no"):
+            self.controls.family_daily_mode = False
         tts_mode_saved = self.store.get_setting("tts_engine_mode", "").strip().lower()
         if tts_mode_saved in TTS_ENGINE_MODES:
             self.controls.tts_engine_mode = tts_mode_saved
@@ -1639,6 +1652,10 @@ def _apply_parent_controls(
             for live in RUNTIME.sessions.values():
                 live.clear_draft()
         RUNTIME.store.set_setting("voiceprint_enabled", "1" if enabled else "0")
+    if "family_daily_mode" in payload:
+        fdm_enabled = bool(payload["family_daily_mode"])
+        RUNTIME.controls.family_daily_mode = fdm_enabled
+        RUNTIME.store.set_setting("family_daily_mode", "1" if fdm_enabled else "0")
     if "tts_engine_mode" in payload:
         raw_tts_mode = str(payload["tts_engine_mode"] or "").strip().lower()
         if raw_tts_mode in TTS_ENGINE_MODES:
@@ -2503,6 +2520,7 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
         session.public_lesson_until = time.monotonic() + 120
     await _send_json(ws, {"type": "assistant_text", "text": answer.text, "route": "local",
                           "decision": answer.source, "phase": "direct", "emotion": "gentle",
+                          "public_mode": True,
                           "turn_id": turn_id, "card": None})
     await _stream_tts_reply(ws, session, turn_id, answer.text, "gentle")
     if session.turn_seq == turn_id:
@@ -2656,7 +2674,7 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
-        if not session.authorized():
+        if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
             await _public_turn(ws, session, turn_id, child_text, frames, solo=solo)
             return
         # 1.5. Zero-latency instant voice commands (no LLM call; inspired by freefall).
@@ -2769,7 +2787,7 @@ async def _handle_turn(
             # No await between checking and charging a shared budget. Recheck after the lock.
             if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
                     or session.member_role not in {"child", "parent"} or override_backend
-                    or not session.authorized()
+                    or not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)
                     or not RUNTIME.controls.cloud_lookup_enabled
                     or RUNTIME.controls.cloud_mode != "hybrid"):
                 return False
@@ -2808,7 +2826,7 @@ async def _handle_turn(
             ):
                 candidate = evidence.canonical_request
             if (session.member_id != bound_id or session.turn_seq != turn_id
-                    or not session.authorized()):
+                    or not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)):
                 return
             private = await personal_answer(RUNTIME.ab, candidate or child_text, bound_id, session.member_role,
                                              mode, bitemporal=RUNTIME.bitemporal)
@@ -2862,6 +2880,8 @@ async def _handle_turn(
             game_context=session.game_context,
             reasoning_depth=str(override_depth or active_ai_prefs.get("reasoning_depth") or "balanced"),
             output_length_mode=str(override_output_length or active_ai_prefs.get("output_length_mode") or "auto"),
+            tone_style=str(active_ai_prefs.get("tone_style") or ""),
+            custom_tone_note=str(active_ai_prefs.get("custom_tone_note") or ""),
             web_search_enabled=bool(active_ai_prefs.get("web_search_enabled")),
             recommend_links_enabled=bool(active_ai_prefs.get("recommend_links_enabled")),
             cn_resources_enabled=bool(active_ai_prefs.get("cn_resources_enabled", True)),
@@ -3766,7 +3786,7 @@ async def companion_ws(ws: WebSocket):
                     if (member and member.role in {"child", "parent"} and msg.get("member_id") == session.member_id
                             and _approve_member(msg)):
                         session.private_member = session.member_id
-                        session.private_until = time.monotonic() + 900
+                        session.private_until = time.monotonic() + 7200
                         session.history_token = secrets.token_urlsafe(32)
                         _bind_session_member(session, member)
                         if (pending and time.monotonic() < pending.deadline
@@ -3779,7 +3799,7 @@ async def companion_ws(ws: WebSocket):
                 msg.clear()
                 await _send_json(ws, {"type": "personal_access", "enabled": session.authorized(),
                                       "history_token": session.history_token, **offer,
-                                      "member_id": session.member_id, "expires_in_s": 900})
+                                      "member_id": session.member_id, "expires_in_s": 7200})
                 offer.clear()
                 continue
             if mtype == "set_ai_prefs" and (

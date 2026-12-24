@@ -23,12 +23,33 @@ VALID_PROPOSAL_KINDS = ("new_member", "member_pref", "family_memory")
 VALID_UI_PROFILES = ("parent_pro", "child_easy", "hold_to_talk")
 VALID_REASONING_DEPTHS = ("fast", "balanced", "deep")
 VALID_OUTPUT_LENGTH_MODES = ("auto", "quick", "200", "400")
+VALID_TONE_STYLES = (
+    "child_playful",
+    "family_helper",
+    "study_coach",
+    "gentle_elegant",
+    "pro_neutral",
+    "polite_guest",
+)
+
+
+def default_tone_style_for_member(member_id: str, role: str, display_name: str = "") -> str:
+    """Choose a role-appropriate default conversation tone preset for each household member."""
+    if role == "child":
+        return "child_playful"
+    if role == "guest":
+        return "polite_guest"
+    low_id = (member_id or "").strip().lower()
+    if low_id == "mom" or "妈" in (display_name or ""):
+        return "family_helper"
+    return "pro_neutral"
 
 
 def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "") -> dict[str, Any]:
-    """Choose sensible per-member inference, length, resource-region, child-safe, and site defaults."""
+    """Choose sensible per-member inference, length, tone, resource-region, child-safe, and site defaults."""
     low_id = (member_id or "").strip().lower()
     is_mom = low_id == "mom" or "妈" in (display_name or "")
+    tone_style = default_tone_style_for_member(member_id, role, display_name)
     if role == "child":
         sites = ["bilibili", "cctv", "kepuchina", "baike"]
         return {
@@ -36,6 +57,8 @@ def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "
             "max_input_chars": 240,
             "reasoning_depth": "balanced",
             "output_length_mode": "auto",
+            "tone_style": tone_style,
+            "custom_tone_note": "",
             "web_search_enabled": False,
             "recommend_links_enabled": False,
             "cn_resources_enabled": True,
@@ -51,6 +74,8 @@ def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "
             "max_input_chars": 900 if is_mom else 800,
             "reasoning_depth": "deep" if is_mom else "balanced",
             "output_length_mode": "auto",
+            "tone_style": tone_style,
+            "custom_tone_note": "",
             "web_search_enabled": True,
             "recommend_links_enabled": True,
             "cn_resources_enabled": True,
@@ -65,6 +90,8 @@ def default_ai_prefs_for_member(member_id: str, role: str, display_name: str = "
         "max_input_chars": 400,
         "reasoning_depth": "fast",
         "output_length_mode": "auto",
+        "tone_style": tone_style,
+        "custom_tone_note": "",
         "web_search_enabled": False,
         "recommend_links_enabled": False,
         "cn_resources_enabled": True,
@@ -108,6 +135,12 @@ def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str 
     if out_len not in VALID_OUTPUT_LENGTH_MODES:
         out_len = base["output_length_mode"]
 
+    tone_style = str(data.get("tone_style", base["tone_style"])).strip().lower()
+    if tone_style not in VALID_TONE_STYLES:
+        tone_style = base["tone_style"]
+    raw_tone_note = data.get("custom_tone_note", base["custom_tone_note"])
+    custom_tone_note = re.sub(r"[\r\n\t]+", " ", str(raw_tone_note or "")).strip()[:120]
+
     web_search = bool(data.get("web_search_enabled", base["web_search_enabled"]))
     rec_links = bool(data.get("recommend_links_enabled", base["recommend_links_enabled"]))
     cn_res = bool(data.get("cn_resources_enabled", base["cn_resources_enabled"]))
@@ -136,6 +169,8 @@ def sanitize_ai_prefs(raw: Any, *, member_id: str, role: str, display_name: str 
         "max_input_chars": max_input_chars,
         "reasoning_depth": depth,
         "output_length_mode": out_len,
+        "tone_style": tone_style,
+        "custom_tone_note": custom_tone_note,
         "web_search_enabled": web_search,
         "recommend_links_enabled": rec_links,
         "cn_resources_enabled": cn_res,
@@ -712,6 +747,8 @@ class HouseholdStore:
             "max_input_chars",
             "reasoning_depth",
             "output_length_mode",
+            "tone_style",
+            "custom_tone_note",
             "web_search_enabled",
             "recommend_links_enabled",
             "cn_resources_enabled",

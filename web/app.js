@@ -27,6 +27,8 @@
   const prefMaxInputSlider = document.getElementById("prefMaxInputSlider");
   const prefMaxInputVal = document.getElementById("prefMaxInputVal");
   const prefMemoryMode = document.getElementById("prefMemoryMode");
+  const prefToneStyle = document.getElementById("prefToneStyle");
+  const prefCustomToneNote = document.getElementById("prefCustomToneNote");
   const prefReasoningDepthSlider = document.getElementById("prefReasoningDepthSlider");
   const prefReasoningDepthVal = document.getElementById("prefReasoningDepthVal");
   const prefOutputLengthSlider = document.getElementById("prefOutputLengthSlider");
@@ -109,6 +111,9 @@
   const agentWorkspaceSelect = document.getElementById("agentWorkspaceSelect");
   const ttsEngineModeSelect = document.getElementById("ttsEngineModeSelect");
   const advTargetMemberSelect = document.getElementById("advTargetMemberSelect");
+  const advMemberPills = document.getElementById("advMemberPills");
+  const familyDailyModeCheck = document.getElementById("familyDailyModeCheck");
+  let familyDailyModeEnabled = false;
   const advMemberPolicyHint = document.getElementById("advMemberPolicyHint");
   const advMemberBackendSelect = document.getElementById("advMemberBackendSelect");
   const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
@@ -337,10 +342,44 @@
     oldestLoadedTurnId = null;
     updateHistoryTopBar();
     if (userBubble) userBubble.textContent = "";
-    if (botBubble) botBubble.textContent = "公开模式可以直接聊天。需要个人记忆时，请家长点锁解锁。";
+    if (botBubble) {
+      botBubble.textContent = familyDailyModeEnabled
+        ? "家庭日常模式已开启，直接说话就能记录对话与学习记忆；需要电脑节点或修改高级权限时请点锁解锁。"
+        : "公开模式可以直接聊天。需要个人记忆时，请家长点锁解锁。";
+    }
+    updatePublicModeBanner();
     liveTurnArchived = true;
     renderCard(null);
   }
+
+  function updatePublicModeBanner() {
+    const pubBanner = document.getElementById("publicModeBanner");
+    if (!pubBanner) return;
+    if (personalKey) {
+      pubBanner.style.display = "none";
+      return;
+    }
+    const active = getActiveMemberObj();
+    const isHouseholdMember = active && (active.role === "child" || active.role === "parent");
+    const span = pubBanner.querySelector("span");
+    const btn = document.getElementById("publicModeUnlockBtn");
+    pubBanner.style.display = "flex";
+    if (familyDailyModeEnabled && isHouseholdMember) {
+      pubBanner.style.background = "rgba(86,214,158,0.12)";
+      pubBanner.style.borderColor = "rgba(86,214,158,0.35)";
+      if (span) span.textContent = `🏠 家庭日常模式（${active.display_name}）· 会话/语气/记忆自动生效；电脑节点与改权限需密码解锁`;
+      if (btn) btn.textContent = "密码解锁";
+    } else {
+      pubBanner.style.background = "rgba(255,196,87,0.14)";
+      pubBanner.style.borderColor = "rgba(255,196,87,0.35)";
+      if (span) span.textContent = "🔒 当前为公开基础模式（无个人记忆、工具与电脑节点权限）";
+      if (btn) btn.textContent = "点此解锁";
+    }
+  }
+
+  document.getElementById("publicModeUnlockBtn")?.addEventListener("click", () => {
+    personalLock?.click();
+  });
 
   personalLock.addEventListener("click", () => {
     if (personalKey) {
@@ -776,8 +815,17 @@
 
   function syncAvatarExpressionSprite(state, emotion) {
     if (!linglianAvatarImg) return;
-    const preset = avatarPresets.find((p) => p.id === currentAvatarId);
-    if (!preset || !preset.image_url) return;
+    let preset = avatarPresets.find((p) => p.id === currentAvatarId);
+    // Default "xiaoshu" renders linglian's sprite, so share linglian's expression pack seamlessly.
+    if (preset && preset.id === "xiaoshu" && !preset.image_url) {
+      const linglian = avatarPresets.find((p) => p.id === "linglian");
+      if (linglian && linglian.image_url) preset = linglian;
+    }
+    if (!preset || !preset.image_url) {
+      currentExprKey = "idle";
+      if (avatarBlinkGroup) avatarBlinkGroup.style.display = "";
+      return;
+    }
     const exprs = preset.expressions || {};
     const wanted = resolveAvatarExpressionKey(state || document.body.dataset.state || "idle", emotion || document.body.dataset.emotion || "happy");
     const targetUrl = (wanted !== "idle" && exprs[wanted]) ? exprs[wanted] : preset.image_url;
@@ -1981,6 +2029,11 @@
     if (voiceprintCheck && typeof c.voiceprint_enabled === "boolean") {
       voiceprintCheck.checked = c.voiceprint_enabled;
     }
+    if (typeof c.family_daily_mode === "boolean") {
+      familyDailyModeEnabled = c.family_daily_mode;
+      if (familyDailyModeCheck) familyDailyModeCheck.checked = c.family_daily_mode;
+      updatePublicModeBanner();
+    }
     if (codexSandboxSelect && c.codex_sandbox_mode) codexSandboxSelect.value = c.codex_sandbox_mode;
     if (cursorExecModeSelect && c.cursor_exec_mode) cursorExecModeSelect.value = c.cursor_exec_mode;
     if (codexTrustMcpCheck && typeof c.codex_trust_mcp === "boolean") codexTrustMcpCheck.checked = c.codex_trust_mcp;
@@ -2149,23 +2202,29 @@
     }
   }
 
+  function getAdvTargetMemberObj() {
+    const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : "") || activeMemberId;
+    return membersCache.find((m) => m.member_id === mid) || getActiveMemberObj();
+  }
+
   function renderParentWorkspacePanel() {
     if (!parentWorkspaceBox) return;
-    const member = getActiveMemberObj();
+    const member = getAdvTargetMemberObj();
     const isParent = member && member.role === "parent";
     if (!isParent) {
       if (agentPolicyEditor) agentPolicyEditor.classList.add("hidden");
       if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.add("hidden");
       if (nodeTasksList) nodeTasksList.classList.add("hidden");
       if (parentWorkspaceGuardLine) {
-        parentWorkspaceGuardLine.textContent = "当前成员为非家长角色，电脑端节点任务与主机目录权限已硬隔离关闭（仅爸爸/妈妈等家长角色可配置）。";
+        const who = member ? `「${member.display_name}」` : "当前成员";
+        parentWorkspaceGuardLine.textContent = `${who} 为非家长角色，主机目录白名单与电脑节点任务已按角色边界硬隔离关闭（在上方家庭成员列表点击爸爸/妈妈/Cedric 等家长成员即可分别配置）。`;
       }
       return;
     }
     if (agentPolicyEditor) agentPolicyEditor.classList.remove("hidden");
     if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.remove("hidden");
     if (parentWorkspaceGuardLine) {
-      parentWorkspaceGuardLine.textContent = `当前正在配置家长「${member.display_name}」的权限；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。`;
+      parentWorkspaceGuardLine.textContent = `当前正在配置家长「${member.display_name}」的 Agent 目录白名单；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。`;
     }
     const policy = member.agent_policy || { read_paths: [], write_paths: [], allow_node_tasks: true };
     if (policyAllowNodeTasksCheck) policyAllowNodeTasksCheck.checked = Boolean(policy.allow_node_tasks !== false);
@@ -2174,13 +2233,13 @@
     if (agentPolicyStatusLine) {
       const rc = (policy.read_paths || []).length;
       const wc = (policy.write_paths || []).length;
-      agentPolicyStatusLine.textContent = `已配置：可读 ${rc} 个目录 · 可写 ${wc} 个目录${wc === 0 ? "（默认只读）" : ""}`;
+      agentPolicyStatusLine.textContent = `「${member.display_name}」已配置：可读 ${rc} 个目录 · 可写 ${wc} 个目录${wc === 0 ? "（默认只读）" : ""}`;
     }
   }
 
   async function refreshNodeTasks() {
     if (!nodeTasksList) return;
-    const member = getActiveMemberObj();
+    const member = getAdvTargetMemberObj();
     if (!member || member.role !== "parent") return;
     nodeTasksList.classList.remove("hidden");
     nodeTasksList.innerHTML = "<div class='meta-line'>正在读取电脑端节点任务…</div>";
@@ -2222,7 +2281,7 @@
   }
 
   async function saveAgentPolicy() {
-    const member = getActiveMemberObj();
+    const member = getAdvTargetMemberObj();
     if (!member || member.role !== "parent") return;
     const readPaths = (policyReadPathsInput ? policyReadPathsInput.value : "")
       .split("\n")
@@ -2234,9 +2293,11 @@
       .filter(Boolean);
     const allowNodeTasks = policyAllowNodeTasksCheck ? policyAllowNodeTasksCheck.checked : true;
     try {
+      const headers = { "Content-Type": "application/json" };
+      if (advancedUnlockToken) headers["X-Advanced-Token"] = advancedUnlockToken;
       const resp = await privateFetch(`/api/household/members/${encodeURIComponent(member.member_id)}/agent_policy`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           read_paths: readPaths,
           write_paths: writePaths,
@@ -2246,12 +2307,12 @@
       const d = await resp.json();
       if (resp.ok && d.ok) {
         if (Array.isArray(d.members)) {
-          applyMembers(d.members, d.member || null);
+          applyMembers(d.members, member.member_id === activeMemberId ? (d.member || null) : null);
         }
         renderParentWorkspacePanel();
-        metaLine.textContent = `已保存「${member.display_name}」的 Agent 权限策略`;
+        metaLine.textContent = `已保存「${member.display_name}」的 Agent 目录白名单`;
       } else {
-        metaLine.textContent = `保存权限失败：${d.error || "请重试"}`;
+        metaLine.textContent = `保存权限失败：${d.error || "请先解锁 6 位管理员密码"}`;
       }
     } catch (_) {
       metaLine.textContent = "保存权限失败：网络错误";
@@ -2422,20 +2483,49 @@
     loadMemberAdvancedPolicies();
   }
 
+  function selectAdvTargetMember(memberId) {
+    if (!memberId) return;
+    advSelectedMemberId = memberId;
+    if (advTargetMemberSelect) advTargetMemberSelect.value = memberId;
+    if (advMemberPills) {
+      advMemberPills.querySelectorAll(".config-member-pill").forEach((el) => {
+        el.classList.toggle("is-selected", el.dataset.memberId === memberId);
+      });
+    }
+    renderSelectedMemberAdvancedPolicy();
+    renderParentWorkspacePanel();
+  }
+
   function populateAdvMemberSelector() {
-    if (!advTargetMemberSelect) return;
+    if (!advTargetMemberSelect && !advMemberPills) return;
     const prev = advSelectedMemberId || activeMemberId;
-    advTargetMemberSelect.innerHTML = "";
-    membersCache.forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m.member_id;
-      const roleLabel = isAdminMemberObj(m) ? "管理员" : (m.role === "parent" ? "家长" : (m.role === "child" ? "儿童" : "访客"));
-      opt.textContent = `${m.display_name || m.member_id}（${roleLabel}）`;
-      advTargetMemberSelect.appendChild(opt);
-    });
     const exists = membersCache.some((m) => m.member_id === prev);
     advSelectedMemberId = exists ? prev : (membersCache[0] ? membersCache[0].member_id : activeMemberId);
-    if (advSelectedMemberId) advTargetMemberSelect.value = advSelectedMemberId;
+    if (advTargetMemberSelect) {
+      advTargetMemberSelect.innerHTML = "";
+      membersCache.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.member_id;
+        const roleLabel = isAdminMemberObj(m) ? "管理员" : (m.role === "parent" ? "家长" : (m.role === "child" ? "儿童" : "访客"));
+        opt.textContent = `${m.display_name || m.member_id}（${roleLabel}）`;
+        advTargetMemberSelect.appendChild(opt);
+      });
+      if (advSelectedMemberId) advTargetMemberSelect.value = advSelectedMemberId;
+    }
+    if (advMemberPills) {
+      advMemberPills.innerHTML = "";
+      membersCache.forEach((m) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const roleLabel = isAdminMemberObj(m) ? "管理员" : (m.role === "parent" ? "家长" : (m.role === "child" ? "儿童" : "访客"));
+        btn.className = `config-member-pill${m.member_id === advSelectedMemberId ? " is-selected" : ""}`;
+        btn.dataset.memberId = m.member_id;
+        btn.textContent = `${m.avatar_emoji || "👤"} ${m.display_name} · ${roleLabel}`;
+        btn.addEventListener("click", () => selectAdvTargetMember(m.member_id));
+        advMemberPills.appendChild(btn);
+      });
+    }
+    renderParentWorkspacePanel();
   }
 
   function renderSelectedMemberAdvancedPolicy() {
@@ -2549,8 +2639,7 @@
 
   if (advTargetMemberSelect) {
     advTargetMemberSelect.addEventListener("change", () => {
-      advSelectedMemberId = advTargetMemberSelect.value;
-      renderSelectedMemberAdvancedPolicy();
+      selectAdvTargetMember(advTargetMemberSelect.value);
     });
   }
   [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advPublicMethodCheck, advPublicSkillCheck, advMemberDesktopAgentCheck].forEach((el) => {
@@ -2630,6 +2719,8 @@
       aiPrefsHeading.textContent = `🧠 正在配置「${memberName}」推理与资源偏好${suffix}`;
     }
     if (prefMemoryMode) prefMemoryMode.value = p.memory_mode || "explicit";
+    if (prefToneStyle && p.tone_style) prefToneStyle.value = p.tone_style;
+    if (prefCustomToneNote) prefCustomToneNote.value = p.custom_tone_note || "";
     if (prefMaxRecordSlider) prefMaxRecordSlider.value = String(maxRecS);
     if (prefMaxRecordVal) prefMaxRecordVal.textContent = `${maxRecS} 秒`;
     if (prefMaxInputSlider) prefMaxInputSlider.value = String(maxInChars);
@@ -2681,6 +2772,8 @@
       max_record_s: maxRecS,
       max_input_chars: maxInChars,
       memory_mode: prefMemoryMode?.value || "explicit",
+      tone_style: prefToneStyle?.value || "",
+      custom_tone_note: (prefCustomToneNote?.value || "").trim().slice(0, 120),
       reasoning_depth: depth,
       output_length_mode: outLen,
       web_search_enabled: webSearch,
@@ -2699,6 +2792,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
+      if (resp.status === 403) {
+        const lockHint = "🔒 请先点击锁图标或解锁管理员口令后再保存成员配置";
+        if (metaLine) metaLine.textContent = lockHint;
+        const saveHint = document.getElementById("aiPrefsSaveHint");
+        if (saveHint) saveHint.textContent = lockHint;
+        return;
+      }
       const d = await resp.json();
       if (resp.ok && d.ok && Array.isArray(d.members)) {
         applyMembers(d.members, targetId === activeMemberId ? (d.member || null) : null);
@@ -2896,7 +2996,9 @@
             personalLock.textContent = "🔓";
             personalLock.title = "结束个人对话";
             personalLock.setAttribute("aria-label", personalLock.title);
-            metaLine.textContent = "个人对话已开启 · 15 分钟有效";
+            updatePublicModeBanner();
+            const mins = Math.max(1, Math.round((msg.expires_in_s || 7200) / 60));
+            metaLine.textContent = `个人对话已开启 · ${mins} 分钟有效`;
             botBubble.textContent = "可以继续刚才的话题，也可以问我记得什么。";
             hydrateChatHistoryForMember(activeMemberId);
             personalTimer = setTimeout(() => {
@@ -4207,6 +4309,11 @@
       setTimeout(refreshVoiceprintStatus, 150);
     });
   }
+  if (familyDailyModeCheck) {
+    familyDailyModeCheck.addEventListener("change", () => {
+      sendJson({ type: "set_controls", family_daily_mode: familyDailyModeCheck.checked, advanced_token: advancedUnlockToken });
+    });
+  }
 
   if (voiceprintMemberSelect) {
     voiceprintMemberSelect.addEventListener("change", () => {
@@ -4265,6 +4372,8 @@
     prefMaxInputSlider.addEventListener("change", saveCurrentMemberAiPrefs);
   }
   prefMemoryMode?.addEventListener("change", saveCurrentMemberAiPrefs);
+  prefToneStyle?.addEventListener("change", saveCurrentMemberAiPrefs);
+  prefCustomToneNote?.addEventListener("change", saveCurrentMemberAiPrefs);
   if (prefReasoningDepthSlider) {
     prefReasoningDepthSlider.addEventListener("input", () => {
       const d = DEPTH_SLIDER_VALUES[Number(prefReasoningDepthSlider.value)] || "balanced";

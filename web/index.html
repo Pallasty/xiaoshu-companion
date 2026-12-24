@@ -275,6 +275,21 @@
               <span class="meta-line" id="aiPrefsSaveHint">按成员独立保存，切换角色或声纹识别后自动切换</span>
             </div>
             <div class="ai-prefs-sliders">
+              <label>对话语气风格
+                <select id="prefToneStyle">
+                  <option value="child_playful">🌱 童趣陪伴（7-12岁儿童，温暖生动）</option>
+                  <option value="family_helper">🏡 家庭助手（亲切务实，日常与育儿）</option>
+                  <option value="study_coach">📚 学习助教（启发拆解，结构清晰）</option>
+                  <option value="gentle_elegant">🌸 温柔优雅（从容温润，清雅得体）</option>
+                  <option value="pro_neutral">🧭 专业中性（客观直接，结论先行）</option>
+                  <option value="polite_guest">🤝 礼貌访客（大方得体，简洁克制）</option>
+                </select>
+                <small>不同成员可独立设定回复语气，避免成人成员也被儿童化称呼或哄劝。</small>
+              </label>
+              <label>自定义语气补充（可选）
+                <input type="text" id="prefCustomToneNote" maxlength="120" placeholder="例如：技术问题直接给结论和命令，少寒暄" />
+                <small>最多 120 字，会附加在当前成员的语气提示词后。</small>
+              </label>
               <label>个人长期记忆
                 <select id="prefMemoryMode">
                   <option value="history_only">只保留 30 天聊天历史</option>
@@ -550,7 +565,11 @@
             <div class="advanced-section advanced-member-scope-bar">
               <div class="ai-prefs-header">
                 <strong>🎯 按成员独立配置高级策略（每位家人互不影响）</strong>
-                <span class="meta-line" id="advMemberPolicyHint">切换上方成员即可分别定制后端、语音引擎与权限</span>
+                <span class="meta-line" id="advMemberPolicyHint">点选下方家庭成员即可联动切换后端、语音引擎、权限与 Agent 目录白名单</span>
+              </div>
+              <div class="config-member-bar" id="advMemberBar" style="margin:6px 0 10px;">
+                <span class="config-member-label">👥 家庭成员列表（点击切换当前配置对象）：</span>
+                <div class="config-member-pills" id="advMemberPills" role="tablist" aria-label="高级设置家庭成员列表"></div>
               </div>
               <div class="cli-params-grid">
                 <label class="cli-param-field">
@@ -700,6 +719,10 @@
                   <input type="checkbox" id="voiceprintCheck" />
                   启用本地声纹识别（仅存本机）
                 </label>
+                <label class="mode-check">
+                  <input type="checkbox" id="familyDailyModeCheck" />
+                  🏠 家庭日常免锁陪伴模式（自动记会话/语气/学习记忆；电脑节点与改权限仍需密码硬锁）
+                </label>
               </div>
             </div>
             <div class="advanced-section">
@@ -819,6 +842,11 @@
       <button class="kb-send-btn" id="quickKeyboardSendBtn" type="submit">发送</button>
       <button class="kb-close-btn" id="quickKeyboardCloseBtn" type="button" title="收起键盘输入">✕</button>
     </form>
+
+    <div class="public-mode-banner" id="publicModeBanner" role="status" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;margin:0 12px 6px;border-radius:10px;background:rgba(255,196,87,0.14);border:1px solid rgba(255,196,87,0.35);font-size:13px;">
+      <span>🔒 当前为公开基础模式（无个人记忆、工具与电脑节点权限）</span>
+      <button type="button" class="mini-btn primary" id="publicModeUnlockBtn">点此解锁</button>
+    </div>
 
     <footer class="controls">
       <input id="quickPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
