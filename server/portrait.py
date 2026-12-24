@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 
 from .config import SETTINGS
+from .liveness import check_frame_liveness
 from .vision import VisionFrame
 
 _LOCK = Lock()
@@ -50,6 +51,10 @@ def _features(frame: VisionFrame, limit: int) -> tuple[list[np.ndarray], np.ndar
         detector.setInputSize((image.shape[1], image.shape[0]))
         _, faces = detector.detect(image)
         if faces is None or not 1 <= len(faces) <= limit:
+            return None
+        boxes = [face[:4] for face in faces]
+        live = check_frame_liveness(image, boxes)
+        if not live.passed:
             return None
         vectors = []
         for face in faces:

@@ -7,6 +7,7 @@
   <link rel="manifest" href="/manifest.json" />
   <title>小树 · 铃帘小伙伴</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" data-experience-ui="1" href="/static/experience-ui.css" />
 </head>
 <body>
   <main class="stage" id="stageMain" data-ui-profile="parent_pro">
@@ -510,6 +511,13 @@
               <span>🔓 <strong>高级配置已解锁</strong> · 成员策略按人隔离，高危操作受密码/声纹锁保护（15 分钟自动重锁）</span>
               <span class="meta-line" id="advancedUnlockStatusLine">已通过验证</span>
             </div>
+            <div class="advanced-section" id="experienceStudioSection">
+              <div class="ai-prefs-header">
+                <strong>家庭体验台</strong>
+                <span class="meta-line">绘本台、创意工坊与成长时间轴。游戏或作业看图时默认只出卡片。</span>
+              </div>
+              <div id="experienceStudioRoot"></div>
+            </div>
             <div class="advanced-section advanced-member-scope-bar">
               <div class="ai-prefs-header">
                 <strong>🎯 按成员独立配置高级策略（每位家人互不影响）</strong>
@@ -846,6 +854,7 @@
     </div>
   </div>
 
+  <script src="/static/experience-ui.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

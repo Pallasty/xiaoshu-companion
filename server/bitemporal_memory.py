@@ -275,6 +275,7 @@ class BitemporalFamilyMemory:
         scope: str,
         *,
         category: str | None = None,
+        limit: int | None = None,
     ) -> list[BitemporalFact]:
         """Return full chronological lineage (active + invalidated + withdrawn)."""
         if not is_valid_family_scope(scope):
@@ -293,7 +294,11 @@ class BitemporalFamilyMemory:
         sql += " ORDER BY t_valid_from ASC, t_recorded_at ASC, fact_key"
         with closing(sqlite3.connect(self.db_path, timeout=1.0)) as db:
             rows = db.execute(sql, params).fetchall()
-        return [self._row_to_fact(r) for r in rows]
+        facts = [self._row_to_fact(r) for r in rows]
+        if limit is None:
+            return facts
+        capped = max(1, min(200, int(limit)))
+        return facts[-capped:]
 
 
 class EvidenceAccumulator:

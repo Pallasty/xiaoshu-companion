@@ -137,6 +137,7 @@
 
   const advancedModalMsg = document.getElementById("advancedModalMsg");
   let advancedUnlockToken = "";
+  let experienceStudio = null;
   let personalKey = "";
   let personalTimer;
   const personalLock = document.getElementById("personalLock");
@@ -2319,6 +2320,39 @@
   }
   document.getElementById("refreshSkillCatalog").onclick = loadSkills;
 
+  // Register once, not once per advanced unlock. The studio emits only on fallback.
+  document.getElementById("experienceStudioRoot")?.addEventListener("xiaoshu:experience-speak", (ev) => {
+    if (!advancedUnlockToken || !experienceStudio) return;
+    const text = String(ev.detail?.segment?.text || "").trim();
+    if (text && ev.detail?.mode === "speak_and_card") {
+      sendJson({ type: "replay_tts", text, emotion: "happy" });
+    }
+  });
+
+  function syncExperienceStudio() {
+    const root = document.getElementById("experienceStudioRoot");
+    if (!root) return;
+    if (!advancedUnlockToken) {
+      if (experienceStudio && typeof experienceStudio.destroy === "function") {
+        experienceStudio.destroy();
+      }
+      experienceStudio = null;
+      root.replaceChildren();
+      return;
+    }
+    if (typeof mountExperienceUI !== "function") return;
+    if (!experienceStudio) {
+      experienceStudio = mountExperienceUI(root, {
+        getAdvancedToken: () => advancedUnlockToken,
+        getMemberId: () => activeMemberId,
+        role: "parent",
+        scene: "public_chat",
+      });
+    } else if (typeof experienceStudio.refresh === "function") {
+      experienceStudio.refresh();
+    }
+  }
+
   function lockAdvancedConfig(notifyServer = false) {
     skillSummary.textContent = "";
     if (pedagogySummary) pedagogySummary.textContent = "";
@@ -2332,6 +2366,7 @@
       advancedUnlockTimer = null;
     }
     if (advancedConfigPanel) advancedConfigPanel.classList.add("hidden");
+    syncExperienceStudio();
     if (advancedLockNowBtn) advancedLockNowBtn.classList.add("hidden");
     if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔐 解锁高级配置";
     if (notifyServer && prevTok) {
@@ -2352,6 +2387,7 @@
       if (metaLine) metaLine.textContent = "高级配置已超时自动重锁";
     }, Math.max(60, Number(ttlS || 900)) * 1000);
     if (advancedConfigPanel) advancedConfigPanel.classList.remove("hidden");
+    syncExperienceStudio();
     if (typeof activateDrawerTab === "function") activateDrawerTab("advanced");
     if (advancedLockNowBtn) advancedLockNowBtn.classList.remove("hidden");
     if (advancedConfigToggleBtn) advancedConfigToggleBtn.textContent = "🔓 已解锁高级配置";

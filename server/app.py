@@ -43,6 +43,10 @@ from .cloud_agent import (
 from .cn_search import filter_card_links, search_cn_knowledge_and_videos
 from .memory_policy import needs_context, recall_subject, withdrawal
 from .learning import nominate, private_cue, suggest
+from .evidence_bridge import observe_preference_evidence, skill_is_applicable
+from .skill_catalog import SkillCoach, directory, identify_skill
+from .duflex_policy import choose_output_mode, should_auto_speak
+from .bitemporal_memory import BitemporalFamilyMemory, EvidenceAccumulator
 from .methods import MethodCoach
 from .personal import personal_answer
 from .identity import MAX_AGE, VAULT_ERRORS, Decision, FaceVault, Observation, decide
@@ -57,9 +61,7 @@ from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
-from .skill_catalog import SkillCoach, directory
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
-from .bitemporal_memory import BitemporalFamilyMemory
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .turn_detector import build_turn_detector
 from .story_director_bridge import FamilyCastRegistry, StoryDirectorBridge
@@ -234,6 +236,7 @@ class SessionRecord:
     last_reply: str = ""
     last_emotion: str = "happy"
     game_context: GameContext | None = None
+    homework_look: bool = False
     avatar_id: str = "xiaoshu"
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
@@ -291,6 +294,7 @@ class CompanionRuntime:
         self.skill_contracts = SkillContractStore(self.store.db_path)
         self.skill_anti_patterns = AntiPatternRegistry(self.store.db_path)
         self.bitemporal = BitemporalFamilyMemory(self.store.db_path)
+        self.evidence = EvidenceAccumulator(self.store.db_path)
         self.turn_detector_model, self.turn_detector_status = build_turn_detector()
         self.story_director = StoryDirectorBridge(
             family_cast=FamilyCastRegistry(SETTINGS.runtime_dir / "story_cast.json"),
@@ -572,6 +576,10 @@ async def serve_index():
     js_v = _asset_version("app.js")
     html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_v}"')
     html = html.replace('src="/static/app.js"', f'src="/static/app.js?v={js_v}"')
+    exp_css_v = _asset_version("experience-ui.css")
+    exp_js_v = _asset_version("experience-ui.js")
+    html = html.replace('href="/static/experience-ui.css"', f'href="/static/experience-ui.css?v={exp_css_v}"')
+    html = html.replace('src="/static/experience-ui.js"', f'src="/static/experience-ui.js?v={exp_js_v}"')
     return HTMLResponse(
         content=html,
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
@@ -685,7 +693,8 @@ def household_skills() -> dict[str, Any]:
     return {"catalog": directory(RUNTIME.ab), "member": RUNTIME.store.skill_summary(),
             "public": RUNTIME.store.skill_summary("public"),
             "pedagogy": RUNTIME.store.pedagogy_summary(),
-            "turn_detector": RUNTIME.turn_detector_status}
+            "turn_detector": RUNTIME.turn_detector_status,
+            "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
 
 
 @app.post("/api/household/story/direct")
@@ -706,7 +715,8 @@ async def direct_household_story(payload: dict[str, Any] = Body(...)) -> JSONRes
         "ok": True,
         "title": plan.title,
         "degraded": plan.degraded,
-        "note": plan.note,
+        "note": plan.degrade_reason,
+        "degrade_reason": plan.degrade_reason,
         "segments": [
             {
                 "index": seg.index,
@@ -1942,13 +1952,66 @@ def _resolve_tts_engine_for_turn(mode: str, text: str) -> str:
     return "kokoro"
 
 
+def _session_auto_speak(session: SessionRecord) -> bool:
+    """DuFlex: game companion and homework look stay silent unless the user asks."""
+    scene = "game_companion" if session.game_context else (
+        "homework" if session.homework_look else "public_chat"
+    )
+    mode = choose_output_mode(
+        scene,
+        role=session.member_role,
+        game_context=bool(session.game_context),
+        homework=bool(session.homework_look),
+    )
+    return should_auto_speak(mode)
+
+
+def _mark_homework_look(session: SessionRecord, text: str, frames: list[VisionFrame]) -> None:
+    session.homework_look = bool(frames) and classify_vision_scene(text, frames) == "homework_ocr"
+
+
+def _skill_call_allowed(text: str, *, public: bool) -> bool:
+    req = identify_skill(text)
+    if req is None:
+        return True
+    return skill_is_applicable(RUNTIME.skill_contracts, req.skill, text, public=public)
+
+
+def _looks_like_preference_statement(text: str) -> bool:
+    clean = (text or "").strip()
+    if not clean or any(token in clean for token in ("？", "?", "什么", "吗", "呢", "哪些", "啥")):
+        return False
+    return clean.startswith("我") or clean.startswith(("请记住", "记住", "请记下", "记下"))
+
+
+def _observe_preference(session: SessionRecord, text: str, mode: object):
+    if session.game_context or session.member_role not in {"child", "parent"}:
+        return None
+    if not _looks_like_preference_statement(text):
+        return None
+    scope = f"family:member:{session.member_id}"
+    if not is_valid_family_scope(scope):
+        return None
+    return observe_preference_evidence(
+        RUNTIME.evidence,
+        scope=scope,
+        role=session.member_role,
+        mode=mode,
+        utterance=text,
+    )
+
+
 async def _stream_tts_reply(
     ws: WebSocket,
     session: SessionRecord,
     turn_id: int,
     text: str,
     emotion: str,
+    *,
+    force: bool = False,
 ) -> None:
+    if not force and not _session_auto_speak(session):
+        return
     chunks = split_sentences_for_tts(text)
     if not chunks:
         return
@@ -2323,10 +2386,12 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
     session.history.clear()
     session.last_reply = ""
     session.last_public_topic = ""
+    _mark_homework_look(session, text, frames)
     request = identify(text) if not frames else None
     answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
     if not answer and not frames and not session.game_context and not mixed_help(text):
-        answer = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, text, lambda: False, public=True)
+        if _skill_call_allowed(text, public=True):
+            answer = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, text, lambda: False, public=True)
         if not answer:
             answer = await RUNTIME.methods.answer(RUNTIME.ab, text, lambda: False)
     if not answer and mixed_help(text):
@@ -2450,6 +2515,7 @@ async def _handle_turn(
             await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
             return
 
+        _mark_homework_look(session, child_text, frames)
         RUNTIME.stats["total_turns"] += 1
         if frames:
             RUNTIME.stats["vision_turns"] += 1
@@ -2627,17 +2693,26 @@ async def _handle_turn(
             if not direct and resource.kind == "practice":
                 direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
         elif not frames and not session.game_context and active_member_obj and not mixed_help(child_text):
-            direct = await RUNTIME.skills.answer(
-                RUNTIME.ab, RUNTIME.store, child_text,
-                lambda: reserve("public_skill_enabled"),
-                anti_patterns=RUNTIME.skill_anti_patterns,
-            )
+            if _skill_call_allowed(child_text, public=False):
+                direct = await RUNTIME.skills.answer(
+                    RUNTIME.ab, RUNTIME.store, child_text,
+                    lambda: reserve("public_skill_enabled"),
+                    anti_patterns=RUNTIME.skill_anti_patterns,
+                )
             if not direct:
                 direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
                                                       lambda: reserve("public_method_enabled"))
         if not direct and not resource and not frames and active_member_obj:
             mode = active_ai_prefs.get("memory_mode")
+            evidence = None if session.game_context else _observe_preference(session, child_text, mode)
             candidate = "" if session.game_context else await nominate(child_text, session.member_role, mode)
+            if (
+                not candidate
+                and evidence is not None
+                and evidence.promote
+                and evidence.canonical_request
+            ):
+                candidate = evidence.canonical_request
             if (session.member_id != bound_id or session.turn_seq != turn_id
                     or not session.authorized()):
                 return
@@ -2647,6 +2722,13 @@ async def _handle_turn(
                     and (not private or private[1] == "history_only")
                     and (proposal := await suggest(child_text, session.member_role, mode))):
                 direct = Answer(proposal, "memory_confirm")
+            elif (
+                not candidate
+                and evidence is not None
+                and evidence.proposal
+                and (not private or private[1] == "history_only")
+            ):
+                direct = Answer(evidence.proposal, "memory_confirm")
             elif private:
                 direct = Answer(private[0], "memory_" + private[1])
             elif private_cue(child_text):
@@ -3736,7 +3818,7 @@ async def companion_ws(ws: WebSocket):
 
                     async def _do_replay(t_id: int, txt: str, emo: str) -> None:
                         try:
-                            await _stream_tts_reply(ws, session, t_id, txt, emo)
+                            await _stream_tts_reply(ws, session, t_id, txt, emo, force=True)
                             if session.turn_seq == t_id:
                                 session.state = "idle"
                                 await _send_json(ws, {"type": "state", "state": "idle", "emotion": emo, "turn_id": t_id})
