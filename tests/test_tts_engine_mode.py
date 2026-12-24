@@ -52,3 +52,24 @@ def test_tts_engine_mode_control_persistence() -> None:
         assert controls2["tts_engine_mode"] == "kokoro"
     finally:
         RUNTIME.controls.tts_engine_mode = prev
+
+
+def test_split_sentences_first_chunk_cap_for_omnivoice() -> None:
+    from server.safety import split_sentences_for_tts
+
+    long_first = "今天北京晴转多云，白天最高气温十八度，晚上有点凉，出门记得多加一件薄外套哦。"
+    # Default (Kokoro) keeps the sentence intact within 40 chars.
+    default_chunks = split_sentences_for_tts(long_first)
+    assert len(default_chunks) == 1
+
+    # OmniVoice first-chunk cap splits on comma/clause <= 18 chars without dropping any text.
+    omni_chunks = split_sentences_for_tts(long_first, first_chunk_max_chars=18)
+    assert len(omni_chunks) >= 2
+    assert len(omni_chunks[0]) <= 18
+    assert "".join(omni_chunks) == long_first
+
+    # Short first sentence is kept isolated from the second sentence when first_chunk_max_chars is set.
+    two_short = "好的呀！我们马上开始看这道数学题吧。"
+    isolated = split_sentences_for_tts(two_short, first_chunk_max_chars=18)
+    assert isolated[0] == "好的呀！"
+    assert "".join(isolated) == two_short

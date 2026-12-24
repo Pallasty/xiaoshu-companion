@@ -284,8 +284,18 @@ def _split_long_piece(piece: str, max_chunk_chars: int) -> list[str]:
     return out
 
 
-def split_sentences_for_tts(text: str, max_chunk_chars: int = 40) -> list[str]:
-    """Split Mandarin spoken text into natural, well-sized chunks for smooth TTS phrasing."""
+def split_sentences_for_tts(
+    text: str,
+    max_chunk_chars: int = 40,
+    *,
+    first_chunk_max_chars: int | None = None,
+) -> list[str]:
+    """Split Mandarin spoken text into natural, well-sized chunks for smooth TTS phrasing.
+
+    When `first_chunk_max_chars` is set (e.g. 18 for OmniVoice), only the first spoken chunk
+    is bounded on clause boundaries (`，,、：:`) so playback starts sooner while subsequent
+    chunks keep natural phrasing and pre-synthesize in parallel.
+    """
     cleaned = sanitize_spoken_reply(text, max_chars=400)
     if not cleaned:
         return []
@@ -298,16 +308,24 @@ def split_sentences_for_tts(text: str, max_chunk_chars: int = 40) -> list[str]:
             continue
         pieces.extend(_split_long_piece(part, max_chunk_chars))
 
+    if first_chunk_max_chars is not None and first_chunk_max_chars > 0 and pieces:
+        head = pieces[0]
+        if len(head) > first_chunk_max_chars:
+            head_parts = _split_long_piece(head, first_chunk_max_chars)
+            pieces = head_parts + pieces[1:]
+
     if len(pieces) <= 1:
         return pieces
 
     # Merge consecutive short sentences (e.g. "好的！" + "我们开始吧。") up to ~30-40 chars
     # so Kokoro synthesizes natural continuous phrasing instead of choppy micro-clips.
+    # If `first_chunk_max_chars` is active, keep the first chunk isolated for low TTFA.
     merge_target = min(max_chunk_chars, 36)
     short_threshold = min(14, max_chunk_chars // 2)
+    keep_first_isolated = first_chunk_max_chars is not None and first_chunk_max_chars > 0
     merged: list[str] = []
-    for piece in pieces:
-        if not merged:
+    for idx, piece in enumerate(pieces):
+        if not merged or (keep_first_isolated and idx == 1):
             merged.append(piece)
             continue
         prev = merged[-1]

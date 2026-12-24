@@ -2067,10 +2067,6 @@ async def _stream_tts_reply(
 ) -> None:
     if not force and not _session_auto_speak(session):
         return
-    chunks = split_sentences_for_tts(text)
-    if not chunks:
-        return
-
     voice = session.voice
     speed = session.tts_speed
     member_adv_tts = _effective_member_advanced_policy(
@@ -2079,6 +2075,10 @@ async def _stream_tts_reply(
         session.member_role,
     )["resolved_tts_engine_mode"]
     chosen_engine = _resolve_tts_engine_for_turn(member_adv_tts, text)
+    first_limit = 18 if chosen_engine == "omnivoice" else None
+    chunks = split_sentences_for_tts(text, first_chunk_max_chars=first_limit)
+    if not chunks:
+        return
     speaking_announced = False
     next_task: asyncio.Task[tuple[bytes, int]] | None = None
 
@@ -2181,7 +2181,13 @@ class _StreamingTtsPipeline:
     async def enqueue_sentence(self, sentence: str) -> None:
         if self.session.turn_seq != self.turn_id:
             return
-        chunks = split_sentences_for_tts(sentence)
+        first_limit = (
+            18
+            if self.enqueued_count == 0
+            and _resolve_tts_engine_for_turn(self._member_adv_tts, sentence) == "omnivoice"
+            else None
+        )
+        chunks = split_sentences_for_tts(sentence, first_chunk_max_chars=first_limit)
         if not chunks:
             return
         self._start_worker()
