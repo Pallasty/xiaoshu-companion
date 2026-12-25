@@ -209,3 +209,36 @@ def test_parent_mcp_server_lists_and_calls_parent_tools(tmp_path: Path) -> None:
         assert bpayload["ok"] is True and bpayload["dry_run"] is True
 
     asyncio.run(_run())
+
+
+def test_v1_auto_context_overflow_routing_and_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XIAOSHU_OPENAI_API_KEY", raising=False)
+
+    async def fake_healthy(url: str) -> bool:
+        return "18082" in url
+
+    async def fake_ctx(_url: str) -> int:
+        return 8192
+
+    monkeypatch.setattr(openai_compat, "_is_local_healthy", fake_healthy)
+    monkeypatch.setattr(openai_compat, "_get_local_n_ctx", fake_ctx)
+
+    # Case 1: Overflow with no cloud key -> clear 400 diagnostic instead of blind local 8K failure.
+    monkeypatch.setattr(openai_compat, "resolve_secret_env", lambda _k: "")
+    client = TestClient(app)
+    huge_tools = [
+        {"type": "function", "function": {"name": f"t_{i}", "description": "x" * 400}}
+        for i in range(100)
+    ]
+    r = client.post(
+        "/v1/chat/completions",
+        json={"model": "xiaoshu-auto", "messages": [{"role": "user", "content": "hi"}], "tools": huge_tools},
+    )
+    assert r.status_code == 400
+    assert "8192" in r.json()["detail"]
+
+    # Case 2: Overflow with cloud standby key -> routes to grok_http with local_ctx_overflow reason.
+    monkeypatch.setattr(openai_compat, "resolve_secret_env", lambda k: "xai-test" if k == "XAI_API_KEY" else "")
+    target = asyncio.run(openai_compat.resolve_upstream("xiaoshu-auto", estimated_tokens=20000))
+    assert target.name == "grok_http"
+    assert target.route_reason == "local_ctx_overflow"
