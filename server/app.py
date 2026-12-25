@@ -549,14 +549,25 @@ async def _no_stale_static_cache(request: Request, call_next):
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
     })
     history_grant = request.headers.get("X-Member-Token", "")
+    req_mid = request.query_params.get("member_id", "")
     own_history = (path == "/api/household/history" and request.method == "GET"
                    and bool(history_grant) and history_grant.isascii() and any(
-                       entry.private_member == request.query_params.get("member_id") == entry.member_id
+                       entry.private_member == req_mid == entry.member_id
                        and entry.private_until > time.monotonic()
                        and secrets.compare_digest(entry.history_token, history_grant)
                        for entry in RUNTIME.sessions.values()
                    ))
-    if protected and not own_history and not RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token")):
+    if not own_history and RUNTIME.controls.family_daily_mode and path == "/api/household/history" and request.method == "GET" and req_mid:
+        m_obj = RUNTIME.store.get_member(req_mid)
+        if m_obj is not None and m_obj.role in {"child", "parent"}:
+            own_history = True
+    daily_self_prefs = False
+    if RUNTIME.controls.family_daily_mode and request.method == "POST" and path.startswith("/api/household/members/") and path.endswith("/ai_prefs"):
+        mid_seg = path[len("/api/household/members/"):-len("/ai_prefs")].strip("/")
+        m_obj = RUNTIME.store.get_member(mid_seg)
+        if m_obj is not None and m_obj.role in {"child", "parent"}:
+            daily_self_prefs = True
+    if protected and not own_history and not daily_self_prefs and not RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token")):
         if path == "/api/household/members" and request.method == "GET":
             return JSONResponse({"members": _members_payload()}, headers={"Cache-Control": "no-store"})
         return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
@@ -4136,7 +4147,8 @@ async def companion_ws(ws: WebSocket):
                 offer.clear()
                 continue
             if mtype == "set_ai_prefs" and (
-                not session.authorized() or (msg.get("member_id") and msg["member_id"] != session.member_id)
+                not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)
+                or (msg.get("member_id") and msg["member_id"] != session.member_id and not session.authorized())
             ):
                 await _send_json(ws, {"type": "error", "message": "请先解锁对应成员的个人设置。"})
                 continue

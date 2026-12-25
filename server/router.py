@@ -1400,9 +1400,10 @@ class CognitiveRouter:
         )
         enable_thinking = bool(lens_report and lens_report.enable_thinking)
         extra_body: dict[str, Any] = (
-            {"chat_template_kwargs": {"enable_thinking": True}}
+            {"max_tokens": 1024, "chat_template_kwargs": {"enable_thinking": True}}
             if enable_thinking
             else {
+                "max_tokens": 1024,
                 "reasoning_effort": "off",
                 "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "off"},
             }
