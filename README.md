@@ -61,6 +61,8 @@
 
 [XACR Benchmark v1](benchmarks/xacr_v1/README.md)：`python scripts/benchmark_xacr.py --split all` 在 240 条合成任务上比较路由、工具需求和授权边界。
 
+[XACR Benchmark v2](benchmarks/xacr_v2/README.md)：`python3 scripts/benchmark_xacr_v2.py --probe` 比较同主题三档难度和计算预算，包含长度与线性分类对照。
+
 ## 原始阶段规划
 
 - **阶段 1**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。

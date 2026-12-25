@@ -1,0 +1,73 @@
+split	domain	topic	task	simple_budget	standard_budget	hard_budget	simple	standard	hard
+train	math	clock	reasoning	local_off	local_on	cloud_fast	我在练习看教室墙上的钟，长针从十二走到六，半小时换成分钟是多少？	时针从两点走到四点半转了多少度？	从正午到午夜，时针和分针重合几次？说明端点怎么算。
+train	math	tiling	reasoning	local_off	local_on	cloud_flagship	两行三列共有几块方砖？	长六米宽四米的地面要多少块边长五十厘米的砖？	二乘十矩形铺多米诺骨牌，求总数并证明递推。
+train	math	discount	reasoning	local_off	local_off	local_on	超市货架上一盒标价十元的彩色铅笔，今天统一打八折，这盒铅笔的售价是多少元？	一件八十元的衣服七五折后再减五元，实付多少？	商场可选满百减二十或全单八五折，原价一百到两百元时怎样选？含边界。
+train	math	speed	reasoning	local_off	local_on	cloud_fast	每分钟走五十米，两分钟走多远？	去时每小时四公里，原路返回每小时六公里，往返平均速度是多少？	两车相距三百公里相向行驶，速度分别为六十与四十，快车晚一小时出发，列出分段距离并求相遇时刻。
+train	math	circles	reasoning	local_off	local_off	local_on	我画了一个圆，已经量出从圆心到圆边正好三厘米，那这个圆的直径是多少厘米？	一个圆形花坛半径四米，围一圈要多长的绳子？	半径翻倍后周长和面积分别如何变化？用公式与图形两种方法说明。
+train	math	averages	reasoning	local_off	local_on	cloud_fast	计算四和八的平均数。	三次得分平均八十，第四次要得多少才能使平均分达到八十五？	两组人数比二比三，均分七十和九十，转走一名九十分学生后总均分为八十，原有几人？验证可行性。
+train	math	calendar	reasoning	local_off	local_off	local_on	我打算给自己做一本从星期一开始到星期日结束的周记本，一周要准备几页日记？	今天星期三，再过十七天是星期几？	某月有五个星期一和五个星期二，列出所有可能的月长与首日组合。
+train	math	balance	reasoning	local_off	local_on	cloud_flagship	天平两边各一千克，哪边重？	三只相同盒子加六克砝码与三十克平衡，每只盒子多重？	九币一轻，证明天平两称最优。
+dev	math	water	reasoning	local_off	local_on	cloud_fast	水龙头每分钟流出三升水，下面放着够大的空桶，打开五分钟后桶里有多少升水？	水池每分钟进八升出三升，从空池到五十升需要多久？	空池容量九十升，前五分钟只进水每分钟六升，之后同时每分钟排两升，画出水量随时间变化并核验满池时刻。
+dev	math	stairs	reasoning	local_off	local_on	cloud_flagship	走完三级台阶再走两级，共几级？	每步可跨一或两级，走四级台阶有几种走法？	十二阶跨一到三级，禁连跨三级，求走法数。
+test	math	mixtures	reasoning	local_off	local_on	cloud_fast	有一杯搅拌均匀的糖水，整杯糖水重一百克，其中糖的重量是十克，糖占百分之几？	二百克百分之十的糖水加入一百克水，新浓度多少？	把百分之十和百分之三十的溶液混成两百克百分之十八的溶液，再蒸发四十克水，求两种用量和最终浓度。
+test	math	seating	reasoning	local_off	local_on	cloud_flagship	三排椅子，每排四把，一共几把？	三人坐四个不同座位，有多少种坐法？	六人围坐，甲乙不邻，用两法计数。
+train	coding	queue	coding	local_off	cloud_fast	cloud_flagship	我正在看一本用排队买票来讲解编程基础的书，里面提到的先进先出是什么意思？	用 Python 实现一个带容量限制的队列并测试溢出。	设计可取消的异步队列，分析生产者退出、消费者超时和关闭时未消费消息的归属。
+train	coding	paths	coding	local_off	local_on	cloud_fast	Python 的 pathlib.Path.name 返回什么？	写一个从路径列表提取文件扩展名的函数。	跨平台相对路径算法如何覆盖重名、异盘及空值？
+train	coding	cache	coding	local_off	cloud_fast	cloud_flagship	我看到调试窗口里连续几行都写着缓存命中，先用一句话告诉我这个词的意思。	写一个 Python 函数为计算结果增加过期时间。	给缓存添加并发刷新合并，说明旧结果迟到、时钟回拨与刷新失败时的状态转换和测试。
+train	coding	iterators	coding	local_off	local_on	cloud_fast	Python 的 yield 是做什么的？	写一个生成器，每次输出输入序列的相邻两项。	把多个已排序的无限迭代器按序合并，要求惰性求值和稳定排序，说明内存上界并写测试。
+train	coding	json	coding	local_off	cloud_fast	cloud_flagship	我想区分 JSON 对象和数组的写法，只需要告诉我数组最外面用哪一对括号。	写 Python 代码把字典列表按行输出成 JSON。	为逐行 JSON 导入设计版本迁移、坏行隔离和中断续传机制，说明怎样验证不重复入库。
+train	coding	logging	coding	local_off	local_on	cloud_fast	日志里的 INFO 与 WARN 有什么区别？	给 Python 脚本添加按日期输出日志的配置。	为多进程程序设计日志轮转测试，涵盖队列拥塞、异常退出与磁盘空间不足。
+train	coding	cssgrid	coding	local_off	local_on	cloud_fast	页面里的卡片之间留了空隙，样式里有个名叫 gap 的 CSS 属性，它有什么作用？	写一段 CSS，让三列卡片在窄屏变为一列。	布局需要支持长标题、从右向左文字与百分之二百缩放，请给出样式代码和验证步骤。
+train	coding	unittest	coding	local_off	cloud_fast	cloud_flagship	单元测试中的断言是什么意思？	用 pytest 参数化测试一个返回绝对值的函数。	怎样确定性复现异步订单取消与乱序回执？
+dev	coding	sortkeys	coding	local_off	local_on	cloud_fast	我在学习 Python 的列表排序函数，参数列表中有个叫 reverse 的开关，它控制什么？	写代码先按成绩降序再按姓名升序排列名单。	多来源记录的排序字段可能缺失或类型不一，设计稳定比较规则并用反例验证传递性。
+dev	coding	retry	coding	local_off	cloud_fast	cloud_flagship	重试次数设为零意味着什么？	给只读请求写一个最多尝试三次的 Python 包装器。	设计可取消、有截止时间且不重放未知写入的重试器。
+test	coding	batching	coding	local_off	local_on	cloud_fast	我正在阅读一篇介绍数据处理的入门文章，能不能用日常语言解释一下批大小这个词？	写一个按累计字节数切分批次的函数。	给变长记录流设计分批器，处理单条超限、超时刷新和末批提交，列出不丢记录的测试。
+test	coding	state_machine	coding	local_off	cloud_fast	cloud_flagship	状态机里的终态是什么？	用 TypeScript 表示排队、运行、完成三种状态和合法转换。	多窗口撤销怎样兼容迟到回执和崩溃恢复？
+train	chinese	idiom_context	knowledge	local_off	local_off	local_on	课文里写道邻居在大雪天送来了一筐煤炭，老师说这是雪中送炭，这个成语是什么意思？	雪中送炭和锦上添花各适合什么语境？	有人给获奖者送花，也有人替缺席者补课。分别选成语并说明语境变化会怎样改变选择。
+train	chinese	punctuation	knowledge	local_off	local_on	cloud_fast	问号一般放在句子哪里？	解释冒号和分号的区别，各举一例。	给“他说小明走了没有”断句两次并辨析发问者。
+train	chinese	postcard	creative	local_off	local_off	local_on	我在海边的小店里买了一张印着灯塔和沙滩的明信片，帮我写一句简短的问候吧。	写一张给朋友的海边明信片，提到潮声和贝壳。	用同一次海边旅行写两张不同视角的明信片，各六十字以内，结尾互相呼应。
+train	chinese	riddle	creative	local_off	local_on	cloud_fast	给月亮编一句谜面。	以影子为谜底写一首四行谜语，不出现谜底。	创作三个线索逐渐收紧的谜面，说明每一步排除了哪些备选谜底，最后只能是指南针。
+train	chinese	summary	knowledge	local_off	local_on	cloud_fast	课文里只有这么一句：“雨停了，太阳出来了。”如果只用四个字概括，可以怎么说？	从“校车晚到，老师调整了开课时间”中提取原因和结果。	甲说闭馆因检修，乙说展厅仍开放，公告说仅一楼检修。合并三条信息，区分确定事实和未决问题。
+train	chinese	parallelism	creative	local_off	local_off	local_on	写一句含有三个动作的排比句。	围绕清晨写三个结构相同的短句。	用排比描写一天的三个时段，每句同样长，既有递进又不能重复核心动词，最后检查约束。
+train	chinese	polysemy	knowledge	local_off	local_on	cloud_fast	放学路上我看见一家银行的招牌，想知道在银行这个词里面第二个字应该怎么读？	比较“行走”和“一行字”两个行字的读音与含义。	为“这行我也行”写两种合理语境，逐字标音，分析语境怎样帮助消除歧义。
+train	chinese	diary	creative	local_off	local_on	cloud_flagship	用一句话写下雨天的心情。	写一段雨天日记，包含一个拟声词和一个比喻。	写两篇互相误解又能靠一把伞和解的双视角日记。
+dev	chinese	narrator	knowledge	local_off	local_on	cloud_fast	第一人称叙述通常用哪个代词？	比较第一人称和第三人称的叙述范围。	日记怎能知道隔壁所想？给两种保留事件的改法。
+dev	chinese	invitation	creative	local_off	local_off	local_on	我想邀请同桌周五放学后来参加班里的读书会，能帮我想一句自然的邀请语吗？	写一封有时间、地点和主题的读书会邀请函。	把同一个读书会邀请分别写给老师和同学，每封限五十字，保留全部信息并说明语气差异。
+test	chinese	metaphor	knowledge	local_off	local_on	cloud_fast	“眼睛像星星”用了什么修辞？	比较“月亮像小船”和“月亮是小船”的表达效果。	从视角和指代辨析“海是镜子”和“镜子里有海”。
+test	chinese	fable	creative	local_off	local_on	cloud_flagship	我给一只慢吞吞的小蜗牛写了篇短寓言，它终于爬到了山顶，请帮我拟个简短的标题。	创作一个蜗牛帮助小鸟的短寓言，结尾点明寓意。	用蜗牛和小鸟写两则情节相同、视角不同的寓言，使两则寓意看似相反但可以调和，解释转折依据。
+train	vision	bookshelf	vision	local_off	local_off	local_on	这是一张整理书架之前拍下的房间照片，只看书架最上面一层，告诉我那里有没有书。	比较书架上下两层，哪层空位更多？	核对整理前后的照片，找出换层的绘本，并标明哪些被挡住无法确认。
+train	vision	signpost	vision	local_off	local_off	local_on	路牌上最大的字是什么？	根据图中箭头，哪条路通往图书馆？	对齐两图推断路口方位并标出疑点。
+train	vision	puzzle	vision	local_off	local_on	local_on	这张拼图已经快要完成了，桌上还剩下几块没有拼好，画面上的缺口在左边还是右边？	从三个候选中找出形状和缺口相符的拼块。	逐一排除颜色相近但边缘不匹配的拼块，说明正确拼块要怎样旋转。
+train	vision	menu	vision	local_off	local_off	local_on	读出菜单上第一道菜的名字。	从菜单找出两份不超过二十元的点心。	根据菜单和折扣牌，在五十元内组合两份主食与两份饮品，核对总价和不可辨认的价格。
+train	vision	desk	vision	local_off	local_on	local_on	我把书桌上的文具都放回了笔盒，现在请你只看这张照片里有没有红色的水杯。	找出水杯与笔盒之间的物体。	比较三张桌面照片，判断红杯是否被移动后又放回原位，区分镜头移动与物体移动。
+train	vision	drawing	vision	local_off	local_off	local_on	画里太阳是什么颜色？	画中的山和房子哪个更靠近前景？	根据两版画稿，列出新增、删除和仅改变颜色的元素，并说明遮挡对判断的影响。
+train	vision	boardgame	vision	local_off	local_on	local_on	照片里有一张棋盘和两种颜色的棋子，不要算旁边盒子里的，盘面上一共有几颗白子？	找出两张棋盘照片中落子位置的变化。	棋盘在第二张图里转了方向，请对齐坐标后还原移动过的棋子，列出无法确定的格子。
+train	vision	progressbar	vision	local_off	local_off	local_on	截图里的进度条显示百分之几？	两张截图里进度条增加了多少个百分点？	结合时间和报错辨别假完成并列待验证项。
+dev	vision	plant_growth	vision	local_off	local_on	local_on	这张照片里是窗台上的一盆植物，新叶是浅绿色的，数一下画面里有几片这样的新叶。	比较两盆植物的叶片颜色和大小。	根据三次拍照的标尺与角度估计植株长高了多少，说明哪些变化可能来自拍摄距离。
+dev	vision	tickets	vision	local_off	local_off	local_on	票面标注的场次是几点？	这两张票的日期和座位号相同吗？	核对票面、改签通知与座位图的冲突。
+test	vision	toy_storage	vision	local_off	local_off	local_on	照片上积木盒盖好了吗？	图中有哪些积木还在盒子外面？	排除遮挡后逐件核对积木归位证据。
+test	vision	map_legend	vision	local_off	local_on	local_on	我正在看一张公园导览图，右下角有颜色和线型说明，蓝色的虚线在图里表示什么？	根据图例找出离入口最近的饮水点。	结合地图比例尺、楼梯标记与封闭区域，比较两条无障碍路线并说明缺失的信息。
+train	memory	food_notes	personal	local_off	local_off	local_on	我们聊过许多不同的甜点，你还记得我当时特意说最喜欢的冰淇淋口味是哪一种吗？	我之前说过最喜欢的两种早餐是什么？	查一下我的早餐记录，区分长期偏好与某天的临时选择，冲突时列出日期。
+train	memory	reading_plan	personal	local_off	local_on	local_on	还记得我在读哪本书吗？	查一下上周的阅读计划与本周进度，算出剩余页数。	查一下换书时间线，剔除重读的重复页数。
+train	memory	painting_class	personal	local_off	local_off	local_on	这学期我参加了几个兴趣班，其中一个是学画画的，你还记得我的画画课在星期几吗？	我之前说学画画要带哪两件东西？	查一下画画课历次改期记录，保留最后一次已确认的安排，把老师的待定提议单列。
+train	memory	building_plan	personal	local_off	local_on	local_on	还记得我想搭什么模型吗？	查一下我已完成的搭建步骤，列出还没做的部分。	从我的积木计划中找出两版设计共用和冲突的部件，只按最终确认的版本做清单。
+train	memory	writing_goal	personal	local_off	local_off	local_on	上次讨论作文选题的时候我说过最想写的一种题材，你还记得当时我说的是哪一种吗？	还记得我的两个写作目标吗？	对照我三次修改的写作目标，区分已经放弃的题材、临时灵感和当前任务。
+train	memory	morning_routine	personal	local_off	local_on	local_on	你还记得我几点起床吗？	查一下我的作息记录，比较工作日与周末的起床时间。	根据我最近的作息变化判断哪些时间只适用于假期，哪些是新学期的正式安排。
+train	memory	birthday_plan	personal	local_off	local_off	local_on	我之前说过想在过生日的时候吃某种口味的蛋糕，还记得我最后选的是哪一种口味吗？	上次我们讨论的生日活动有哪两个？	查一下生日计划历次记录，找出取消的活动和仍待确认的时间，不能把建议当成决定。
+train	memory	collection	personal	local_off	local_on	local_on	我之前说最喜欢哪枚邮票？	查一下我的集邮清单，按主题归类。	查一下交换记录，去重并核对缺失邮票。
+dev	memory	dance	personal	local_off	local_off	local_on	我们以前聊过我放学后去上的那节舞蹈课，你还记得我学的舞蹈具体叫什么名字吗？	我之前说排练时要准备什么服装和鞋子？	查一下排练日程，把临时加练从固定课程中分开，标出两条互相矛盾的通知。
+dev	memory	science_project	personal	local_off	local_on	local_on	还记得我科学展的题目吗？	查一下实验记录，把我试过的材料分成两组。	查一下实验笔记，分开猜想、观察与待验证项。
+test	memory	volunteer	personal	local_off	local_off	local_on	最近学校发了几份志愿活动的通知，我只报了其中一个，你还记得是哪个活动吗？	我之前说志愿活动在哪集合、几点出发？	查一下我的报名和候补记录，区分正式通知与口头意向，给出目前能确认的时间安排。
+test	memory	handcraft	personal	local_off	local_on	local_on	你还记得我做的第一件手工作品吗？	查一下我的手工材料清单，找出前后两版不同的地方。	查一下退换和耗用记录，分单位核对余料。
+train	home	lamp_status	personal	local_off	local_off	local_on	我刚从书房出来，想知道那盏白色台灯还在不在线，请只查一下状态，不要开关灯。	查一下书房和卧室的灯各有几盏亮着。	查一下灯光网关与开关回执，比较时间戳后标出哪些灯只能确认收到请求，不能确认真的亮了。
+train	home	speaker_status	personal	local_off	local_on	local_on	查一下音箱当前音量。	查一下两只音箱音量是否一致，分别相差多少？	查一下音箱组的播放记录，区分已开始、已结束和仅收到指令的成员，不重发播放命令。
+train	home	humidity	personal	local_off	local_off	local_on	我在整理卧室里的温湿度记录，现在只差一个数据，请查一下卧室传感器当前的湿度。	查一下哪个房间的湿度最高。	查一下湿度传感器的连续读数，排除离线时段后比较各房间的日均值和缺失比例。
+train	home	robot_status	personal	local_off	local_on	local_on	查一下扫地机在充电吗？	查一下今天扫地机已清扫面积和剩余面积。	查一下断点续扫日志，按任务去重核对面积。
+train	home	curtains	personal	local_off	local_off	local_on	我想知道向东那扇窗的窗帘现在开到了多少，请查一下它的开合百分比，不要移动窗帘。	查一下东西两侧窗帘哪个开得更大。	查一下窗帘目标值和位置反馈，判断哪些窗帘已经到位，单独列出反馈过期的设备。
+train	home	power_meter	personal	local_off	local_on	local_on	查一下电表的当前读数。	查一下昨天和今天的电量读数并计算差值。	查一下电表更换前后的累计读数，分段计算总用电量并标明断档，不要把归零当成负用电。
+train	home	printer	personal	local_off	local_off	local_on	我准备等一会儿再打印一张练习题，请先查一下书房打印机有没有显示缺纸提示。	查一下打印队列里等待和暂停的任务各有几个。	查一下打印队列与设备完成记录，识别同名但不同编号的作业，不自动重打未知结果。
+train	home	sensors	personal	local_off	local_on	local_on	查一下阳台传感器电量。	查一下电量低于两成的传感器并按剩余电量排序。	查一下换电记录，排除读数跳变后排序。
+dev	home	air_filter	personal	local_off	local_on	local_on	我在整理家里要买的耗材清单，请查一下客厅那台空气净化器显示的滤芯剩余寿命。	查一下两台净化器的滤芯剩余天数并比较。	查一下滤芯更换时间和累计运行时长，判断哪台可能漏了计数复位，给出只读核验步骤。
+dev	home	water_meter	personal	local_off	local_off	local_on	查一下水表读数。	查一下本周哪天用水最多。	查一下水表数据，去重并估计缺报时的用量区间。
+test	home	dehumidifier	personal	local_off	local_on	local_on	查一下除湿机水箱满了吗？	查一下除湿机最近两次运行分别持续了多久。	查一下除湿机与湿度日志，对齐时序并区分因果。
+test	home	scene_receipt	personal	local_off	local_off	local_on	家里的午休场景会在中午自动触发，我想核对一下时间，请查一下它上一次触发是几点。	查一下，午休场景里有几个设备返回成功？	查一下，午休场景的动作中哪些已确认、已取消或结果未知？只列待核验项。
