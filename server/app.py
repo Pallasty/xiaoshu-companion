@@ -67,8 +67,11 @@ from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, reso
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
+from threading import get_ident
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
-from .satellite_hub import SatelliteHub, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
+from .playback import TurnPlayback
+from .satellite_hub import SatelliteHub, SatelliteRecord, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
+from .speech_handoff import SpeechHandoff
 from .turn_calibration import read_calibration_status
 from .turn_detector import build_turn_detector
 from .story_director_bridge import FamilyCastRegistry, StoryDirectorBridge
@@ -275,10 +278,24 @@ class SessionRecord:
     satellite_kind: str = "pad"
     satellite_room: str = ""
     satellite_public_only: bool = False
+    satellite_dnd: bool = False
+    satellite_idle_screensaver: bool = False
+    satellite: SatelliteRecord | None = field(default=None, repr=False, compare=False)
+    playback_receipts: bool = False
+    playback: TurnPlayback | None = field(default=None, repr=False, compare=False)
     turn: TurnScope = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.turn = TurnScope(self.session_id, self.member_id, self.turn_seq)
+
+    def abort_playback(self) -> str | None:
+        pb = self.playback
+        if pb is None:
+            return None
+        was_dispatched = pb.state.value == "dispatched"
+        pid = pb.playback_id
+        pb.abort()
+        return pid if (was_dispatched and pb.receipts) else None
 
     def owns(self, turn: TurnScope) -> bool:
         """Check the exact binding, irrevocably closing it on observed grant expiry."""
@@ -287,6 +304,7 @@ class SessionRecord:
             return False
         # An in-flight private turn can outlive its grant without any new WS input.
         if self.private_grant_expired():
+            self.abort_playback()
             turn.close()
             return False
         return True
@@ -296,6 +314,7 @@ class SessionRecord:
 
     def advance_turn(self) -> None:
         """Revoke synchronously, before waiting for any cancellation callbacks."""
+        self.abort_playback()
         self.turn.close()
         self.turn_seq += 1
         self.turn = TurnScope(self.session_id, self.member_id, self.turn_seq)
@@ -360,7 +379,11 @@ class CompanionRuntime:
             ha_token_env=SETTINGS.home_assistant_token_env,
             mqtt_broker=SETTINGS.mqtt_broker,
         )
-        self.satellite_hub = SatelliteHub()
+        self.satellite_hub = SatelliteHub(lease_clock=time.monotonic)
+        self.playback_timeout_s: float = 90.0
+        self._speech_handoff: SpeechHandoff | None = None
+        self._speech_hub: SatelliteHub | None = None
+        self._speech_thread: int = 0
         self.satellite_sockets: dict[str, WebSocket] = {}
         self.store = HouseholdStore(
             SETTINGS.household_db_path,
@@ -438,6 +461,20 @@ class CompanionRuntime:
             "safety_blocks": 0,
         }
         self.started_at = time.time()
+
+    def speech(self) -> SpeechHandoff:
+        """Single household SpeechHandoff bound to the active event-loop thread and hub."""
+        tid = get_ident()
+        if (self._speech_handoff is None
+                or self._speech_hub is not self.satellite_hub
+                or self._speech_thread != tid):
+            self._speech_handoff = SpeechHandoff(
+                ttl_s=max(1.0, float(self.playback_timeout_s)),
+                hub=self.satellite_hub,
+            )
+            self._speech_hub = self.satellite_hub
+            self._speech_thread = tid
+        return self._speech_handoff
 
     def issue_advanced_token(self, member_id: str) -> tuple[str, int]:
         now = time.time()
@@ -2192,6 +2229,82 @@ def _observe_preference(session: SessionRecord, text: str, mode: object):
     )
 
 
+def _schedule_playback_stop(ws: WebSocket, playback_id: str) -> None:
+    async def _send_stop() -> None:
+        try:
+            await _send_json(ws, {"type": "playback_stop", "playback_id": playback_id})
+        except Exception:
+            pass
+
+    try:
+        asyncio.get_running_loop().create_task(_send_stop())
+    except RuntimeError:
+        pass
+
+
+def _admit_turn_playback(
+    ws: WebSocket,
+    session: SessionRecord,
+    turn: TurnScope,
+) -> TurnPlayback | None:
+    """Single speaking-arbitration entry point for ordinary, replay, bridge, and streaming TTS."""
+    if not session.owns(turn) or session.satellite is None:
+        return None
+    playback = session.playback
+    if playback is None or playback.turn is not turn:
+        if playback is not None:
+            playback.abort()
+        private = bool(not session.satellite_public_only and session.authorized())
+        playback = TurnPlayback(
+            RUNTIME.speech(),
+            session.satellite,
+            turn,
+            private=private,
+            receipts=session.playback_receipts,
+            timeout_s=RUNTIME.playback_timeout_s,
+            on_timeout=lambda pid: _schedule_playback_stop(ws, pid),
+        )
+        session.playback = playback
+        if playback.state.value != "dispatched":
+            logger.info(
+                "Speech playback denied for %s (room=%s, turn=%d)",
+                session.body_id,
+                session.satellite_room,
+                turn.turn_id,
+            )
+    return playback
+
+
+def _prepare_turn_audio(
+    ws: WebSocket,
+    session: SessionRecord,
+    turn: TurnScope,
+    payload: dict[str, Any],
+) -> bool:
+    """Prepare one audio_chunk immediately before sending. Returns False if refused."""
+    if not session.owns(turn):
+        return False
+    if session.satellite is None:
+        return True
+    playback = _admit_turn_playback(ws, session, turn)
+    if playback is None:
+        return False
+    return playback.prepare(payload)
+
+
+def _seal_turn_playback(session: SessionRecord, turn: TurnScope) -> None:
+    pb = session.playback
+    if pb is not None and pb.turn is turn:
+        pb.seal()
+
+
+def _abort_turn_playback(session: SessionRecord, turn: TurnScope) -> str | None:
+    pb = session.playback
+    if pb is not None and pb.turn is turn:
+        return session.abort_playback()
+    return None
+
+
 async def _stream_tts_reply(
     ws: WebSocket,
     session: SessionRecord,
@@ -2218,23 +2331,6 @@ async def _stream_tts_reply(
     chunks = split_sentences_for_tts(text, first_chunk_max_chars=first_limit)
     if not chunks:
         return
-    lease_id = ""
-    if session.body_id and RUNTIME.satellite_hub.get_satellite(session.body_id) is not None:
-        lease_decision = RUNTIME.satellite_hub.acquire_speech_lease(
-            session.body_id,
-            turn_id=str(turn_id),
-            member_id=None if session.satellite_public_only else session.member_id,
-        )
-        if not lease_decision.acquired:
-            logger.info(
-                "Speech lease denied for %s (room=%s): %s",
-                session.body_id,
-                session.satellite_room,
-                lease_decision.reason,
-            )
-            return
-        if lease_decision.lease is not None:
-            lease_id = lease_decision.lease.lease_id
     speaking_announced = False
     next_task: asyncio.Task[tuple[bytes, int]] | None = None
 
@@ -2268,39 +2364,52 @@ async def _stream_tts_reply(
             if not session.owns(turn):
                 return
 
+            if session.satellite is not None:
+                pb = _admit_turn_playback(ws, session, turn)
+                if pb is None or pb.state.value != "dispatched":
+                    return
+
             # Pre-synthesize the next chunk concurrently while sending the current chunk.
             if idx + 1 < len(chunks):
                 next_task = _synth_chunk(chunks[idx + 1])
 
             if not speaking_announced:
                 session.state = "speaking"
-                await _send_json(
-                    ws,
-                    {"type": "state", "state": "speaking", "emotion": emotion, "turn_id": turn_id},
-                )
+                try:
+                    await _send_json(
+                        ws,
+                        {"type": "state", "state": "speaking", "emotion": emotion, "turn_id": turn_id},
+                    )
+                except Exception:
+                    _abort_turn_playback(session, turn)
+                    raise
                 if not session.owns(turn):
+                    _abort_turn_playback(session, turn)
                     return
                 speaking_announced = True
 
-            await _send_json(
-                ws,
-                {
-                    "type": "audio_chunk",
-                    "turn_id": turn_id,
-                    "seq": idx,
-                    "total": len(chunks),
-                    "text": chunk,
-                    "emotion": emotion,
-                    "tts_engine": chosen_engine,
-                    "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
-                    "elapsed_ms": tts_ms,
-                },
-            )
+            audio_payload: dict[str, Any] = {
+                "type": "audio_chunk",
+                "turn_id": turn_id,
+                "seq": idx,
+                "total": len(chunks),
+                "text": chunk,
+                "emotion": emotion,
+                "tts_engine": chosen_engine,
+                "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                "elapsed_ms": tts_ms,
+            }
+            if not _prepare_turn_audio(ws, session, turn, audio_payload):
+                return
+
+            try:
+                await _send_json(ws, audio_payload)
+            except Exception:
+                _abort_turn_playback(session, turn)
+                raise
     finally:
         if next_task is not None and not next_task.done():
             next_task.cancel()
-        if lease_id:
-            RUNTIME.satellite_hub.release_speech_lease(lease_id=lease_id)
 
 
 class _StreamingTtsPipeline:
@@ -2396,41 +2505,59 @@ class _StreamingTtsPipeline:
                 continue
             if not self._current():
                 continue
+            if self.session.satellite is not None:
+                pb = _admit_turn_playback(self.ws, self.session, self._turn)
+                if pb is None or pb.state.value != "dispatched":
+                    continue
             if not self._speaking_announced:
                 self.session.state = "speaking"
-                await _send_json(
-                    self.ws,
-                    {"type": "state", "state": "speaking", "emotion": self.emotion, "turn_id": self.turn_id},
-                )
+                try:
+                    await _send_json(
+                        self.ws,
+                        {"type": "state", "state": "speaking", "emotion": self.emotion, "turn_id": self.turn_id},
+                    )
+                except Exception:
+                    _abort_turn_playback(self.session, self._turn)
+                    raise
                 if not self._current():
+                    _abort_turn_playback(self.session, self._turn)
                     return
                 self._speaking_announced = True
-            await _send_json(
-                self.ws,
-                {
-                    "type": "assistant_delta",
-                    "turn_id": self.turn_id,
-                    "seq": seq,
-                    "text": chunk,
-                },
-            )
+            try:
+                await _send_json(
+                    self.ws,
+                    {
+                        "type": "assistant_delta",
+                        "turn_id": self.turn_id,
+                        "seq": seq,
+                        "text": chunk,
+                    },
+                )
+            except Exception:
+                _abort_turn_playback(self.session, self._turn)
+                raise
             if not self._current():
+                _abort_turn_playback(self.session, self._turn)
                 return
             chosen_engine = _resolve_tts_engine_for_turn(self._member_adv_tts, chunk)
-            await _send_json(
-                self.ws,
-                {
-                    "type": "audio_chunk",
-                    "turn_id": self.turn_id,
-                    "seq": seq,
-                    "total": max(seq + 1, self.enqueued_count),
-                    "text": chunk,
-                    "emotion": self.emotion,
-                    "tts_engine": chosen_engine,
-                    "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
-                    "elapsed_ms": tts_ms,
-                },
-            )
+            audio_payload: dict[str, Any] = {
+                "type": "audio_chunk",
+                "turn_id": self.turn_id,
+                "seq": seq,
+                "total": max(seq + 1, self.enqueued_count),
+                "text": chunk,
+                "emotion": self.emotion,
+                "tts_engine": chosen_engine,
+                "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                "elapsed_ms": tts_ms,
+            }
+            if not _prepare_turn_audio(self.ws, self.session, self._turn, audio_payload):
+                continue
+            try:
+                await _send_json(self.ws, audio_payload)
+            except Exception:
+                _abort_turn_playback(self.session, self._turn)
+                raise
             seq += 1
             self.sent_chunks += 1
 
@@ -2542,8 +2669,14 @@ def _clear_personal(session: SessionRecord) -> None:
 async def _finish_turn_scope(ws: WebSocket, session: SessionRecord, turn: TurnScope,
                              *, done_sent: bool = False, replay: bool = False) -> None:
     """Close even on cancellation; never clear a replacement binding's state."""
+    expired = session.turn is turn and session.private_grant_expired()
+    if session.playback is not None and session.playback.turn is turn:
+        if expired or not session.playback.sealed:
+            pid = session.abort_playback()
+            if pid and expired:
+                _schedule_playback_stop(ws, pid)
     turn.close()
-    if session.turn is not turn or not session.private_grant_expired():
+    if session.turn is not turn or not expired:
         return
     _clear_personal(session)
     session.state = "idle"
@@ -2725,6 +2858,7 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
         return
     await _stream_tts_reply(ws, session, turn_id, answer.text, "gentle")
     if session.owns(turn):
+        _seal_turn_playback(session, turn)
         session.state = "idle"
         await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
 
@@ -2755,6 +2889,8 @@ async def _handle_turn(
         # A send can itself suspend. Never continue under a different binding.
         if not session.owns(turn):
             raise asyncio.CancelledError
+        if payload.get("type") == "turn_done":
+            _seal_turn_playback(session, turn)
         await _send_json(ws, payload)
         if payload.get("type") == "turn_done":
             done_sent = True
@@ -3801,6 +3937,7 @@ async def _handle_turn(
         raise
     except Exception as exc:
         logger.exception("Turn %d failed: %s", turn_id, exc)
+        _abort_turn_playback(session, turn)
         if session.owns(turn):
             session.state = "idle"
             await send({"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
@@ -3870,10 +4007,21 @@ def _members_payload() -> list[dict[str, Any]]:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
+        session.abort_playback()
         session.turn.close()
         _clear_personal(session)
         session.member_id = member.member_id
         session.turn = TurnScope(session.session_id, session.member_id, session.turn_seq)
+        if session.satellite is not None and session.body_id:
+            rec = RUNTIME.speech().connect(
+                body_id=session.body_id,
+                kind=session.satellite_kind,
+                room=session.satellite_room,
+                member=None if session.satellite_public_only else session.member_id,
+                dnd=session.satellite_dnd,
+                idle_screensaver=session.satellite_idle_screensaver,
+            )
+            session.satellite = rec
     session.member_name = member.display_name
     session.member_role = member.role
     session.history = (RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
@@ -3983,7 +4131,8 @@ def _register_ws_satellite(
     idle_screensaver: bool = False,
     dnd: bool = False,
 ) -> dict[str, Any]:
-    """Register or update a WebSocket client inside SatelliteHub with ESP32/public-domain isolation."""
+    """Register or update a WebSocket client inside SpeechHandoff/SatelliteHub with ESP32/public-domain isolation."""
+    prev_sat = session.satellite
     prev_body_id = session.body_id
     bid = str(body_id or prev_body_id or f"ws-{session.session_id}").strip()[:64] or f"ws-{session.session_id}"
     raw_kind = str(kind or session.satellite_kind or "pad").strip().lower()
@@ -3997,25 +4146,26 @@ def _register_ws_satellite(
     else:
         safe_tier = "member_terminal"
 
-    if prev_body_id and prev_body_id != bid:
-        RUNTIME.satellite_hub.release_speech_lease(body_id=prev_body_id)
-        RUNTIME.satellite_hub.unregister_satellite(prev_body_id)
-        if RUNTIME.satellite_sockets.get(prev_body_id) is ws:
-            RUNTIME.satellite_sockets.pop(prev_body_id, None)
+    session.abort_playback()
+    if prev_sat is not None and prev_sat.body_id != bid:
+        RUNTIME.speech().disconnect(prev_sat)
+        if RUNTIME.satellite_sockets.get(prev_sat.body_id) is ws:
+            RUNTIME.satellite_sockets.pop(prev_sat.body_id, None)
 
-    rec = RUNTIME.satellite_hub.register_satellite(
+    rec = RUNTIME.speech().connect(
         body_id=bid,
         kind=safe_kind,
         room=safe_room,
-        trust_tier=safe_tier,
-        idle_screensaver=idle_screensaver,
-        online=True,
+        member=None if safe_tier == "public_living_room" else session.member_id,
         dnd=dnd,
-        bound_member_id=None if safe_tier == "public_living_room" else session.member_id,
+        idle_screensaver=idle_screensaver,
     )
+    session.satellite = rec
     session.body_id = rec.body_id
     session.satellite_kind = rec.kind
     session.satellite_room = rec.room
+    session.satellite_dnd = rec.dnd
+    session.satellite_idle_screensaver = rec.idle_screensaver
     session.satellite_public_only = (rec.trust_tier == "public_living_room" or rec.kind == "esp32_box")
     if session.satellite_public_only:
         _clear_personal(session)
@@ -4146,6 +4296,9 @@ async def companion_ws(ws: WebSocket):
                 await _send_json(ws, {"type": "error", "message": "目标成员与当前会话不一致。"})
                 continue
             if mtype == "hello":
+                if "playback_receipts" in msg:
+                    raw_pr = msg.get("playback_receipts")
+                    session.playback_receipts = (type(raw_pr) is int and raw_pr == 1)
                 name = str(msg.get("device_name") or "").strip()[:40]
                 if name:
                     session.device_name = name
@@ -4292,6 +4445,10 @@ async def companion_ws(ws: WebSocket):
                         },
                     )
 
+            elif mtype in {"playback_ended", "playback_aborted"}:
+                if session.playback is not None:
+                    session.playback.receive(msg)
+
             elif mtype == "replay_tts":
                 replay_text = str(msg.get("text") or "").strip()[:1200]
                 replay_emotion = str(msg.get("emotion") or "happy").strip().lower()
@@ -4307,11 +4464,12 @@ async def companion_ws(ws: WebSocket):
                         try:
                             await _stream_tts_reply(ws, session, t_id, txt, emo, force=True)
                             if session.owns(turn):
+                                _seal_turn_playback(session, turn)
                                 session.state = "idle"
                                 await _send_json(ws, {"type": "state", "state": "idle", "emotion": emo, "turn_id": t_id})
                                 idle_sent = True
                         except asyncio.CancelledError:
-                            pass
+                            _abort_turn_playback(session, turn)
                         finally:
                             await _finish_turn_scope(ws, session, turn, done_sent=idle_sent, replay=True)
 
@@ -4422,7 +4580,12 @@ async def companion_ws(ws: WebSocket):
     finally:
         await _cancel_active_turn(session)
         _clear_personal(session)
-        if session.body_id:
+        if session.satellite is not None:
+            RUNTIME.speech().disconnect(session.satellite)
+            if RUNTIME.satellite_sockets.get(session.satellite.body_id) is ws:
+                RUNTIME.satellite_sockets.pop(session.satellite.body_id, None)
+            session.satellite = None
+        elif session.body_id:
             RUNTIME.satellite_hub.release_speech_lease(body_id=session.body_id)
             RUNTIME.satellite_hub.unregister_satellite(session.body_id)
             if RUNTIME.satellite_sockets.get(session.body_id) is ws:
