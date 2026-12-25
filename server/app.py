@@ -281,9 +281,18 @@ class SessionRecord:
         self.turn = TurnScope(self.session_id, self.member_id, self.turn_seq)
 
     def owns(self, turn: TurnScope) -> bool:
-        """Check instance identity too: voice identification can rebind within a turn."""
-        return (turn is self.turn and turn.active and turn.turn_id == self.turn_seq
-                and turn.member_id == self.member_id and turn.session_id == self.session_id)
+        """Check the exact binding, irrevocably closing it on observed grant expiry."""
+        if not (turn is self.turn and turn.active and turn.turn_id == self.turn_seq
+                and turn.member_id == self.member_id and turn.session_id == self.session_id):
+            return False
+        # An in-flight private turn can outlive its grant without any new WS input.
+        if self.private_grant_expired():
+            turn.close()
+            return False
+        return True
+
+    def private_grant_expired(self) -> bool:
+        return bool(self.private_member or self.admin_header) and not self.authorized()
 
     def advance_turn(self) -> None:
         """Revoke synchronously, before waiting for any cancellation callbacks."""
@@ -2530,6 +2539,24 @@ def _clear_personal(session: SessionRecord) -> None:
     session.game_context = None
 
 
+async def _finish_turn_scope(ws: WebSocket, session: SessionRecord, turn: TurnScope,
+                             *, done_sent: bool = False, replay: bool = False) -> None:
+    """Close even on cancellation; never clear a replacement binding's state."""
+    turn.close()
+    if session.turn is not turn or not session.private_grant_expired():
+        return
+    _clear_personal(session)
+    session.state = "idle"
+    await _send_json(ws, {"type": "personal_access", "enabled": False})
+    # A new turn may have started while delivering the lock notice.
+    if session.turn is not turn or done_sent:
+        return
+    if replay:
+        await _send_json(ws, {"type": "state", "state": "idle", "turn_id": turn.turn_id})
+    else:
+        await _send_json(ws, {"type": "turn_done", "turn_id": turn.turn_id})
+
+
 async def _handle_identity(ws: WebSocket, session: SessionRecord, msg: dict[str, Any]) -> None:
     """Require a separate, affirmative capture. A probe never mints a grant."""
     action = msg.get("action")
@@ -2718,14 +2745,19 @@ async def _handle_turn(
     admin_token: str = "",
 ) -> None:
     turn = session.turn
-    if turn.turn_id != turn_id or not session.owns(turn):
+    if turn.turn_id != turn_id:
         return
 
+    done_sent = False
+
     async def send(payload: dict[str, Any]) -> None:
+        nonlocal done_sent
         # A send can itself suspend. Never continue under a different binding.
         if not session.owns(turn):
             raise asyncio.CancelledError
         await _send_json(ws, payload)
+        if payload.get("type") == "turn_done":
+            done_sent = True
         if not session.owns(turn):
             raise asyncio.CancelledError
 
@@ -2735,10 +2767,11 @@ async def _handle_turn(
     frames = list(vision_frames or [])
     ducked = False
     solo = None
-    observed = session.observation
-    session.set_observation(None)
-
     try:
+        if not session.owns(turn):
+            return
+        observed = session.observation
+        session.set_observation(None)
         if RUNTIME.controls.onkyo_l1_enabled and RUNTIME.controls.onkyo_ducking_enabled:
             ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
             if not session.owns(turn):
@@ -3453,6 +3486,7 @@ async def _handle_turn(
 
         tool_executor = HostToolExecutor(
             turn=turn,
+            owns_turn=session.owns,
             ab=RUNTIME.ab,
             store=RUNTIME.store,
             home_gateway=RUNTIME.home_gateway,
@@ -3772,9 +3806,11 @@ async def _handle_turn(
             await send({"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
             await send({"type": "turn_done", "turn_id": turn_id})
     finally:
-        turn.close()
-        if ducked:
-            await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
+        try:
+            await _finish_turn_scope(ws, session, turn, done_sent=done_sent)
+        finally:
+            if ducked:
+                await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
 
 
 # Virtual embodied avatar presets selectable per household member:
@@ -4031,7 +4067,7 @@ async def companion_ws(ws: WebSocket):
             session.last_active_at = time.time()
             mtype = str(msg.get("type") or "")
 
-            if not session.authorized() and (session.private_member or session.admin_header):
+            if session.private_grant_expired():
                 await _cancel_active_turn(session)
                 _clear_personal(session)
                 await _send_json(ws, {"type": "personal_access", "enabled": False})
@@ -4267,15 +4303,17 @@ async def companion_ws(ws: WebSocket):
                         turn = session.turn
                         if turn.turn_id != t_id:
                             return
+                        idle_sent = False
                         try:
                             await _stream_tts_reply(ws, session, t_id, txt, emo, force=True)
                             if session.owns(turn):
                                 session.state = "idle"
                                 await _send_json(ws, {"type": "state", "state": "idle", "emotion": emo, "turn_id": t_id})
+                                idle_sent = True
                         except asyncio.CancelledError:
                             pass
                         finally:
-                            turn.close()
+                            await _finish_turn_scope(ws, session, turn, done_sent=idle_sent, replay=True)
 
                     session.active_task = asyncio.create_task(_do_replay(tid, replay_text, replay_emotion))
 
