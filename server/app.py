@@ -72,6 +72,7 @@ from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_chil
 from .active_speaker import LivingRoomSpeakerResolver
 from .proactive_silence import ProactiveCandidate, ProactiveSilenceGovernor
 from .nightly_consolidator import NightlyFamilyMemoryConsolidator, enqueue_nightly_proposals
+from .north_star_metrics import compute_north_star_snapshot
 from .playback import TurnPlayback
 from .satellite_hub import SatelliteHub, SatelliteRecord, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
 from .speech_handoff import SpeechHandoff
@@ -592,6 +593,7 @@ async def _no_stale_static_cache(request: Request, call_next):
         "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
         "/api/parent/memory/nightly_consolidate", "/api/parent/proactive/evaluate",
+        "/api/parent/north_star",
     })
     history_grant = request.headers.get("X-Member-Token", "")
     req_mid = request.query_params.get("member_id", "")
@@ -1658,6 +1660,11 @@ async def parent_status():
             "active_speaker": RUNTIME.active_speaker.status(),
             "proactive_silence": RUNTIME.proactive_silence.status(),
             "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
+            "north_star": compute_north_star_snapshot(
+                RUNTIME.store.db_path,
+                days=30,
+                calibration_status=read_calibration_status(),
+            ),
             "turn_detector": RUNTIME.turn_detector_status,
             "turn_calibration": read_calibration_status(),
             "stats": RUNTIME.stats,
@@ -1681,6 +1688,17 @@ async def parent_status():
             "recent_turns": list(RUNTIME.recent_turns),
         }
     )
+
+
+@app.get("/api/parent/north_star")
+async def parent_north_star(days: int = 30) -> JSONResponse:
+    """Read-only North Star natural-sample observability snapshot (raw numerator/denominator)."""
+    snap = compute_north_star_snapshot(
+        RUNTIME.store.db_path,
+        days=days,
+        calibration_status=read_calibration_status(),
+    )
+    return JSONResponse(snap, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/parent/memory/nightly_consolidate")
