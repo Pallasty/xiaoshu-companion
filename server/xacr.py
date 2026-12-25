@@ -99,7 +99,7 @@ def _blocked(backend: str, policy: Policy, *, tools: bool, vision: bool) -> str:
 
 def recommend(
     text: str, policy: Policy, *, depth: str = "balanced", vision: bool = False,
-    intent: str | None = None, force_deep: bool = False,
+    intent: str | None = None, force_deep: bool = False, task_hint: str = "",
 ) -> ShadowDecision:
     """Return a rule baseline; manual locks can abstain but never change backend."""
     depth = depth if depth in ("fast", "balanced", "deep") else "balanced"
@@ -111,6 +111,9 @@ def recommend(
         task = "vision"
     elif tools:
         task = "lookup"
+    elif task_hint in ("chat", "knowledge", "creative", "reasoning", "coding"):
+        # Offline R1 can suggest ordinary semantics only, never privileges or tool use.
+        task = task_hint
     elif re.search(r"代码|编程|调试|脚本|python|rust|debug|bug|typescript|sql", lower):
         task = "coding"
     elif re.search(r"推导|证明|数学|方程|计算|几何|逻辑", lower):
