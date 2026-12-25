@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Xiaoshu Nightly Local-Qwen4 Family Memory Consolidation at 03:15
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

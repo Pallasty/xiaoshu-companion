@@ -589,6 +589,81 @@ class NightlyFamilyMemoryConsolidator:
         return report
 
 
+def _member_id_from_scope(scope: str) -> str:
+    clean = (scope or "").strip()
+    if clean.startswith("family:member:"):
+        mid = clean[len("family:member:") :].strip()
+        if mid:
+            return mid
+    if clean == "family:parent":
+        return "parent"
+    return "shared"
+
+
+def enqueue_nightly_proposals(
+    report: NightlyConsolidationReport,
+    store: Any,
+    *,
+    max_pending_scan: int = 100,
+) -> dict[str, Any]:
+    """Explicitly enqueue nightly consolidation drafts into the parent `pending` proposal queue.
+
+    This helper ONLY creates `status='pending'` rows in `HouseholdStore.proposals` and NEVER
+    mutates `bitemporal_facts` or Agent-Bridge family memory directly. Duplicate pending drafts
+    with the same `proposal_key` are skipped.
+    """
+    existing_pending = store.list_proposals(status="pending", limit=max_pending_scan)
+    seen_keys: set[str] = set()
+    for p in existing_pending:
+        pkey = str((p.payload or {}).get("proposal_key") or "").strip()
+        if pkey:
+            seen_keys.add(pkey)
+
+    enqueued_ids: list[int] = []
+    skipped_duplicates = 0
+    skipped_invalid = 0
+
+    for draft in report.proposals:
+        if (
+            not draft.requires_parent_approval
+            or draft.auto_applied
+            or not is_valid_family_scope(draft.member_scope)
+        ):
+            skipped_invalid += 1
+            continue
+        if draft.proposal_key in seen_keys:
+            skipped_duplicates += 1
+            continue
+        created = store.create_proposal(
+            member_id=_member_id_from_scope(draft.member_scope),
+            kind="family_memory",
+            title=draft.title[:80],
+            payload={
+                "source": "nightly_consolidator",
+                "nightly_kind": draft.kind,
+                "proposal_key": draft.proposal_key,
+                "scope": draft.member_scope,
+                "category": draft.category,
+                "topic": draft.topic,
+                "content": draft.summary,
+                "cited_fact_keys": list(draft.cited_fact_keys),
+                "evidence_hashes": list(draft.evidence_hashes),
+                "requires_parent_approval": True,
+            },
+            reason=f"夜间整理({draft.kind}/{draft.source})",
+        )
+        enqueued_ids.append(int(created.id))
+        seen_keys.add(draft.proposal_key)
+
+    return {
+        "enqueued_count": len(enqueued_ids),
+        "enqueued_ids": enqueued_ids,
+        "skipped_duplicates": skipped_duplicates,
+        "skipped_invalid": skipped_invalid,
+        "auto_writes_performed": 0,
+    }
+
+
 __all__ = [
     "DEFAULT_LOCAL_QWEN4_MODEL",
     "DEFAULT_LOCAL_QWEN4_URL",
@@ -596,5 +671,6 @@ __all__ = [
     "NightlyFamilyMemoryConsolidator",
     "NightlyProposalDraft",
     "VALID_PROPOSAL_KINDS",
+    "enqueue_nightly_proposals",
     "validate_local_qwen4_url",
 ]

@@ -37,4 +37,27 @@
 # 使用本机回环 Qwen4 生成家长审核提案 JSON
 /4TNVMe3/xiaoshu-companion-runtime/venv/bin/python scripts/run_nightly_consolidation.py \
   --json-out /tmp/nightly_proposals.json
+
+# 生成并去重入家长待审批队列（仍然零自动写入长期记忆）
+/4TNVMe3/xiaoshu-companion-runtime/venv/bin/python scripts/run_nightly_consolidation.py \
+  --enqueue-pending --json-out /tmp/nightly_proposals.json
 ```
+
+---
+
+## 3. 家长审批闭环与夜间定时调度（Wave 4C）
+
+1. **去重入待审批队列（零自动写库）**：
+   - `enqueue_nightly_proposals` 仅将未重复的 `proposal_key` 草案写入 `HouseholdStore.proposals`（`status='pending'`），绝不自动写入 `bitemporal_facts` 或 Agent-Bridge 家庭记忆；
+   - 家长面板提供「🌙 夜间记忆整理提案」按钮，触发 `POST /api/parent/memory/nightly_consolidate`（`enqueue_pending=true`）并刷新待审批列表；
+   - 家长点击「批准」后：`promote_verified_evidence` / `consolidate_summary` / `flag_growth_transition` 正式写入 `BitemporalFamilyMemory.record_fact` 及 AB 家庭记忆；`flag_stale_fact` 调用 `BitemporalFamilyMemory.withdraw_fact` 关闭有效期并保留完整历史脉络。
+2. **可选本机 systemd 定时任务模板**（默认不启用，按需手动安装）：
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp deploy/systemd/xiaoshu-nightly-consolidate.{service,timer} ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now xiaoshu-nightly-consolidate.timer
+   ```
+3. **StreamDLM 主动触达统一门控**：
+   - 新增家长鉴权评估入口 `POST /api/parent/proactive/evaluate`；
+   - `POST /api/household/broadcast` 支持 `respect_silence_governor: true`，按安静时段、专注态、打断退避与每日预算统一拦阻非紧急主动打扰。

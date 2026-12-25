@@ -625,6 +625,8 @@
   const newMemoryScope = document.getElementById("newMemoryScope");
   const proposalsBox = document.getElementById("proposalsBox");
   const proposalsList = document.getElementById("proposalsList");
+  const runNightlyConsolidateBtn = document.getElementById("runNightlyConsolidateBtn");
+  const nightlyConsolidateStatus = document.getElementById("nightlyConsolidateStatus");
   const visionToggleBtn = document.getElementById("visionToggleBtn");
   const visionPanel = document.getElementById("visionPanel");
   const visionPrivacyBadge = document.getElementById("visionPrivacyBadge");
@@ -3924,6 +3926,35 @@
       });
       proposalsBox.classList.remove("hidden");
     } catch (_) {}
+  }
+
+  if (runNightlyConsolidateBtn) {
+    runNightlyConsolidateBtn.onclick = async () => {
+      runNightlyConsolidateBtn.disabled = true;
+      if (nightlyConsolidateStatus) nightlyConsolidateStatus.textContent = "正在本机整理提案…";
+      try {
+        const resp = await privateFetch("/api/parent/memory/nightly_consolidate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ use_local_qwen4: true, enqueue_pending: true }),
+        });
+        if (!resp.ok) {
+          if (nightlyConsolidateStatus) nightlyConsolidateStatus.textContent = "需要家长解锁后才可运行整理";
+          return;
+        }
+        const d = await resp.json();
+        const enq = (d.enqueued && d.enqueued.enqueued_count) || 0;
+        const skipped = (d.enqueued && d.enqueued.skipped_duplicates) || 0;
+        if (nightlyConsolidateStatus) {
+          nightlyConsolidateStatus.textContent = `新增 ${enq} 条待审批（去重跳过 ${skipped} 条 · 0 自动写入）`;
+        }
+        await refreshProposals();
+      } catch (_) {
+        if (nightlyConsolidateStatus) nightlyConsolidateStatus.textContent = "整理请求失败，请稍后重试";
+      } finally {
+        runNightlyConsolidateBtn.disabled = false;
+      }
+    };
   }
 
   async function refreshVoiceprintStatus() {

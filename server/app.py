@@ -69,8 +69,8 @@ from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .active_speaker import LivingRoomSpeakerResolver
-from .proactive_silence import ProactiveSilenceGovernor
-from .nightly_consolidator import NightlyFamilyMemoryConsolidator
+from .proactive_silence import ProactiveCandidate, ProactiveSilenceGovernor
+from .nightly_consolidator import NightlyFamilyMemoryConsolidator, enqueue_nightly_proposals
 from .satellite_hub import SatelliteHub, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
 from .turn_calibration import read_calibration_status
 from .turn_detector import build_turn_detector
@@ -554,7 +554,7 @@ async def _no_stale_static_cache(request: Request, call_next):
     protected = (path.startswith("/api/household/") or path in {
         "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
-        "/api/parent/memory/nightly_consolidate",
+        "/api/parent/memory/nightly_consolidate", "/api/parent/proactive/evaluate",
     })
     history_grant = request.headers.get("X-Member-Token", "")
     req_mid = request.query_params.get("member_id", "")
@@ -814,6 +814,48 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
     quiet_rooms = payload.get("quiet_rooms")
     override_dnd = bool(payload.get("override_dnd", False))
     contains_personal_memory = bool(payload.get("contains_personal_memory", False))
+    respect_silence = bool(payload.get("respect_silence_governor", False))
+
+    silence_verdict: dict[str, Any] | None = None
+    if respect_silence:
+        cat_map = {
+            "emergency_alert": "emergency_alert",
+            "parent_reminder": "parent_reminder",
+            "timer_reminder": "timer_reminder",
+            "idle_chatter": "idle_chatter",
+        }
+        sil_cat = cat_map.get(category, "parent_reminder")
+        sil_dec = RUNTIME.proactive_silence.evaluate(
+            ProactiveCandidate(
+                category=sil_cat,
+                scene=str(payload.get("scene") or "public_chat"),
+                role=str(payload.get("role") or "parent"),
+                utility_score=float(payload.get("utility_score", 0.80)),
+                interruption_cost=float(payload.get("interruption_cost", 0.20)),
+                want_speech=bool(payload.get("want_speech", True)),
+                user_speaking=bool(payload.get("user_speaking", False)),
+                game_context=bool(payload.get("game_context", False)),
+                homework=bool(payload.get("homework", False)),
+                parent_authorized=bool(override_dnd or sil_cat == "emergency_alert"),
+                local_minute_of_day=(
+                    int(payload["local_minute_of_day"])
+                    if payload.get("local_minute_of_day") is not None
+                    else None
+                ),
+            ),
+            commit_on_allow=True,
+        )
+        silence_verdict = sil_dec.to_dict()
+        if not sil_dec.allowed:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "reason": f"silence_governor_blocked:{sil_dec.reason}",
+                    "silence_decision": silence_verdict,
+                    "delivered_ws_body_ids": [],
+                },
+                status_code=200,
+            )
 
     bcast = RUNTIME.satellite_hub.broadcast(
         category=category,
@@ -1415,14 +1457,46 @@ async def approve_household_proposal(proposal_id: int):
             return JSONResponse({"ok": False, "error": "invalid scope"}, status_code=400)
         scope = raw_scope
         content = str(payload.get("content") or prop.title).strip()
-        ok, res = await RUNTIME.ab.save_family_memory(
-            scope=scope,
-            content=content,
-            tags=["parent_approved"],
-        )
-        applied["memory_saved"] = ok
-        applied["scope"] = scope
-        applied["detail"] = res
+        if payload.get("source") == "nightly_consolidator":
+            nkind = str(payload.get("nightly_kind") or "").strip()
+            ncat = str(payload.get("category") or "interest").strip()
+            ntopic = str(payload.get("topic") or "").strip()
+            ev_hashes = tuple(str(h) for h in (payload.get("evidence_hashes") or []) if str(h).strip())
+            if nkind == "flag_stale_fact" and ntopic:
+                withdrawn = RUNTIME.bitemporal.withdraw_fact(
+                    scope=scope, category=ncat, topic=ntopic
+                )
+                applied["bitemporal_withdrawn"] = withdrawn
+                applied["scope"] = scope
+                applied["nightly_kind"] = nkind
+            else:
+                bt_ok, bt_res = RUNTIME.bitemporal.record_fact(
+                    scope=scope,
+                    category=ncat,
+                    topic=ntopic or prop.title[:24],
+                    content=content,
+                    evidence_hashes=ev_hashes,
+                )
+                ok, res = await RUNTIME.ab.save_family_memory(
+                    scope=scope,
+                    content=content,
+                    tags=["parent_approved", "nightly_consolidated"],
+                )
+                applied["bitemporal_recorded"] = bt_ok
+                applied["bitemporal_detail"] = bt_res
+                applied["memory_saved"] = ok
+                applied["scope"] = scope
+                applied["detail"] = res
+                applied["nightly_kind"] = nkind
+        else:
+            ok, res = await RUNTIME.ab.save_family_memory(
+                scope=scope,
+                content=content,
+                tags=["parent_approved"],
+            )
+            applied["memory_saved"] = ok
+            applied["scope"] = scope
+            applied["detail"] = res
 
     return JSONResponse(
         {
@@ -1574,10 +1648,51 @@ async def parent_status():
 
 @app.post("/api/parent/memory/nightly_consolidate")
 async def parent_memory_nightly_consolidate(payload: dict[str, Any] = Body(default_factory=dict)) -> JSONResponse:
-    """Read-only parent dry-run of nightly family memory consolidation (proposals only, zero auto-writes)."""
+    """Parent-triggered nightly family memory consolidation (proposals only, zero auto-writes).
+
+    By default strictly read-only. When `enqueue_pending=true` is explicitly passed by an
+    authenticated parent, deduplicated drafts are added to `HouseholdStore.proposals` with
+    `status='pending'` awaiting explicit parent approval.
+    """
     use_local_qwen4 = bool(payload.get("use_local_qwen4", False))
+    enqueue_pending = bool(payload.get("enqueue_pending", False))
     report = await RUNTIME.nightly_consolidator.run(use_local_qwen4=use_local_qwen4)
-    return JSONResponse(report.to_dict(), headers={"Cache-Control": "no-store"})
+    out = report.to_dict()
+    if enqueue_pending:
+        out["enqueued"] = enqueue_nightly_proposals(report, RUNTIME.store)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/parent/proactive/evaluate")
+async def parent_proactive_evaluate(payload: dict[str, Any] = Body(default_factory=dict)) -> JSONResponse:
+    """Evaluate a proactive utterance/card candidate under the StreamDLM silence-first governor."""
+    cand = ProactiveCandidate(
+        category=str(payload.get("category") or "idle_chatter").strip(),
+        scene=str(payload.get("scene") or "public_chat").strip(),
+        role=str(payload.get("role") or "child").strip(),
+        utility_score=float(payload.get("utility_score", 0.0)),
+        interruption_cost=float(payload.get("interruption_cost", 0.5)),
+        want_speech=bool(payload.get("want_speech", False)),
+        user_speaking=bool(payload.get("user_speaking", False)),
+        game_context=bool(payload.get("game_context", False)),
+        homework=bool(payload.get("homework", False)),
+        parent_authorized=bool(payload.get("parent_authorized", False)),
+        local_minute_of_day=(
+            int(payload["local_minute_of_day"])
+            if payload.get("local_minute_of_day") is not None
+            else None
+        ),
+    )
+    commit = bool(payload.get("commit", False))
+    dec = RUNTIME.proactive_silence.evaluate(cand, commit_on_allow=commit)
+    return JSONResponse(
+        {
+            "ok": True,
+            "decision": dec.to_dict(),
+            "status": RUNTIME.proactive_silence.status(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _load_member_advanced_overrides() -> dict[str, dict[str, Any]]:

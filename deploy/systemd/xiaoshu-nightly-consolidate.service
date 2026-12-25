@@ -1,0 +1,14 @@
+[Unit]
+Description=Xiaoshu Nightly Local-Qwen4 Family Memory Consolidation (Pending Proposals Only)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/Data/CascadeProjects/xiaoshu-companion
+ExecStart=/4TNVMe3/xiaoshu-companion-runtime/venv/bin/python -B /Data/CascadeProjects/xiaoshu-companion/scripts/run_nightly_consolidation.py --enqueue-pending --json-out /4TNVMe3/xiaoshu-companion-runtime/nightly_consolidation_last.json
+# Hard local-only guardrails: no proxy, no cloud keys
+Environment=NO_PROXY=*
+Environment=HTTP_PROXY=
+Environment=HTTPS_PROXY=
+Nice=10
+IOSchedulingClass=idle
