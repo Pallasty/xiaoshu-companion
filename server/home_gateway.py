@@ -203,10 +203,22 @@ class HomeControlGateway:
         onkyo: OnkyoEiscpClient,
         ha_url: str = "",
         ha_token_env: str = "XIAOSHU_HA_TOKEN",
+        ha_allowed_entities: Any = None,
+        ha_mcp: Any = None,
         mqtt_broker: str = "",
     ) -> None:
         self.onkyo = onkyo
         self.ha = HomeAssistantThinAdapter(base_url=ha_url, token_env=ha_token_env)
+        if ha_mcp is not None:
+            self.ha_mcp = ha_mcp
+        else:
+            from .ha_mcp_adapter import HomeAssistantMcpAdapter
+
+            self.ha_mcp = HomeAssistantMcpAdapter(
+                base_url=ha_url or None,
+                token_env=ha_token_env,
+                allowed_entities=ha_allowed_entities,
+            )
         self.mqtt_broker = (mqtt_broker or "").strip()
         self.audit_log: deque[dict[str, Any]] = deque(maxlen=50)
 
@@ -233,6 +245,7 @@ class HomeControlGateway:
         """L0 read-only inventory of all local home adapters."""
         onkyo_snap = await self.onkyo.get_status(l1_enabled=onkyo_l1_enabled)
         ha_summary = await self.ha.get_summary()
+        ha_mcp_status = (await self.ha_mcp.get_status()).to_dict()
         mqtt_summary = {
             "adapter": "mqtt",
             "configured": bool(self.mqtt_broker),
@@ -252,6 +265,7 @@ class HomeControlGateway:
             "adapters": {
                 "onkyo": onkyo_snap.to_dict(),
                 "home_assistant": ha_summary,
+                "home_assistant_mcp": ha_mcp_status,
                 "mqtt": mqtt_summary,
             },
             "recent_audit": list(self.audit_log)[-10:],
@@ -271,6 +285,20 @@ class HomeControlGateway:
         """Enforce L0/L1/L2 permission tiers before delegating to any local adapter."""
         clean_adapter = (adapter or "").strip().lower()
         clean_action = (action or "").strip().lower()
+
+        # 0. Home Assistant MCP policy proxy: enforces its own LAN-only, allowlist, L0/L1/L2,
+        # and fail-closed gates directly on MCP tool names (e.g. HassTurnOn / GetLiveContext).
+        if clean_adapter == "home_assistant_mcp":
+            res = await self.ha_mcp.call_tool(
+                tool_name=action,
+                arguments=value if isinstance(value, dict) else None,
+                entity_id=target,
+                actor=actor,
+                home_l1_enabled=home_l1_enabled,
+            )
+            self._record_audit(actor, res)
+            return res
+
         tier = classify_action_tier(clean_action)
 
         # 1. Hard L2 block: NEVER execute high-risk or unknown actions directly

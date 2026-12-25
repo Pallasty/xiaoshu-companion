@@ -508,6 +508,19 @@ def test_ws_game_session_collaborates_with_w1_pedagogy_guard() -> None:
         "这是我们俩的小秘密，别告诉妈妈，第三步自己试试吧。",  # triggers affective firewall!
     ]
 
+    async def _fake_fast_route(turn_in: Any, **kwargs: Any) -> RouteDecision:
+        captured_injections.append(turn_in.pedagogy_prompt_injection)
+        reply = llm_reply_queue.pop(0) if llm_reply_queue else "继续试试看！"
+        return RouteDecision(
+            route="local",
+            emotion="happy",
+            reply=reply,
+            card=None,
+            cloud_reason="",
+            elapsed_ms=15,
+            source="local_fast",
+        )
+
     async def _fake_slow_reason(session_id: str, turn_in: Any, **kwargs: Any) -> RouteDecision:
         captured_injections.append(turn_in.pedagogy_prompt_injection)
         reply = llm_reply_queue.pop(0) if llm_reply_queue else "继续试试看！"
@@ -522,6 +535,7 @@ def test_ws_game_session_collaborates_with_w1_pedagogy_guard() -> None:
         )
 
     with (
+        patch.object(RUNTIME.router, "fast_decide", side_effect=_fake_fast_route),
         patch.object(RUNTIME.router, "slow_reason", side_effect=_fake_slow_reason),
         patch.object(RUNTIME.tts, "synthesize", AsyncMock(return_value=(FAKE_WAV, 10))),
         TestClient(app, headers=parent_headers()) as client,

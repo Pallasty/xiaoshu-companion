@@ -68,6 +68,8 @@ from .safety import check_child_input, match_instant_command, split_sentences_fo
 from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
+from .satellite_hub import SatelliteHub, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
+from .turn_calibration import read_calibration_status
 from .turn_detector import build_turn_detector
 from .story_director_bridge import FamilyCastRegistry, StoryDirectorBridge
 from .creative_studio_bridge import CreativeStudioBridge
@@ -269,6 +271,10 @@ class SessionRecord:
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
     admin_header: str = field(default="", repr=False)
+    body_id: str = ""
+    satellite_kind: str = "pad"
+    satellite_room: str = ""
+    satellite_public_only: bool = False
     turn: TurnScope = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -310,11 +316,15 @@ class SessionRecord:
             self.expiry = asyncio.get_running_loop().call_later(MAX_AGE, expire)
 
     def authorized(self) -> bool:
+        if self.satellite_public_only:
+            return False
         return bool((self.private_member == self.member_id and self.private_until > time.monotonic())
                     or RUNTIME.verify_advanced_token(self.admin_header))
 
     def daily_access(self, *, family_daily_mode: bool = False) -> bool:
         """L0 everyday companion access (turns/tone/own-memory) without elevating L2/CLI privileges."""
+        if self.satellite_public_only:
+            return False
         if self.authorized():
             return True
         return bool(family_daily_mode and self.member_role in {"child", "parent"})
@@ -341,6 +351,8 @@ class CompanionRuntime:
             ha_token_env=SETTINGS.home_assistant_token_env,
             mqtt_broker=SETTINGS.mqtt_broker,
         )
+        self.satellite_hub = SatelliteHub()
+        self.satellite_sockets: dict[str, WebSocket] = {}
         self.store = HouseholdStore(
             SETTINGS.household_db_path,
             retention_days=SETTINGS.raw_history_retention_days,
@@ -754,7 +766,64 @@ def household_skills() -> dict[str, Any]:
             "public": RUNTIME.store.skill_summary("public"),
             "pedagogy": RUNTIME.store.pedagogy_summary(),
             "turn_detector": RUNTIME.turn_detector_status,
+            "turn_calibration": read_calibration_status(),
+            "satellites": RUNTIME.satellite_hub.snapshot(),
             "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
+
+
+@app.post("/api/household/broadcast")
+async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONResponse:
+    """Parent-controlled household satellite broadcast (protected by /api/household/ auth middleware)."""
+    category = str(payload.get("category") or "family_notice").strip()
+    message = str(payload.get("message") or "").strip()
+    actor = str(payload.get("actor") or "parent").strip()[:40] or "parent"
+    target_rooms = payload.get("target_rooms")
+    target_body_ids = payload.get("target_body_ids")
+    quiet_rooms = payload.get("quiet_rooms")
+    override_dnd = bool(payload.get("override_dnd", False))
+    contains_personal_memory = bool(payload.get("contains_personal_memory", False))
+
+    bcast = RUNTIME.satellite_hub.broadcast(
+        category=category,
+        message=message,
+        actor=actor,
+        parent_authorized=True,
+        target_rooms=target_rooms if isinstance(target_rooms, list) else None,
+        target_body_ids=target_body_ids if isinstance(target_body_ids, list) else None,
+        quiet_rooms=quiet_rooms if isinstance(quiet_rooms, list) else None,
+        override_dnd=override_dnd,
+        contains_personal_memory=contains_personal_memory,
+    )
+    delivered_ws: list[str] = []
+    if bcast.ok:
+        for delivery in bcast.deliveries:
+            sock = RUNTIME.satellite_sockets.get(delivery.body_id)
+            if sock is None:
+                continue
+            try:
+                await _send_json(
+                    sock,
+                    {
+                        "type": "household_broadcast",
+                        "broadcast_id": bcast.broadcast_id,
+                        "category": bcast.category,
+                        "message": bcast.message,
+                        "room": delivery.room,
+                        "wake_screensaver": delivery.wake_screensaver,
+                    },
+                )
+                delivered_ws.append(delivery.body_id)
+            except Exception:
+                pass
+    status_code = 200 if bcast.ok else (403 if "personal" in bcast.reason or "parent" in bcast.reason else 400)
+    return JSONResponse(
+        {
+            "ok": bcast.ok,
+            **bcast.to_dict(),
+            "delivered_ws_body_ids": delivered_ws,
+        },
+        status_code=status_code,
+    )
 
 
 @app.post("/api/household/story/direct")
@@ -1442,6 +1511,9 @@ async def parent_status():
             "members": [m.to_dict() for m in RUNTIME.store.list_members()],
             "history_stats": RUNTIME.store.stats(),
             "pending_proposals": len(RUNTIME.store.list_proposals(status="pending", limit=50)),
+            "satellites": RUNTIME.satellite_hub.snapshot(),
+            "turn_detector": RUNTIME.turn_detector_status,
+            "turn_calibration": read_calibration_status(),
             "stats": RUNTIME.stats,
             "active_sessions": [
                 {
@@ -2137,6 +2209,23 @@ async def _stream_tts_reply(
     chunks = split_sentences_for_tts(text, first_chunk_max_chars=first_limit)
     if not chunks:
         return
+    lease_id = ""
+    if session.body_id and RUNTIME.satellite_hub.get_satellite(session.body_id) is not None:
+        lease_decision = RUNTIME.satellite_hub.acquire_speech_lease(
+            session.body_id,
+            turn_id=str(turn_id),
+            member_id=None if session.satellite_public_only else session.member_id,
+        )
+        if not lease_decision.acquired:
+            logger.info(
+                "Speech lease denied for %s (room=%s): %s",
+                session.body_id,
+                session.satellite_room,
+                lease_decision.reason,
+            )
+            return
+        if lease_decision.lease is not None:
+            lease_id = lease_decision.lease.lease_id
     speaking_announced = False
     next_task: asyncio.Task[tuple[bytes, int]] | None = None
 
@@ -2201,6 +2290,8 @@ async def _stream_tts_reply(
     finally:
         if next_task is not None and not next_task.done():
             next_task.cancel()
+        if lease_id:
+            RUNTIME.satellite_hub.release_speech_lease(lease_id=lease_id)
 
 
 class _StreamingTtsPipeline:
@@ -3845,6 +3936,58 @@ async def _cancel_active_turn(session: SessionRecord) -> None:
         await RUNTIME.router.cancel_session_slow_path(session.session_id)
 
 
+def _register_ws_satellite(
+    ws: WebSocket,
+    session: SessionRecord,
+    *,
+    body_id: str | None = None,
+    kind: str | None = None,
+    room: str | None = None,
+    trust_tier: str | None = None,
+    idle_screensaver: bool = False,
+    dnd: bool = False,
+) -> dict[str, Any]:
+    """Register or update a WebSocket client inside SatelliteHub with ESP32/public-domain isolation."""
+    prev_body_id = session.body_id
+    bid = str(body_id or prev_body_id or f"ws-{session.session_id}").strip()[:64] or f"ws-{session.session_id}"
+    raw_kind = str(kind or session.satellite_kind or "pad").strip().lower()
+    safe_kind = raw_kind if raw_kind in VALID_SATELLITE_KINDS else "pad"
+    safe_room = str(room or session.satellite_room or f"session-{session.session_id}").strip()[:40] or f"session-{session.session_id}"
+    raw_tier = str(trust_tier or "").strip().lower()
+    if raw_tier in VALID_TRUST_TIERS:
+        safe_tier = raw_tier
+    elif safe_kind == "esp32_box":
+        safe_tier = "public_living_room"
+    else:
+        safe_tier = "member_terminal"
+
+    if prev_body_id and prev_body_id != bid:
+        RUNTIME.satellite_hub.release_speech_lease(body_id=prev_body_id)
+        RUNTIME.satellite_hub.unregister_satellite(prev_body_id)
+        if RUNTIME.satellite_sockets.get(prev_body_id) is ws:
+            RUNTIME.satellite_sockets.pop(prev_body_id, None)
+
+    rec = RUNTIME.satellite_hub.register_satellite(
+        body_id=bid,
+        kind=safe_kind,
+        room=safe_room,
+        trust_tier=safe_tier,
+        idle_screensaver=idle_screensaver,
+        online=True,
+        dnd=dnd,
+        bound_member_id=None if safe_tier == "public_living_room" else session.member_id,
+    )
+    session.body_id = rec.body_id
+    session.satellite_kind = rec.kind
+    session.satellite_room = rec.room
+    session.satellite_public_only = (rec.trust_tier == "public_living_room" or rec.kind == "esp32_box")
+    if session.satellite_public_only:
+        _clear_personal(session)
+        session.admin_header = ""
+    RUNTIME.satellite_sockets[rec.body_id] = ws
+    return rec.to_dict()
+
+
 @app.websocket("/ws/companion")
 async def companion_ws(ws: WebSocket):
     await ws.accept()
@@ -3854,6 +3997,7 @@ async def companion_ws(ws: WebSocket):
                             admin_header=ws.headers.get("X-Advanced-Token", ""))
     _bind_session_member(session, active_member)
     RUNTIME.sessions[session_id] = session
+    _register_ws_satellite(ws, session)
 
     ab = await RUNTIME.ab.get_status()
     fast_ok = await RUNTIME.router.check_fast_llm_health()
@@ -3934,7 +4078,7 @@ async def companion_ws(ws: WebSocket):
                 offer = {}
                 _clear_personal(session)
                 session.admin_header = ""
-                if mtype == "unlock_member":
+                if mtype == "unlock_member" and not session.satellite_public_only:
                     member = RUNTIME.store.get_member(session.member_id)
                     if (member and member.role in {"child", "parent"} and msg.get("member_id") == session.member_id
                             and _approve_member(msg)):
@@ -3969,6 +4113,18 @@ async def companion_ws(ws: WebSocket):
                 name = str(msg.get("device_name") or "").strip()[:40]
                 if name:
                     session.device_name = name
+                if any(k in msg for k in ("body_id", "satellite_kind", "kind", "room", "trust_tier", "idle_screensaver", "dnd")):
+                    sat_info = _register_ws_satellite(
+                        ws,
+                        session,
+                        body_id=str(msg.get("body_id") or "").strip() or None,
+                        kind=str(msg.get("satellite_kind") or msg.get("kind") or "").strip() or None,
+                        room=str(msg.get("room") or "").strip() or None,
+                        trust_tier=str(msg.get("trust_tier") or "").strip() or None,
+                        idle_screensaver=bool(msg.get("idle_screensaver", False)),
+                        dnd=bool(msg.get("dnd", False)),
+                    )
+                    await _send_json(ws, {"type": "satellite_registered", "satellite": sat_info})
                 if "game_context" in msg:
                     session.game_context = normalize_game_context(msg.get("game_context"))
                     await _send_json(
@@ -4228,4 +4384,9 @@ async def companion_ws(ws: WebSocket):
     finally:
         await _cancel_active_turn(session)
         _clear_personal(session)
+        if session.body_id:
+            RUNTIME.satellite_hub.release_speech_lease(body_id=session.body_id)
+            RUNTIME.satellite_hub.unregister_satellite(session.body_id)
+            if RUNTIME.satellite_sockets.get(session.body_id) is ws:
+                RUNTIME.satellite_sockets.pop(session.body_id, None)
         RUNTIME.sessions.pop(session_id, None)
