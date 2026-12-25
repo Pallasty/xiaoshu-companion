@@ -31,6 +31,11 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .ha_bosch_readonly import (
+    BoschApplianceSummary,
+    guard_bosch_action,
+    summarize_bosch_appliances,
+)
 from .home_gateway import GatewayActionResult, classify_action_tier
 
 logger = logging.getLogger("xiaoshu.ha_mcp_adapter")
@@ -306,6 +311,65 @@ def map_mcp_tool_to_action(tool_name: str, entity_id: str = "") -> tuple[str, st
 
 
 @dataclass(frozen=True)
+class HaEntityMeta:
+    """Cached metadata for a Home Assistant entity used for disambiguation & room summaries."""
+
+    entity_id: str
+    domain: str
+    friendly_name: str
+    area: str = ""
+    state: str = ""
+    attributes: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity_id": self.entity_id,
+            "domain": self.domain,
+            "friendly_name": self.friendly_name,
+            "area": self.area,
+            "state": self.state,
+        }
+
+
+def parse_ha_states_payload(items: Iterable[dict[str, Any]]) -> list[HaEntityMeta]:
+    """Normalize HA `/api/states` or registry dicts into `HaEntityMeta` records."""
+    parsed: list[HaEntityMeta] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_id = str(item.get("entity_id") or "").strip().lower()
+        domain = extract_entity_domain(raw_id)
+        if not domain:
+            continue
+        attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+        friendly = str(
+            item.get("friendly_name")
+            or attrs.get("friendly_name")
+            or item.get("name")
+            or ""
+        ).strip()
+        area = str(
+            item.get("area")
+            or item.get("area_name")
+            or attrs.get("area_name")
+            or attrs.get("area")
+            or ""
+        ).strip()
+        state = str(item.get("state") or "").strip()
+        parsed.append(
+            HaEntityMeta(
+                entity_id=raw_id,
+                domain=domain,
+                friendly_name=friendly,
+                area=area,
+                state=state,
+                attributes=dict(attrs),
+            )
+        )
+    return parsed
+
+
+@dataclass(frozen=True)
 class HaMcpToolInfo:
     name: str
     description: str
@@ -411,6 +475,167 @@ class HomeAssistantMcpAdapter:
         self.pending_proposals: deque[ParentProposal] = deque(maxlen=50)
         self.undo_log: deque[dict[str, Any]] = deque(maxlen=50)
         self.audit_log: deque[dict[str, Any]] = deque(maxlen=100)
+        self._entity_registry: dict[str, HaEntityMeta] = {}
+
+    def register_entities(self, entities: Iterable[HaEntityMeta | dict[str, Any]]) -> int:
+        """Populate or refresh the local entity registry used for name+area disambiguation."""
+        count = 0
+        for entry in entities:
+            if isinstance(entry, HaEntityMeta):
+                meta = entry
+            elif isinstance(entry, dict):
+                parsed = parse_ha_states_payload([entry])
+                if not parsed:
+                    continue
+                meta = parsed[0]
+            else:
+                continue
+            self._entity_registry[meta.entity_id] = meta
+            count += 1
+        return count
+
+    @property
+    def states_endpoint(self) -> str:
+        if not self.base_url:
+            return ""
+        root = self.base_url[:-8] if self.base_url.endswith("/api/mcp") else self.base_url
+        return f"{root.rstrip('/')}/api/states"
+
+    async def sync_entity_registry(self) -> tuple[bool, int, str, str]:
+        """L0 read-only sync of LAN HA `/api/states` into the local disambiguation cache."""
+        if not self.configured:
+            return False, 0, "unconfigured", "未配置局域网 Home Assistant"
+        lan_ok, lan_detail = self.lan_validation
+        if not lan_ok:
+            return False, 0, "non_lan_url_rejected", f"安全护栏拒绝 HA 地址：{lan_detail}"
+
+        client_kwargs: dict[str, Any] = {
+            "timeout": self.timeout_s,
+            "trust_env": False,
+            "follow_redirects": False,
+        }
+        if self._transport is not None:
+            client_kwargs["transport"] = self._transport
+
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                resp = await client.get(self.states_endpoint, headers=self._headers())
+        except httpx.TimeoutException:
+            return False, 0, "timeout", f"HA 状态同步超时（>{self.timeout_s:.1f}s）"
+        except httpx.RequestError as exc:
+            return False, 0, "unreachable", f"HA 状态同步不可达（{type(exc).__name__}）"
+
+        if 300 <= resp.status_code < 400:
+            return False, 0, "redirect_blocked", "安全护栏已拦截 HA 状态同步重定向"
+        if resp.status_code >= 400:
+            return False, 0, "http_error", f"HA 状态同步返回 HTTP {resp.status_code}"
+        try:
+            payload = resp.json()
+        except ValueError:
+            return False, 0, "invalid_json", "HA 状态同步返回非 JSON"
+        if not isinstance(payload, list):
+            return False, 0, "invalid_states", "HA 状态同步响应非列表"
+
+        parsed = parse_ha_states_payload(payload)
+        self._entity_registry = {m.entity_id: m for m in parsed}
+        return True, len(parsed), "ok", f"已同步 {len(parsed)} 个局域网 HA 实体"
+
+    def resolve_l1_target(
+        self, raw_entity: str
+    ) -> tuple[bool, dict[str, Any], list[str], str]:
+        """Resolve an allowlisted `entity_id` to HA Assist `name`/`domain`/`area` args.
+
+        Fail-closed pre-execution disambiguation: if multiple entities in the same
+        domain share the same `(friendly_name, area)` (or same `friendly_name` when
+        area is missing), returns `(False, {}, colliding_ids, reason)` so `call_tool`
+        blocks BEFORE issuing any network request.
+        """
+        domain = extract_entity_domain(raw_entity)
+        meta = self._entity_registry.get(raw_entity)
+        if meta is None or not meta.friendly_name:
+            target_args: dict[str, Any] = {"name": raw_entity}
+            if domain:
+                target_args["domain"] = [domain]
+            return True, target_args, [], "ok"
+
+        norm_name = meta.friendly_name.strip().lower()
+        norm_area = meta.area.strip().lower()
+        colliding: list[str] = []
+        for other_id, other in self._entity_registry.items():
+            if other.domain != meta.domain:
+                continue
+            if other.friendly_name.strip().lower() != norm_name:
+                continue
+            if norm_area:
+                if other.area.strip().lower() == norm_area:
+                    colliding.append(other_id)
+            else:
+                colliding.append(other_id)
+
+        if len(colliding) > 1:
+            colliding.sort()
+            scope = f"房间「{meta.area}」内" if meta.area else "全局（未配置房间 area）"
+            return (
+                False,
+                {},
+                colliding,
+                f"同名设备冲突：{scope}有多个「{meta.friendly_name}」（{', '.join(colliding)}），已按 fail-closed 阻止执行",
+            )
+
+        target_args = {"name": meta.friendly_name}
+        if domain:
+            target_args["domain"] = [domain]
+        if meta.area:
+            target_args["area"] = meta.area
+        return True, target_args, [], "ok"
+
+    def list_room_entities(self, area: str) -> list[HaEntityMeta]:
+        """Return allowlisted L0-safe entities belonging to a specific room/area."""
+        want = (area or "").strip().lower()
+        if not want:
+            return []
+        matched: list[HaEntityMeta] = []
+        for eid, meta in sorted(self._entity_registry.items()):
+            if eid not in self.allowed_entities:
+                continue
+            if meta.domain not in SAFE_L0_DOMAINS:
+                continue
+            if meta.area.strip().lower() == want:
+                matched.append(meta)
+        return matched
+
+    def summarize_room(self, area: str) -> dict[str, Any]:
+        """Build an L0 read-only room summary from allowlisted entities."""
+        entities = self.list_room_entities(area)
+        active_lights = [
+            e.friendly_name or e.entity_id
+            for e in entities
+            if e.domain == "light" and e.state.lower() == "on"
+        ]
+        sensors = [
+            {
+                "entity_id": e.entity_id,
+                "name": e.friendly_name or e.entity_id,
+                "state": e.state,
+                "unit": str(e.attributes.get("unit_of_measurement") or ""),
+            }
+            for e in entities
+            if e.domain in ("sensor", "binary_sensor")
+        ]
+        return {
+            "area": area,
+            "entities_count": len(entities),
+            "active_lights": active_lights,
+            "sensors": sensors,
+            "entities": [e.to_dict() for e in entities],
+        }
+
+    def get_bosch_appliance_summaries(self) -> list[BoschApplianceSummary]:
+        """Return strict L0 read-only Chinese summaries for allowlisted Bosch appliances."""
+        return summarize_bosch_appliances(
+            self._entity_registry.values(),
+            self.allowed_entities,
+        )
 
     @property
     def mcp_endpoint(self) -> str:
@@ -677,6 +902,36 @@ class HomeAssistantMcpAdapter:
 
         canonical_action, tier = map_mcp_tool_to_action(clean_tool, raw_entity)
 
+        # 0. Strict Bosch Home Connect L0 read-only guard (NEVER allows write/control)
+        if raw_entity:
+            meta = self._entity_registry.get(raw_entity)
+            bosch_ok, bosch_reason = guard_bosch_action(
+                raw_entity,
+                tier,
+                friendly_name=meta.friendly_name if meta else "",
+            )
+            if not bosch_ok:
+                proposal = self._build_proposal(
+                    tool_name=clean_tool,
+                    entity_id=raw_entity,
+                    canonical_action=canonical_action,
+                    actor=actor,
+                    reason=bosch_reason,
+                    arguments=args,
+                )
+                res = GatewayActionResult(
+                    ok=False,
+                    adapter="home_assistant_mcp",
+                    target=raw_entity,
+                    action=canonical_action,
+                    tier="L2",
+                    detail=f"{bosch_reason}，已生成家长确认提议（{proposal.proposal_id}）。",
+                    requires_parent_proposal=True,
+                    data={"proposal": proposal.to_dict(), "executed": False, "bosch_readonly_blocked": True},
+                )
+                self._record_audit(actor, res)
+                return res
+
         # 1. Hard L2 / unknown tool / high-risk domain block — NEVER sends HTTP request
         if tier == "L2":
             reason = f"L2 高危或未登记 HA MCP 工具/实体被硬拦截（tool={clean_tool or 'empty'}, entity={raw_entity or 'none'}）"
@@ -789,14 +1044,38 @@ class HomeAssistantMcpAdapter:
 
         # 3. Execute JSON-RPC `tools/call` over LAN-only client
         rpc_args = dict(args)
-        domain = extract_entity_domain(raw_entity) if raw_entity else ""
         if raw_entity and clean_tool in HA_MCP_PREFIXED_TOOL_ALIASES:
-            # Real HA intent/Live-context tools target by `name` + `domain`,
-            # not by `entity_id` (which HA rejects or treats as "all devices").
+            # Real HA intent/Live-context tools target by `name` + `domain` (+ `area`).
+            # Disambiguate against cached entity registry BEFORE sending any HTTP call.
+            resolved_ok, target_args, colliding, resolve_reason = self.resolve_l1_target(raw_entity)
+            if not resolved_ok:
+                proposal = self._build_proposal(
+                    tool_name=clean_tool,
+                    entity_id=raw_entity,
+                    canonical_action=canonical_action,
+                    actor=actor,
+                    reason=resolve_reason,
+                    arguments=args,
+                )
+                res = GatewayActionResult(
+                    ok=False,
+                    adapter="home_assistant_mcp",
+                    target=raw_entity,
+                    action=canonical_action,
+                    tier="L2",
+                    detail=f"{resolve_reason}（提议 {proposal.proposal_id}）。",
+                    requires_parent_proposal=True,
+                    data={
+                        "proposal": proposal.to_dict(),
+                        "executed": False,
+                        "ambiguous_entity_name": True,
+                        "colliding_entities": colliding,
+                    },
+                )
+                self._record_audit(actor, res)
+                return res
             rpc_args.pop("entity_id", None)
-            rpc_args["name"] = raw_entity
-            if domain:
-                rpc_args["domain"] = [domain]
+            rpc_args.update(target_args)
         elif raw_entity and "entity_id" not in rpc_args:
             rpc_args["entity_id"] = raw_entity
 
