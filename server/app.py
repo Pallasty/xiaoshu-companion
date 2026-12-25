@@ -67,6 +67,7 @@ from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, reso
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
+from .skill_distill import DSkillDistiller, LocalSkillStudent
 from threading import get_ident
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .active_speaker import LivingRoomSpeakerResolver
@@ -396,6 +397,9 @@ class CompanionRuntime:
         )
         self.skill_contracts = SkillContractStore(self.store.db_path)
         self.skill_anti_patterns = AntiPatternRegistry(self.store.db_path)
+        self.skill_distiller = DSkillDistiller(self.skill_contracts, self.skill_anti_patterns)
+        self.skill_student = LocalSkillStudent(self.skill_contracts)
+        self.router._distilled_student = self.skill_student
         self.bitemporal = BitemporalFamilyMemory(self.store.db_path)
         self.evidence = EvidenceAccumulator(self.store.db_path)
         self.turn_detector_model, self.turn_detector_status = build_turn_detector()
@@ -593,7 +597,7 @@ async def _no_stale_static_cache(request: Request, call_next):
         "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
         "/api/parent/memory/nightly_consolidate", "/api/parent/proactive/evaluate",
-        "/api/parent/north_star",
+        "/api/parent/north_star", "/api/parent/skills/distillation",
     })
     history_grant = request.headers.get("X-Member-Token", "")
     req_mid = request.query_params.get("member_id", "")
@@ -839,6 +843,12 @@ def household_skills() -> dict[str, Any]:
             "active_speaker": RUNTIME.active_speaker.status(),
             "proactive_silence": RUNTIME.proactive_silence.status(),
             "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
+            "skill_distillation": {
+                "enabled": True,
+                "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+                "student": RUNTIME.skill_student.stats.snapshot(),
+                "distiller": RUNTIME.skill_distiller.stats.snapshot(),
+            },
             "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
 
 
@@ -1660,6 +1670,12 @@ async def parent_status():
             "active_speaker": RUNTIME.active_speaker.status(),
             "proactive_silence": RUNTIME.proactive_silence.status(),
             "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
+            "skill_distillation": {
+                "enabled": True,
+                "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+                "student": RUNTIME.skill_student.stats.snapshot(),
+                "distiller": RUNTIME.skill_distiller.stats.snapshot(),
+            },
             "north_star": compute_north_star_snapshot(
                 RUNTIME.store.db_path,
                 days=30,
@@ -1687,6 +1703,28 @@ async def parent_status():
             ],
             "recent_turns": list(RUNTIME.recent_turns),
         }
+    )
+
+
+@app.get("/api/parent/skills/distillation")
+async def parent_skills_distillation() -> JSONResponse:
+    """Read-only D-Skill / SKILL-KD local student & distiller observability snapshot."""
+    return JSONResponse(
+        {
+            "ok": True,
+            "enabled": True,
+            "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+            "student": RUNTIME.skill_student.stats.snapshot(),
+            "distiller": RUNTIME.skill_distiller.stats.snapshot(),
+            "governance": {
+                "public_bounded_tasks_only": True,
+                "zero_eval_exec": True,
+                "contrastive_gate_required": True,
+                "anti_pattern_veto_enabled": True,
+                "non_regression_revision_required": True,
+            },
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 

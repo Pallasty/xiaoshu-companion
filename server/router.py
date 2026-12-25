@@ -920,8 +920,42 @@ def build_cursor_cli_command(
 class CognitiveRouter:
     """Runs local MI50 fast path first, then escalates to `codex exec` (or HTTP) when needed."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        distilled_student: Any = None,
+        distilled_skill_ids: tuple[str, ...] | None = None,
+    ) -> None:
         self._active_procs: dict[str, asyncio.subprocess.Process] = {}
+        self._distilled_student = distilled_student
+        self._distilled_skill_ids = distilled_skill_ids
+
+    def try_distilled_fast_route(self, turn: TurnInput) -> RouteDecision | None:
+        """Try zero-cloud, sub-millisecond distilled local skills before invoking local LLM."""
+        student = self._distilled_student
+        if student is None or turn.vision_frames or not (turn.text or "").strip():
+            return None
+        try:
+            res = student.answer(
+                turn.text,
+                self._distilled_skill_ids,
+                public=(turn.member_role == "guest"),
+            )
+        except Exception as exc:
+            logger.debug("Distilled fast route skipped (%s)", type(exc).__name__)
+            return None
+        if not res.handled or not res.output:
+            return None
+        return RouteDecision(
+            route="local",
+            emotion="calm",
+            reply=res.output,
+            card=None,
+            cloud_reason=f"distilled_skill:{res.skill_id}",
+            elapsed_ms=max(0, int(round(res.elapsed_ms))),
+            source="distilled_skill",
+            target_tier="fast_2b",
+        )
 
     async def check_fast_llm_health(self) -> bool:
         try:
@@ -934,6 +968,9 @@ class CognitiveRouter:
             return False
 
     async def fast_decide(self, turn: TurnInput) -> RouteDecision:
+        distilled_hit = self.try_distilled_fast_route(turn)
+        if distilled_hit is not None:
+            return distilled_hit
         t0 = time.perf_counter()
         avr_state = (
             "已授权开启（可直接响应‘客厅静音’、‘客厅取消静音’、‘客厅声音小一点/大一点’等免模型即时指令）"
