@@ -323,6 +323,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden && draftDialog.open) closeDraft(); });
 
   function clearPersonalAccess() {
+    if (recording || startingRecording) stopRecording(false);
     clearTimeout(personalTimer);
     personalKey = "";
     closeDraft();
@@ -623,7 +624,7 @@
   let currentUiProfile = "parent_pro";
   let startingRecording = false;
   let recordingHoldMode = false;
-  let holdPointerActive = false;
+  let holdPointerId = null;
   let selectedVoiceprintMemberId = activeMemberId;
 
   // Gapless Web Audio API playback engine (interruptible)
@@ -655,6 +656,8 @@
   let mediaStream = null;
   let sourceNode = null;
   let procNode = null;
+  // One lease per capture, including microphone permission and AudioContext startup.
+  let micCaptureEpoch = 0;
   let recording = false;
   let pcmChunks = [];
   let inputSampleRate = 48000;
@@ -3413,10 +3416,10 @@
     lastPartialChunks = 0;
   }
 
-  function startPartialAsrLoop() {
+  function startPartialAsrLoop(epoch) {
     stopPartialAsrLoop();
     partialAsrTimer = setInterval(() => {
-      if (!recording || !speechDetected || partialAsrInFlight) return;
+      if (epoch !== micCaptureEpoch || !recording || !speechDetected || partialAsrInFlight) return;
       if (pcmChunks.length <= lastPartialChunks || pcmChunks.length < 4) return;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       lastPartialChunks = pcmChunks.length;
@@ -3438,6 +3441,7 @@
 
   async function startRecording(opts = {}) {
     if (recording || startingRecording) return;
+    const epoch = ++micCaptureEpoch;
     startingRecording = true;
     const holdMode = Boolean(opts && opts.holdMode);
     recordingHoldMode = holdMode;
@@ -3455,59 +3459,33 @@
         },
       });
     } catch (err) {
-      startingRecording = false;
-      recordingHoldMode = false;
+      if (epoch !== micCaptureEpoch) return;
+      stopRecording(false);
       setVisualState("idle", "gentle");
       botBubble.textContent = "请允许使用麦克风，或者点右上角齿轮用文字测试哦。";
       if (metaLine) metaLine.textContent = `麦克风启动失败：${(err && err.message) || err || "未知错误"}`;
       return;
     }
 
-    if (holdMode && !holdPointerActive) {
-      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-      startingRecording = false;
-      recordingHoldMode = false;
-      setVisualState("idle", "happy");
-      stateLabel.textContent = "请按住绿色按钮说话，说完再松手哦！";
+    if (epoch !== micCaptureEpoch) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
-
     try {
       mediaStream = stream;
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === "suspended") {
         await audioCtx.resume();
       }
+      if (epoch !== micCaptureEpoch) return;
       inputSampleRate = audioCtx.sampleRate;
       sourceNode = audioCtx.createMediaStreamSource(mediaStream);
       procNode = audioCtx.createScriptProcessor(4096, 1, 1);
     } catch (err) {
-      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-      try { audioCtx && audioCtx.close(); } catch (_) {}
-      mediaStream = null;
-      audioCtx = null;
-      sourceNode = null;
-      procNode = null;
-      startingRecording = false;
-      recordingHoldMode = false;
+      if (epoch !== micCaptureEpoch) return;
+      stopRecording(false);
       setVisualState("idle", "gentle");
       if (metaLine) metaLine.textContent = `录音初始化失败：${(err && err.message) || err || "未知错误"}`;
-      return;
-    }
-
-    if (holdMode && !holdPointerActive) {
-      try { procNode && procNode.disconnect(); } catch (_) {}
-      try { sourceNode && sourceNode.disconnect(); } catch (_) {}
-      try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-      try { audioCtx && audioCtx.close(); } catch (_) {}
-      procNode = null;
-      sourceNode = null;
-      mediaStream = null;
-      audioCtx = null;
-      startingRecording = false;
-      recordingHoldMode = false;
-      setVisualState("idle", "happy");
-      stateLabel.textContent = "请按住绿色按钮说话，说完再松手哦！";
       return;
     }
 
@@ -3542,7 +3520,7 @@
     setVisualState("listening", "curious");
 
     procNode.onaudioprocess = (ev) => {
-      if (!recording) return;
+      if (epoch !== micCaptureEpoch || !recording) return;
       const input = ev.inputBuffer.getChannelData(0);
       pcmChunks.push(new Float32Array(input));
 
@@ -3567,19 +3545,32 @@
 
     sourceNode.connect(procNode);
     procNode.connect(audioCtx.destination);
-    startPartialAsrLoop();
+    startPartialAsrLoop(epoch);
   }
 
   function stopRecording(sendAudio) {
-    if (!recording) {
-      startingRecording = false;
-      recordingHoldMode = false;
-      return;
-    }
+    ++micCaptureEpoch; // Revoke before closing devices or handling a later start.
+    const wasRecording = recording;
     recording = false;
     startingRecording = false;
     recordingHoldMode = false;
+    holdPointerId = null;
     stopPartialAsrLoop();
+    try { procNode && procNode.disconnect(); } catch (_) {}
+    try { sourceNode && sourceNode.disconnect(); } catch (_) {}
+    try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    try { audioCtx && audioCtx.close(); } catch (_) {}
+    procNode = null;
+    sourceNode = null;
+    mediaStream = null;
+    audioCtx = null;
+
+    if (!sendAudio || !wasRecording) {
+      pcmChunks = [];
+      speechStartFrame = null;
+      speechStartThumbPixels = null;
+    }
+    if (!wasRecording) return;
     vuFill.style.width = "0%";
     talkBtn.classList.remove("recording");
     const micSvg = '<svg class="ui-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>';
@@ -3590,15 +3581,6 @@
       if (holdTalkIcon) holdTalkIcon.innerHTML = micSvg;
       if (holdTalkText) holdTalkText.textContent = "按住说话，松开发送";
     }
-
-    try { procNode && procNode.disconnect(); } catch (_) {}
-    try { sourceNode && sourceNode.disconnect(); } catch (_) {}
-    try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-    try { audioCtx && audioCtx.close(); } catch (_) {}
-    procNode = null;
-    sourceNode = null;
-    mediaStream = null;
-    audioCtx = null;
 
     if (!sendAudio || pcmChunks.length === 0) {
       setVisualState("idle", "happy");
@@ -3618,6 +3600,7 @@
       merged.set(c, offset);
       offset += c.length;
     });
+    pcmChunks = [];
     const pcm16k = downsampleTo16k(merged, inputSampleRate);
     const wavBytes = encodeWav16k(pcm16k);
 
@@ -4443,22 +4426,19 @@
   if (holdTalkBtn) {
     holdTalkBtn.addEventListener("contextmenu", (ev) => ev.preventDefault());
     holdTalkBtn.addEventListener("pointerdown", (ev) => {
-      if (ev.button && ev.button !== 0) return;
+      if ((ev.button && ev.button !== 0) || recording || startingRecording) return;
       ev.preventDefault();
-      holdPointerActive = true;
+      holdPointerId = ev.pointerId;
       try { holdTalkBtn.setPointerCapture(ev.pointerId); } catch (_) {}
       unlockPlaybackAudio();
       startRecording({ holdMode: true });
     });
     const releaseHold = (ev) => {
-      if (!holdPointerActive && !recordingHoldMode) return;
-      holdPointerActive = false;
-      if (ev && ev.pointerId !== undefined) {
-        try { holdTalkBtn.releasePointerCapture(ev.pointerId); } catch (_) {}
-      }
-      if (recording) {
-        stopRecording(true);
-      }
+      if (holdPointerId === null || (ev.pointerId !== undefined && ev.pointerId !== holdPointerId)) return;
+      const pointerId = holdPointerId;
+      holdPointerId = null;
+      if (recordingHoldMode) stopRecording(ev.type === "pointerup" && recording);
+      try { holdTalkBtn.releasePointerCapture(pointerId); } catch (_) {}
     };
     holdTalkBtn.addEventListener("pointerup", releaseHold);
     holdTalkBtn.addEventListener("pointercancel", releaseHold);
