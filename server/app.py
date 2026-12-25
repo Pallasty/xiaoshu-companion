@@ -80,6 +80,7 @@ from .speaker_id import LocalSpeakerIdEngine
 from .tts import AVAILABLE_VOICES, TTS_ENGINE_MODES, LocalMandarinTtsEngine
 from .embodied_verify import verify_before_after_frames
 from .game_api import build_game_companion_router
+from .openai_compat import router as OPENAI_COMPAT_ROUTER
 from .rust_media import RUST_MEDIA
 from .vision import VisionFrame, parse_ws_images
 from .vision_lenses import (
@@ -592,6 +593,7 @@ async def _no_stale_static_cache(request: Request, call_next):
 
 GAME_COMPANION_ROUTER, GAME_SESSION_REGISTRY = build_game_companion_router(RUNTIME)
 app.include_router(GAME_COMPANION_ROUTER)
+app.include_router(OPENAI_COMPAT_ROUTER)
 
 if SETTINGS.web_dir.exists():
     app.mount("/static", StaticFiles(directory=str(SETTINGS.web_dir)), name="static")
