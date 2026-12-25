@@ -5,6 +5,9 @@ description = "Xiaoshu embodied mobile interaction node (Stage 1: LAN voice + av
 dependencies = ["cryptography>=44"]
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+xdm-r2 = ["numpy>=1.26", "onnxruntime>=1.18", "tokenizers>=0.20"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

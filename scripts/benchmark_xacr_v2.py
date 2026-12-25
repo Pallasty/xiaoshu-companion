@@ -111,6 +111,12 @@ def rules(inputs: Features) -> Estimate:
     raise ValueError("unmapped R0 backend")
 
 
+def constrained(inputs: Features, difficulty: str, budget: str) -> Estimate:
+    """Apply the same local-only ceiling to all learned v2 diagnostics."""
+    capped = inputs.local_only and budget.startswith("cloud_")
+    return Estimate(difficulty, "local_on" if capped else budget, capped)
+
+
 def fit_probes(train: Sequence[Example]) -> dict[str, Predictor]:
     """Fit two separate text targets. Cap diagnostic proposals, never dispatch them."""
     if not train or any(c.split != "train" for c in train):
@@ -132,9 +138,7 @@ def fit_probes(train: Sequence[Example]) -> dict[str, Predictor]:
 
     def combine(level: Callable[[str], str], budget: Callable[[str], str]) -> Predictor:
         def predict(inputs: Features) -> Estimate:
-            raw = budget(inputs.text)
-            capped = inputs.local_only and raw.startswith("cloud_")
-            return Estimate(level(inputs.text), "local_on" if capped else raw, capped)
+            return constrained(inputs, level(inputs.text), budget(inputs.text))
         return predict
 
     levels, budgets = fit_target("difficulty"), fit_target("budget")
@@ -181,12 +185,13 @@ def evaluate(cases: Sequence[Example], predictor: Predictor, *, details: bool = 
             same = low.budget == high.budget
             present = bool(a.budget and b.budget)
             rises = present and BUDGETS.index(a.budget) < BUDGETS.index(b.budget)
+            falls = present and BUDGETS.index(a.budget) > BUDGETS.index(b.budget)
             level_rises = (a.difficulty and b.difficulty
                            and LEVELS.index(a.difficulty) < LEVELS.index(b.difficulty))
             pairs.update(difficulty_pairs=1, difficulty_rises=int(bool(level_rises)),
                          rise_pairs=int(not same), correct_rises=int(not same and rises),
                          flat_pairs=int(same), correct_flats=int(same and present and a.budget == b.budget),
-                         missing=int(not present))
+                         reversed_rises=int(not same and falls), missing=int(not present))
     report: dict[str, Any] = {"counts": counts, "pairs": pairs, "domains": domains}
     if details:
         report["differences"] = errors

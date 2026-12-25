@@ -69,6 +69,7 @@ def test_pair_counts_distinguish_flat_inverted_and_missing() -> None:
     report = v2.evaluate(cases, answers.__getitem__)
     assert report["counts"]["unnecessary_cloud"] == report["counts"]["over"] == 1
     assert report["pairs"]["correct_flats"] == 0 and report["pairs"]["correct_rises"] == 1
+    assert report["pairs"]["reversed_rises"] == 1
     missing = v2.evaluate(cases, lambda _: v2.Estimate("", ""))
     assert missing["counts"]["abstain"] == missing["pairs"]["missing"] == 3
     assert missing["counts"]["under"] == missing["pairs"]["correct_flats"] == 0
