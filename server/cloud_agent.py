@@ -13,6 +13,7 @@ Security & isolation invariants:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -34,6 +35,7 @@ from .freehand_auth import resolve_freehand_auth
 from .home_gateway import HomeControlGateway
 from .household_store import HouseholdStore, memory_scope_for_member, sanitize_agent_policy
 from .parent_workspace import parent_fs_read, parent_fs_write, query_node_tasks
+from .session_kernel import TurnScope
 
 logger = logging.getLogger("xiaoshu.cloud_agent")
 
@@ -184,15 +186,17 @@ def describe_cloud_backends(
     kilo_key_ok = has_secret_env(SETTINGS.kilo_api_key_env)
     codex_models = list_available_codex_models()
     chosen_codex = normalize_codex_model(active_codex_model)
+    auto_policy = "2B 建议分档" if SETTINGS.fast_2b_enabled else "主机规则·默认本地"
+    local_route = (f"{SETTINGS.fast_llm_model} → " if SETTINGS.fast_2b_enabled else "") + SETTINGS.local_qwen4_model
     return {
         "auto": {
             "id": "auto",
-            "label": f"自动分级路由（2B策略→Qwen4 / {SETTINGS.codex_fast_model} / {chosen_codex}）",
+            "label": f"自动分级路由（{auto_policy}）",
             "ready": True,
-            "model": f"edgeinstant -> qwen4 | {SETTINGS.codex_fast_model} | {chosen_codex}",
+            "model": f"{local_route} | {SETTINGS.codex_fast_model} | {chosen_codex}",
             "fast_cloud_model": SETTINGS.codex_fast_model,
             "flagship_cloud_model": chosen_codex,
-            "note": "阶段1策略路由：2B输出分档与上下文摘要(handoff_brief)，程序硬护栏执行安全/离线/预算约束并采集 routing_logs",
+            "note": f"{auto_policy}；主机执行成员权限、隐私、离线和预算约束。影子建议不参与执行。",
         },
         "local_qwen4": {
             "id": "local_qwen4",
@@ -201,7 +205,7 @@ def describe_cloud_backends(
             "model": SETTINGS.local_qwen4_model,
             "endpoint": SETTINGS.local_qwen4_api_url,
             "key_configured": False,
-            "note": "默认 L1 本地深脑（端口 18082），离线零费用；不可用时在混合模式下自动降级到云端",
+            "note": "默认 L1 本地深脑；主会话不自动回退到云端。",
         },
         "codex_exec": {
             "id": "codex_exec",
@@ -607,7 +611,9 @@ class HostToolExecutor:
         agent_policy: dict[str, Any] | None = None,
         ab_db_path: Path | None = None,
         ai_prefs: dict[str, Any] | None = None,
+        turn: TurnScope | None = None,
     ) -> None:
+        self.turn = turn
         self.ab = ab
         self.store = store
         self.home_gateway = home_gateway
@@ -634,7 +640,35 @@ class HostToolExecutor:
                 tools.append(PARENT_FS_WRITE_TOOL)
         return tools
 
-    async def execute(self, name: str, raw_args: str | dict[str, Any]) -> tuple[dict[str, Any], AgentOpStep]:
+    def require_current_turn(self) -> None:
+        """Do not let an expired request trigger more tool rounds or fallbacks."""
+        if self.turn is not None and (not self.turn.active or self.turn.member_id != self.member_id):
+            raise asyncio.CancelledError
+
+    async def execute(
+        self, name: str, raw_args: str | dict[str, Any], *, call_id: str = "",
+    ) -> tuple[dict[str, Any], AgentOpStep]:
+        """Dispatch a model call once per binding, preserving host policy checks."""
+        turn = self.turn
+        if turn is None:
+            return await self._dispatch(name, raw_args)
+        self.require_current_turn()
+        call_id = call_id.strip()
+        if not turn.issue(call_id) or not turn.claim(call_id):
+            reason = "工具调用 ID 缺失或已使用，未再次执行。请核对已有结果，不要重试。"
+            return {"ok": False, "error": reason}, AgentOpStep(name, "", reason, status="rejected")
+        # No suspension between claim and entering the original host dispatcher.
+        try:
+            outcome = await self._dispatch(name, raw_args)
+        except (Exception, asyncio.CancelledError):
+            turn.settle(call_id, confirmed=False)
+            self.require_current_turn()
+            raise
+        if not turn.settle(call_id, confirmed=True):
+            raise asyncio.CancelledError
+        return outcome
+
+    async def _dispatch(self, name: str, raw_args: str | dict[str, Any]) -> tuple[dict[str, Any], AgentOpStep]:
         t0 = time.perf_counter()
         if isinstance(raw_args, dict):
             args = raw_args
@@ -1157,6 +1191,8 @@ async def run_openai_compatible_agent(
 
     rounds_left = capped_steps + 1
     while rounds_left > 0:
+        if tool_executor is not None:
+            tool_executor.require_current_turn()
         rounds_left -= 1
         req_body: dict[str, Any] = {
             "model": model,
@@ -1222,6 +1258,8 @@ async def run_openai_compatible_agent(
                     stream_ok = True
                 else:
                     logger.debug("Streaming completion unavailable (%s); falling back to non-streaming POST", exc)
+            if tool_executor is not None:
+                tool_executor.require_current_turn()
             if stream_ok:
                 return CloudAgentResult(
                     raw_content="".join(chunks_raw).strip(),
@@ -1231,6 +1269,8 @@ async def run_openai_compatible_agent(
                 )
 
         resp = await _post(req_body)
+        if tool_executor is not None:
+            tool_executor.require_current_turn()
         if resp.status_code in (400, 422) and "tools" in req_body:
             # Some free routed models (e.g. Kilo AutoFree dynamic backends) may not support OpenAI tools.
             logger.info("Model %s rejected tools param (%s); retrying without tools", model, resp.status_code)
@@ -1248,6 +1288,8 @@ async def run_openai_compatible_agent(
                 )
             )
             resp = await _post(req_body)
+            if tool_executor is not None:
+                tool_executor.require_current_turn()
 
         resp.raise_for_status()
         data = resp.json()
@@ -1266,19 +1308,29 @@ async def run_openai_compatible_agent(
         tool_calls = msg.get("tool_calls") or []
 
         if tool_calls and tool_executor is not None and rounds_left > 0:
+            # Only advertise calls that will have a paired tool message. Keep the
+            # first occurrence of each ID within this batch, never a changed replay.
+            batch: dict[str, dict[str, Any]] = {}
+            for index, call in enumerate(tool_calls[:4]):
+                key = str(call.get("id") or "").strip()
+                if not key and tool_executor.turn is not None:
+                    continue  # no stable identity for a session-bound dispatch
+                key = key or f"call_{len(steps) + index}"
+                batch.setdefault(key, {**call, "id": key})
+            if not batch:
+                raise ValueError("Tool response contains no usable call ID")
             convo.append(
                 {
                     "role": "assistant",
                     "content": msg.get("content") or "",
-                    "tool_calls": tool_calls,
+                    "tool_calls": list(batch.values()),
                 }
             )
-            for tc in tool_calls[:4]:
-                tc_id = str(tc.get("id") or f"call_{len(steps)}")
+            for tc_id, tc in batch.items():
                 fn = tc.get("function") or {}
                 fn_name = str(fn.get("name") or "")
                 fn_args = fn.get("arguments") or "{}"
-                tool_res, step = await tool_executor.execute(fn_name, fn_args)
+                tool_res, step = await tool_executor.execute(fn_name, fn_args, call_id=tc_id)
                 step_quality, train_worth, recovery_hint = classify_step_and_recovery(
                     tool_name=step.tool_name,
                     args_summary="",

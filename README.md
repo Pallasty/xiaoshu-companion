@@ -55,6 +55,12 @@
 
 每轮以 `freehand -p -` 从标准输入读取本轮问题（问题本身会送至外部模型，不应输入隐私），不附带历史、姓名、长期记忆、语气备注、路由摘要或游戏状态，不预取外部链接。只解析标准输出中的最终小树 JSON 答复。不会续接个人会话、上传相机图片、挂载 MCP 或继承 Codex/Cursor 的工作区权限。Freehand 本身没有只读沙箱；本接入用独立工作目录、受限 PATH 和 `pre_bash` 拒绝钩子阻止命令执行，并非操作系统级沙箱。
 
+会话打断、成员切换和工具调用去重的行为与限制见 [XSK 会话执行边界](docs/SESSION_KERNEL.md)。
+
+[XACR 影子路由](docs/XACR_SHADOW.md)：`python scripts/replay_xacr.py` 可离线比较合成分档；本机会话对比默认关闭，不接管模型选择。
+
+[XACR Benchmark v1](benchmarks/xacr_v1/README.md)：`python scripts/benchmark_xacr.py --split all` 在 240 条合成任务上比较路由、工具需求和授权边界。
+
 ## 原始阶段规划
 
 - **阶段 1**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。

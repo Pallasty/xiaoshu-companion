@@ -33,6 +33,17 @@ VALID_TONE_STYLES = (
 )
 
 
+def _read_shadow(raw: str | None) -> dict[str, Any] | None:
+    """An unreadable optional observation must not hide the host routing log."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) and data.get("version") == "xacr-rules-v1" else None
+
+
 def default_tone_style_for_member(member_id: str, role: str, display_name: str = "") -> str:
     """Choose a role-appropriate default conversation tone preset for each household member."""
     if role == "child":
@@ -522,6 +533,8 @@ class HouseholdStore:
                 conn.execute("ALTER TABLE members ADD COLUMN ai_prefs_json TEXT NOT NULL DEFAULT ''")
             # Idempotent migration: add outcome/verifier feedback columns on routing_logs.
             rl_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(routing_logs)").fetchall()}
+            if "shadow_json" not in rl_cols:
+                conn.execute("ALTER TABLE routing_logs ADD COLUMN shadow_json TEXT")
             if "feedback_label" not in rl_cols:
                 conn.execute("ALTER TABLE routing_logs ADD COLUMN feedback_label TEXT NOT NULL DEFAULT ''")
             if "feedback_note" not in rl_cols:
@@ -1433,8 +1446,9 @@ class HouseholdStore:
         fast_elapsed_ms: int = 0,
         deep_elapsed_ms: int = 0,
         final_source: str = "",
+        shadow: dict[str, Any] | None = None,
     ) -> int:
-        """Persist one routing decision row for Phase-2 2B policy-router LoRA training."""
+        """Persist one routing outcome and its optional shadow comparison atomically."""
         now = int(time.time())
         with self._lock, self._connect() as conn:
             cur = conn.execute(
@@ -1443,9 +1457,9 @@ class HouseholdStore:
                     session_id, member_id, member_role, user_text,
                     policy_mode, proposed_tier, resolved_backend, resolved_model,
                     guardrail_reason, handoff_brief, fast_elapsed_ms, deep_elapsed_ms,
-                    final_source, created_at
+                    final_source, created_at, shadow_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     (session_id or "")[:64],
@@ -1462,6 +1476,7 @@ class HouseholdStore:
                     int(deep_elapsed_ms),
                     (final_source or "")[:64],
                     now,
+                    json.dumps(shadow, separators=(",", ":")) if shadow is not None else None,
                 ),
             )
             return int(cur.lastrowid)
@@ -1509,6 +1524,7 @@ class HouseholdStore:
                 "fast_elapsed_ms": int(r["fast_elapsed_ms"]),
                 "deep_elapsed_ms": int(r["deep_elapsed_ms"]),
                 "final_source": str(r["final_source"]),
+                "shadow": _read_shadow(r["shadow_json"]),
                 "feedback_label": str(r["feedback_label"] or ""),
                 "feedback_note": str(r["feedback_note"] or ""),
                 "interrupted": bool(r["interrupted"]),

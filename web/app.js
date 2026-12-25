@@ -4221,6 +4221,10 @@
         return;
       }
       routingLogsList.innerHTML = "";
+      const status = document.createElement("div");
+      status.className = "meta-line";
+      status.textContent = `XACR 影子对比：${data.shadow_enabled ? "记录中（不改变模型选择）" : "已关闭（保留历史对比）"}`;
+      routingLogsList.appendChild(status);
       for (const item of logs) {
         const row = document.createElement("div");
         row.className = "history-item";
@@ -4228,8 +4232,23 @@
         const intTag = item.interrupted ? " · ⚠中途打断" : "";
         const grTag = item.guardrail_reason ? ` · 护栏:${item.guardrail_reason}` : "";
         const totalMs = (item.fast_elapsed_ms || 0) + (item.deep_elapsed_ms || 0);
-        head.textContent = `[${item.proposed_tier}→${item.resolved_backend}${item.resolved_model ? "/" + item.resolved_model : ""}] ${totalMs}ms${intTag}${grTag} · ${item.user_text}`;
+        const guardReply = item.resolved_backend === "fast_2b" && item.guardrail_reason;
+        const target = guardReply ? "主机保护回复" : item.resolved_backend + (item.resolved_model ? "/" + item.resolved_model : "");
+        head.textContent = `[${item.proposed_tier}→${target}] ${totalMs}ms${intTag}${grTag} ${item.user_text || ""}`;
         row.appendChild(head);
+        if (item.shadow) {
+          const s = item.shadow;
+          const comparison = {
+            match: "路由及请求参数一致", same_route: "路由一致，深度不可比", route_diff: "路由不同",
+            effort_diff: "思考参数不同", abstain: "无适配候选", fallback: "实际回退，未比较",
+          };
+          const line = document.createElement("div");
+          line.className = "meta-line";
+          const slot = s.tier === "manual" ? "沿用锁定配置" : s.model || s.tier;
+          const candidate = s.backend ? `${s.backend} / ${slot} / ${s.effort}` : "放弃建议";
+          line.textContent = `XACR 影子（未执行）· ${s.task} / ${s.difficulty} · 偏好 ${s.depth} · 实际请求 ${s.requested_effort} · 建议 ${candidate} · ${comparison[s.comparison] || "未比较"} (${s.reason})`;
+          row.appendChild(line);
+        }
         if (item.handoff_brief) {
           const brief = document.createElement("div");
           brief.className = "meta-line";

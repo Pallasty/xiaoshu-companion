@@ -29,6 +29,7 @@ from .ab_bridge import (
     allowed_scopes_for,
     is_valid_family_scope,
 )
+from . import xacr
 from .asr import LocalAsrEngine
 from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
 from .cloud_agent import (
@@ -64,6 +65,7 @@ from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .router import CardPayload, CognitiveRouter, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
+from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .turn_detector import build_turn_detector
@@ -267,6 +269,21 @@ class SessionRecord:
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
     admin_header: str = field(default="", repr=False)
+    turn: TurnScope = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.turn = TurnScope(self.session_id, self.member_id, self.turn_seq)
+
+    def owns(self, turn: TurnScope) -> bool:
+        """Check instance identity too: voice identification can rebind within a turn."""
+        return (turn is self.turn and turn.active and turn.turn_id == self.turn_seq
+                and turn.member_id == self.member_id and turn.session_id == self.session_id)
+
+    def advance_turn(self) -> None:
+        """Revoke synchronously, before waiting for any cancellation callbacks."""
+        self.turn.close()
+        self.turn_seq += 1
+        self.turn = TurnScope(self.session_id, self.member_id, self.turn_seq)
 
     def keep_draft(self, draft: PreferenceDraft) -> None:
         self.clear_draft()
@@ -1918,10 +1935,10 @@ async def list_agent_ops(member_id: str | None = None, limit: int = 40):
 
 @app.get("/api/household/routing_logs")
 async def list_routing_logs(member_id: str | None = None, limit: int = 50):
-    """Return recent 2B policy-router decisions + outcome feedback for inspection & Phase-2 LoRA training."""
+    """Return parent-only routing outcomes and optional advisory comparisons."""
     logs = RUNTIME.store.list_routing_logs(member_id=(member_id or "").strip() or None, limit=limit)
     summary = RUNTIME.store.routing_feedback_summary()
-    return JSONResponse({"logs": logs, "summary": summary})
+    return JSONResponse({"logs": logs, "summary": summary, "shadow_enabled": SETTINGS.xacr_shadow_enabled})
 
 
 @app.post("/api/household/routing_logs/{log_id}/feedback")
@@ -2103,6 +2120,9 @@ async def _stream_tts_reply(
     *,
     force: bool = False,
 ) -> None:
+    turn = session.turn
+    if turn.turn_id != turn_id or not session.owns(turn):
+        return
     if not force and not _session_auto_speak(session):
         return
     voice = session.voice
@@ -2128,12 +2148,10 @@ async def _stream_tts_reply(
         )
 
     try:
-        if session.turn_seq != turn_id:
-            return
         next_task = _synth_chunk(chunks[0])
 
         for idx, chunk in enumerate(chunks):
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
             current_task = next_task
             next_task = None
@@ -2145,11 +2163,11 @@ async def _stream_tts_reply(
                 raise
             except Exception as exc:
                 logger.warning("TTS synthesis failed for chunk %r: %s", chunk, exc)
-                if idx + 1 < len(chunks) and session.turn_seq == turn_id:
+                if idx + 1 < len(chunks) and session.owns(turn):
                     next_task = _synth_chunk(chunks[idx + 1])
                 continue
 
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
 
             # Pre-synthesize the next chunk concurrently while sending the current chunk.
@@ -2162,6 +2180,8 @@ async def _stream_tts_reply(
                     ws,
                     {"type": "state", "state": "speaking", "emotion": emotion, "turn_id": turn_id},
                 )
+                if not session.owns(turn):
+                    return
                 speaking_announced = True
 
             await _send_json(
@@ -2197,6 +2217,7 @@ class _StreamingTtsPipeline:
         self.ws = ws
         self.session = session
         self.turn_id = turn_id
+        self._turn = session.turn
         self.emotion = emotion
         self.ready_to_send = asyncio.Event()
         self._queue: asyncio.Queue[tuple[str, asyncio.Task[tuple[bytes, int]]] | None] = asyncio.Queue()
@@ -2212,12 +2233,15 @@ class _StreamingTtsPipeline:
         )["resolved_tts_engine_mode"]
         self._member_adv_tts = member_adv_tts
 
+    def _current(self) -> bool:
+        return self._turn.turn_id == self.turn_id and self.session.owns(self._turn)
+
     def _start_worker(self) -> None:
         if self._worker is None:
             self._worker = asyncio.create_task(self._drain())
 
     async def enqueue_sentence(self, sentence: str) -> None:
-        if self.session.turn_seq != self.turn_id:
+        if not self._current():
             return
         first_limit = (
             18
@@ -2230,7 +2254,7 @@ class _StreamingTtsPipeline:
             return
         self._start_worker()
         for chunk in chunks:
-            if self.session.turn_seq != self.turn_id:
+            if not self._current():
                 return
             chosen_engine = _resolve_tts_engine_for_turn(self._member_adv_tts, chunk)
             if chosen_engine == "kokoro":
@@ -2258,7 +2282,7 @@ class _StreamingTtsPipeline:
             if item is None:
                 break
             chunk, synth_task = item
-            if self.session.turn_seq != self.turn_id:
+            if not self._current():
                 if not synth_task.done():
                     synth_task.cancel()
                 continue
@@ -2270,7 +2294,7 @@ class _StreamingTtsPipeline:
             except Exception as exc:
                 logger.warning("Streaming TTS prefetch failed for %r: %s", chunk, exc)
                 continue
-            if self.session.turn_seq != self.turn_id:
+            if not self._current():
                 continue
             if not self._speaking_announced:
                 self.session.state = "speaking"
@@ -2278,6 +2302,8 @@ class _StreamingTtsPipeline:
                     self.ws,
                     {"type": "state", "state": "speaking", "emotion": self.emotion, "turn_id": self.turn_id},
                 )
+                if not self._current():
+                    return
                 self._speaking_announced = True
             await _send_json(
                 self.ws,
@@ -2288,6 +2314,8 @@ class _StreamingTtsPipeline:
                     "text": chunk,
                 },
             )
+            if not self._current():
+                return
             chosen_engine = _resolve_tts_engine_for_turn(self._member_adv_tts, chunk)
             await _send_json(
                 self.ws,
@@ -2520,6 +2548,9 @@ async def _confirm_draft(ws: WebSocket, session: SessionRecord, msg: dict[str, A
 async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text: str,
                        frames: list[VisionFrame], *, solo: Observation | None = None) -> None:
     """An unverified selection grants public answers, never profile access or delegation."""
+    turn = session.turn
+    if turn.turn_id != turn_id or not session.owns(turn):
+        return
     session.history.clear()
     session.last_reply = ""
     session.last_public_topic = ""
@@ -2531,8 +2562,10 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
         request = Resource(session.public_lesson, "practice")
     session.public_lesson = ""
     answer = await RUNTIME.coach.answer(RUNTIME.ab, request, lambda: False) if request else None
+    if not session.owns(turn):
+        return
     reviewed_topic = request.topic if request and answer and request.topic in LESSONS else ""
-    if plain and solo and not answer and session.turn_seq == turn_id:
+    if plain and solo and not answer:
         fact = durable_fact(text, session.member_role, "explicit")
         if (fact and 0 <= time.monotonic() - solo.created <= MAX_AGE
                 and _draft_allowed(session, solo, fact)):
@@ -2541,8 +2574,12 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
     if not answer and not frames and not session.game_context and not mixed_help(text):
         if _skill_call_allowed(text, public=True):
             answer = await RUNTIME.skills.answer(RUNTIME.ab, RUNTIME.store, text, lambda: False, public=True)
+        if not session.owns(turn):
+            return
         if not answer:
             answer = await RUNTIME.methods.answer(RUNTIME.ab, text, lambda: False)
+    if not session.owns(turn):
+        return
     if not answer and mixed_help(text):
         answer = Answer("我不会转发这段话。请单独说题目，例如“带我练习时间换算”。", "clarify_locally")
     if not answer and (private_cue(text) or recall_subject(text) or withdrawal(text) or classify_tool_intent(text) == INTENT_MEMORY or
@@ -2557,7 +2594,7 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
             reason="public_only", backend="local_qwen4", allow_cloud_fallback=False,
         )
         answer = Answer(local.reply, "public_local")
-    if session.turn_seq != turn_id:
+    if not session.owns(turn):
         return
     if reviewed_topic:
         session.public_lesson = reviewed_topic
@@ -2566,8 +2603,10 @@ async def _public_turn(ws: WebSocket, session: SessionRecord, turn_id: int, text
                           "decision": answer.source, "phase": "direct", "emotion": "gentle",
                           "public_mode": True,
                           "turn_id": turn_id, "card": None})
+    if not session.owns(turn):
+        return
     await _stream_tts_reply(ws, session, turn_id, answer.text, "gentle")
-    if session.turn_seq == turn_id:
+    if session.owns(turn):
         session.state = "idle"
         await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
 
@@ -2587,6 +2626,18 @@ async def _handle_turn(
     force_deep: bool = False,
     admin_token: str = "",
 ) -> None:
+    turn = session.turn
+    if turn.turn_id != turn_id or not session.owns(turn):
+        return
+
+    async def send(payload: dict[str, Any]) -> None:
+        # A send can itself suspend. Never continue under a different binding.
+        if not session.owns(turn):
+            raise asyncio.CancelledError
+        await _send_json(ws, payload)
+        if not session.owns(turn):
+            raise asyncio.CancelledError
+
     t_turn_start = time.perf_counter()
     asr_ms = 0
     child_text = (raw_text or "").strip()
@@ -2599,10 +2650,11 @@ async def _handle_turn(
     try:
         if RUNTIME.controls.onkyo_l1_enabled and RUNTIME.controls.onkyo_ducking_enabled:
             ducked = await RUNTIME.onkyo.duck_living_room(l1_enabled=True)
+            if not session.owns(turn):
+                return
         if audio_bytes is not None:
             session.state = "thinking"
-            await _send_json(
-                ws,
+            await send(
                 _build_thinking_state_payload(turn_id, stage="hearing", emotion="curious"),
             )
             enrolled_vps = (
@@ -2616,7 +2668,7 @@ async def _handle_turn(
             else:
                 tr = await RUNTIME.asr.transcribe(audio_bytes, mime_type=mime_type)
                 sp_res = None
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
             voice = sp_res.member_id if sp_res and sp_res.matched else None
             valid_voice = (voice and voice in enrolled_vps and RUNTIME.controls.voiceprint_enabled
@@ -2631,25 +2683,25 @@ async def _handle_turn(
                 solo = observed
             if decision.lock:
                 _clear_personal(session)
-                await _send_json(ws, {"type": "personal_access", "enabled": False, "identity_lock": True})
+                await send({"type": "personal_access", "enabled": False, "identity_lock": True})
             if decision.member and found and decision.member != session.member_id:
                 _bind_session_member(session, found)
-                await _send_json(ws, {"type": "member_updated", **_session_member_sync(session),
+                turn = session.turn  # identity handoff only; no new privileges
+                await send({"type": "member_updated", **_session_member_sync(session),
                                       "context_turns": 0, "via": "voiceprint", "identity": decision.reason})
             elif decision.lock and not decision.member:
                 reason = sp_res.reason if sp_res and not observed and not sp_res.matched else decision.reason
-                await _send_json(ws, {"type": "speaker_uncertain", "reason": reason,
+                await send({"type": "speaker_uncertain", "reason": reason,
                                       "turn_id": turn_id})
             if observed and decision.member:
-                await _send_json(ws, {"type": "identity_result", "ok": True,
+                await send({"type": "identity_result", "ok": True,
                                       "member_id": session.member_id,
                                       "text": "多人同框，仅用公共对话。" if decision.reason == "group"
                                       else "人脸与说话人一致，权限未提升。"})
             asr_ms = tr.elapsed_ms
             RUNTIME.meter.asr_samples_ms.append(asr_ms)
             child_text = tr.text.strip()
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "transcript",
                     "text": child_text,
@@ -2667,8 +2719,8 @@ async def _handle_turn(
             child_text = "请看看这张画面，告诉我你看到了什么！"
         if not child_text:
             session.state = "idle"
-            await _send_json(ws, {"type": "state", "state": "idle", "emotion": "curious", "turn_id": turn_id})
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await send({"type": "state", "state": "idle", "emotion": "curious", "turn_id": turn_id})
+            await send({"type": "turn_done", "turn_id": turn_id})
             return
 
         _mark_homework_look(session, child_text, frames)
@@ -2681,9 +2733,10 @@ async def _handle_turn(
         if safety.action == "stop":
             RUNTIME.stats["safety_stops"] += 1
             await RUNTIME.router.cancel_session_slow_path(session.session_id)
+            if not session.owns(turn):
+                return
             session.state = "stopped"
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "assistant_text",
                     "text": safety.reply,
@@ -2695,13 +2748,12 @@ async def _handle_turn(
                     "turn_id": turn_id,
                 },
             )
-            await _send_json(ws, {"type": "stopped", "reason": safety.reason, "turn_id": turn_id})
+            await send({"type": "stopped", "reason": safety.reason, "turn_id": turn_id})
             return
 
         if safety.action == "block":
             RUNTIME.stats["safety_blocks"] += 1
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "assistant_text",
                     "text": safety.reply,
@@ -2714,8 +2766,10 @@ async def _handle_turn(
                 },
             )
             await _stream_tts_reply(ws, session, turn_id, safety.reply, "gentle")
+            if not session.owns(turn):
+                return
             session.state = "idle"
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await send({"type": "turn_done", "turn_id": turn_id})
             return
 
         if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
@@ -2738,13 +2792,11 @@ async def _handle_turn(
                     emotion = "curious"
             elif instant.action in ("speed_slower", "speed_faster"):
                 session.tts_speed = round(max(0.85, min(1.25, session.tts_speed + instant.delta)), 2)
-                await _send_json(
-                    ws,
+                await send(
                     {"type": "client_control", "action": "speed", "value": session.tts_speed, "turn_id": turn_id},
                 )
             elif instant.action in ("volume_up", "volume_down"):
-                await _send_json(
-                    ws,
+                await send(
                     {"type": "client_control", "action": "volume", "delta": instant.delta, "turn_id": turn_id},
                 )
             elif instant.action.startswith("onkyo_"):
@@ -2769,8 +2821,7 @@ async def _handle_turn(
                     )
                     emotion = "gentle"
 
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "assistant_text",
                     "text": reply_text,
@@ -2783,21 +2834,19 @@ async def _handle_turn(
                 },
             )
             await _stream_tts_reply(ws, session, turn_id, reply_text, emotion)
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
             _record_turn_summary(session, child_text, reply_text, f"instant:{instant.action}", asr_ms, 0, t_turn_start)
-            await _send_json(
-                ws,
+            await send(
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await send({"type": "turn_done", "turn_id": turn_id})
             return
 
         # 2. Local MI50 fast path decision (with host-assembled scoped `family:*` long-term memory).
         session.state = "thinking"
-        await _send_json(
-            ws,
+        await send(
             _build_thinking_state_payload(turn_id, stage="routing", emotion="curious"),
         )
         bound_id = session.member_id
@@ -2829,7 +2878,7 @@ async def _handle_turn(
 
         def reserve(permission: str = "public_coach_enabled") -> bool:
             # No await between checking and charging a shared budget. Recheck after the lock.
-            if (session.turn_seq != turn_id or session.member_id != bound_id or not active_member_obj
+            if (not session.owns(turn) or session.member_id != bound_id or not active_member_obj
                     or session.member_role not in {"child", "parent"} or override_backend
                     or not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)
                     or not RUNTIME.controls.cloud_lookup_enabled
@@ -2855,9 +2904,13 @@ async def _handle_turn(
                     lambda: reserve("public_skill_enabled"),
                     anti_patterns=RUNTIME.skill_anti_patterns,
                 )
+            if not session.owns(turn):
+                return
             if not direct:
                 direct = await RUNTIME.methods.answer(RUNTIME.ab, child_text,
                                                       lambda: reserve("public_method_enabled"))
+        if not session.owns(turn):
+            return
         if not direct and not resource and not frames and active_member_obj:
             mode = active_ai_prefs.get("memory_mode")
             evidence = None if session.game_context else _observe_preference(session, child_text, mode)
@@ -2869,11 +2922,13 @@ async def _handle_turn(
                 and evidence.canonical_request
             ):
                 candidate = evidence.canonical_request
-            if (session.member_id != bound_id or session.turn_seq != turn_id
+            if (session.member_id != bound_id or not session.owns(turn)
                     or not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)):
                 return
             private = await personal_answer(RUNTIME.ab, candidate or child_text, bound_id, session.member_role,
                                              mode, bitemporal=RUNTIME.bitemporal)
+            if not session.owns(turn):
+                return
             if (not candidate and not session.game_context and private_cue(child_text)
                     and (not private or private[1] == "history_only")
                     and (proposal := await suggest(child_text, session.member_role, mode))):
@@ -2893,13 +2948,15 @@ async def _handle_turn(
         if not direct and mixed_help(child_text):
             direct = Answer("我不会转发这段对话。可以单独说“分步教我分数比大小”“带我练习长方形面积”或“我还是不懂时间换算”。",
                             "clarify_locally")
+        if not session.owns(turn):
+            return
         memory_snippets: list[str] = []
         if not direct and needs_context(child_text) and active_member_obj:
             mem_items = await RUNTIME.ab.search_family_memories(
                 query=child_text, allowed_scopes=allowed_scopes_for(bound_id, session.member_role), limit=3,
             )
             memory_snippets = [f"[{it.scope}] {it.content}" for it in mem_items]
-        if session.turn_seq != turn_id or session.member_id != bound_id:
+        if not session.owns(turn) or session.member_id != bound_id:
             return
         max_in_chars = int(active_ai_prefs.get("max_input_chars") or 240)
         if len(child_text) > max_in_chars:
@@ -3009,7 +3066,7 @@ async def _handle_turn(
                     handoff_brief="",
                 )
         RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
-        if session.turn_seq != turn_id:
+        if not session.owns(turn):
             return
 
         # Respect per-member deep reasoning / explicit force_deep / storytelling, video search & desktop escalation
@@ -3120,6 +3177,56 @@ async def _handle_turn(
             cloud_mode=RUNTIME.controls.cloud_mode,
             cloud_budget_exhausted=cloud_budget_exhausted,
         )
+        # Snapshot before charging this turn. This observer cannot return a DispatchPlan,
+        # reserve budget, access credentials, launch tools or write independently of XSK.
+        shadow: xacr.ShadowDecision | None = None
+        candidate_model = ""
+        if SETTINGS.xacr_shadow_enabled and not direct and (
+            plan.backend != "fast_2b" or (fast_decision.source == "mi50_fast" and not plan.guardrail_reason)
+        ):
+            try:
+                shadow = xacr.recommend(
+                    turn_in.text,
+                    xacr.Policy(
+                        backend=effective_backend,
+                        hybrid=RUNTIME.controls.cloud_mode == "hybrid",
+                        budget_available=not cloud_budget_exhausted,
+                        desktop_allowed=bool(member_adv["desktop_agent_enabled"]),
+                        guest=session.member_role not in ("parent", "child"),
+                        private=bool(memory_snippets or needs_context(child_text) or private_cue(child_text)),
+                        vision_consent=turn_in.allow_cloud_vision,
+                        lookup_allowed=turn_in.allow_external_lookup,
+                        fast_enabled=SETTINGS.fast_2b_enabled,
+                    ),
+                    depth=turn_in.reasoning_depth, vision=bool(frames), intent=intent, force_deep=force_deep,
+                )
+                # Only host-configured Auto slots; never accept a model name from the prompt.
+                candidate_model = {
+                    "fast_2b": SETTINGS.fast_llm_model,
+                    "local_qwen4": SETTINGS.local_qwen4_model,
+                    "cloud_fast": SETTINGS.codex_fast_model,
+                    "cloud_flagship": RUNTIME.controls.codex_model,
+                }.get(shadow.tier, "")
+            except Exception:
+                shadow = None
+                logger.warning("XACR recommendation unavailable; continuing with host plan")
+
+        def shadow_result(outcome: RouteDecision) -> dict[str, Any] | None:
+            if shadow is None or not session.owns(turn):
+                return None
+            try:
+                tier = "manual" if effective_backend != "auto" else (
+                    plan.proposed_tier if plan.backend == "codex_exec" else plan.backend
+                )
+                effort = "off" if outcome.source == "mi50_fast" else outcome.requested_effort
+                comparison = shadow.compare(plan.backend, tier, effort, fallback=outcome.source == "fallback")
+                if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", candidate_model):
+                    comparison["model"] = candidate_model
+                return comparison
+            except Exception:
+                logger.warning("XACR comparison unavailable; retaining host log")
+                return None
+
         if plan.backend == "fast_2b":
             RUNTIME.stats["local_routes"] += 1
             if fast_decision.route == "cloud" and plan.guardrail_reason:
@@ -3151,8 +3258,7 @@ async def _handle_turn(
 
             session.last_reply = reply_text
             session.last_emotion = fast_decision.emotion
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "assistant_text",
                     "text": reply_text,
@@ -3173,7 +3279,7 @@ async def _handle_turn(
                 },
             )
             await _stream_tts_reply(ws, session, turn_id, reply_text, fast_decision.emotion)
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
             if resource and resource.kind != "guide" and direct and direct.source != "resource_unavailable":
                 session.last_public_topic = resource.topic
@@ -3188,23 +3294,23 @@ async def _handle_turn(
                     policy_mode=plan.policy_mode,
                     proposed_tier=plan.proposed_tier,
                     resolved_backend=direct.source if direct else plan.backend,
-                    resolved_model="" if direct else SETTINGS.fast_llm_model,
+                    resolved_model=(SETTINGS.fast_llm_model if fast_decision.source == "mi50_fast"
+                                    and not plan.guardrail_reason else ""),
                     guardrail_reason=plan.guardrail_reason,
                     handoff_brief="",
                     fast_elapsed_ms=fast_decision.elapsed_ms,
                     deep_elapsed_ms=0,
                     final_source=fast_decision.source,
+                    shadow=shadow_result(fast_decision),
                 )
                 session.last_routing_log_id = log_id
             except Exception as exc:
                 logger.warning("Failed to record fast routing log: %s", exc)
-            await _send_json(
-                ws,
+            await send(
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
-            await _send_json(
-                ws,
+            await send(
                 {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
             )
             return
@@ -3255,6 +3361,7 @@ async def _handle_turn(
         )
 
         tool_executor = HostToolExecutor(
+            turn=turn,
             ab=RUNTIME.ab,
             store=RUNTIME.store,
             home_gateway=RUNTIME.home_gateway,
@@ -3331,8 +3438,7 @@ async def _handle_turn(
                     else "好的，小树帮你搜一下资料并认真整理，马上告诉你哦！"
                 )
             if bridge_text:
-                await _send_json(
-                    ws,
+                await send(
                     {
                         "type": "assistant_text",
                         "text": bridge_text,
@@ -3347,7 +3453,7 @@ async def _handle_turn(
                 await _stream_tts_reply(ws, session, turn_id, bridge_text, "thinking")
             if stream_tts is not None:
                 stream_tts.ready_to_send.set()
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 if prefetch_task is not None and not prefetch_task.done():
                     prefetch_task.cancel()
                 if slow_task is not None and not slow_task.done():
@@ -3362,8 +3468,7 @@ async def _handle_turn(
                 deep_stage_label = f"🔍 佩戴「{format_lens_badge(_combo)}」解析画面…"
             if prefetch_task is not None:
                 if not prefetch_task.done():
-                    await _send_json(
-                        ws,
+                    await send(
                         _build_thinking_state_payload(
                             turn_id,
                             stage="searching",
@@ -3379,10 +3484,9 @@ async def _handle_turn(
                     raise
                 except Exception as exc:
                     logger.debug("Resource web/video prefetch skipped: %s", exc)
-                if session.turn_seq != turn_id:
+                if not session.owns(turn):
                     return
-                await _send_json(
-                    ws,
+                await send(
                     _build_thinking_state_payload(
                         turn_id,
                         stage="deep_thinking",
@@ -3393,8 +3497,7 @@ async def _handle_turn(
                 )
                 slow_task = _spawn_slow_task()
             else:
-                await _send_json(
-                    ws,
+                await send(
                     _build_thinking_state_payload(
                         turn_id,
                         stage="deep_thinking",
@@ -3407,12 +3510,11 @@ async def _handle_turn(
             assert slow_task is not None
             deep_decision = await slow_task
             RUNTIME.meter.cloud_llm_samples_ms.append(deep_decision.elapsed_ms)
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
 
             if stream_tts is None or stream_tts.enqueued_count == 0:
-                await _send_json(
-                    ws,
+                await send(
                     _build_thinking_state_payload(
                         turn_id,
                         stage="organizing",
@@ -3455,8 +3557,7 @@ async def _handle_turn(
                         pass
             session.last_reply = final_deep_reply
             session.last_emotion = deep_decision.emotion
-            await _send_json(
-                ws,
+            await send(
                 {
                     "type": "assistant_text",
                     "text": final_deep_reply,
@@ -3483,7 +3584,7 @@ async def _handle_turn(
                 await stream_tts.finish()
             else:
                 await _stream_tts_reply(ws, session, turn_id, final_deep_reply, deep_decision.emotion)
-            if session.turn_seq != turn_id:
+            if not session.owns(turn):
                 return
             _append_history(session, child_text, final_deep_reply)
             db_turn_id = _record_turn_summary(
@@ -3511,12 +3612,13 @@ async def _handle_turn(
                     policy_mode=plan.policy_mode,
                     proposed_tier=plan.proposed_tier,
                     resolved_backend=plan.backend,
-                    resolved_model=deep_decision.reported_model or plan.codex_model,
+                    resolved_model=deep_decision.reported_model or (plan.codex_model if plan.backend == "codex_exec" else ""),
                     guardrail_reason=plan.guardrail_reason,
                     handoff_brief="",
                     fast_elapsed_ms=fast_decision.elapsed_ms,
                     deep_elapsed_ms=deep_decision.elapsed_ms,
                     final_source=deep_decision.source,
+                    shadow=shadow_result(deep_decision),
                 )
                 session.last_routing_log_id = log_id
             except Exception as exc:
@@ -3538,6 +3640,8 @@ async def _handle_turn(
                 )
             except Exception as exc:
                 logger.warning("Failed to record/sync agent op logs: %s", exc)
+            if not session.owns(turn):
+                return
             # Queue cloud proposal for parent confirmation (cloud never executes directly)
             if deep_decision.proposal:
                 try:
@@ -3548,16 +3652,14 @@ async def _handle_turn(
                         payload=deep_decision.proposal.get("payload") or {},
                         reason=str(deep_decision.proposal.get("reason") or ""),
                     )
-                    await _send_json(ws, {"type": "proposal_created", "proposal": prop.to_dict()})
+                    await send({"type": "proposal_created", "proposal": prop.to_dict()})
                 except Exception as exc:
                     logger.warning("Failed to queue cloud proposal: %s", exc)
-            await _send_json(
-                ws,
+            await send(
                 {"type": "meter", "meter": RUNTIME.meter.snapshot(RUNTIME.controls.cloud_turn_budget, len(session.history) // 2)},
             )
             session.state = "idle"
-            await _send_json(
-                ws,
+            await send(
                 {"type": "turn_done", "turn_id": turn_id, "routing_log_id": session.last_routing_log_id, "db_turn_id": db_turn_id},
             )
         finally:
@@ -3569,15 +3671,17 @@ async def _handle_turn(
                 slow_task.cancel()
 
     except asyncio.CancelledError:
-        await RUNTIME.router.cancel_session_slow_path(session.session_id)
+        if session.owns(turn):
+            await RUNTIME.router.cancel_session_slow_path(session.session_id)
         raise
     except Exception as exc:
         logger.exception("Turn %d failed: %s", turn_id, exc)
-        if session.turn_seq == turn_id:
+        if session.owns(turn):
             session.state = "idle"
-            await _send_json(ws, {"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
-            await _send_json(ws, {"type": "turn_done", "turn_id": turn_id})
+            await send({"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
+            await send({"type": "turn_done", "turn_id": turn_id})
     finally:
+        turn.close()
         if ducked:
             await RUNTIME.onkyo.restore_living_room(l1_enabled=RUNTIME.controls.onkyo_l1_enabled)
 
@@ -3639,8 +3743,10 @@ def _members_payload() -> list[dict[str, Any]]:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
+        session.turn.close()
         _clear_personal(session)
-    session.member_id = member.member_id
+        session.member_id = member.member_id
+        session.turn = TurnScope(session.session_id, session.member_id, session.turn_seq)
     session.member_name = member.display_name
     session.member_role = member.role
     session.history = (RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
@@ -3723,17 +3829,20 @@ async def _cancel_active_turn(session: SessionRecord) -> None:
             RUNTIME.store.mark_routing_interrupted(session.last_routing_log_id)
         except Exception:
             pass
-    session.turn_seq += 1
-    if session.active_task is not None and not session.active_task.done():
-        session.active_task.cancel()
+    previous = session.active_task
+    session.advance_turn()
+    next_seq = session.turn_seq
+    if previous is not None and not previous.done():
+        previous.cancel()
         try:
-            await session.active_task
+            await previous
         except asyncio.CancelledError:
             pass
         except Exception:
             pass
-    session.active_task = None
-    await RUNTIME.router.cancel_session_slow_path(session.session_id)
+    if session.turn_seq == next_seq and session.active_task is previous:
+        session.active_task = None
+        await RUNTIME.router.cancel_session_slow_path(session.session_id)
 
 
 @app.websocket("/ws/companion")
@@ -3999,13 +4108,18 @@ async def companion_ws(ws: WebSocket):
                     tid = session.turn_seq
 
                     async def _do_replay(t_id: int, txt: str, emo: str) -> None:
+                        turn = session.turn
+                        if turn.turn_id != t_id:
+                            return
                         try:
                             await _stream_tts_reply(ws, session, t_id, txt, emo, force=True)
-                            if session.turn_seq == t_id:
+                            if session.owns(turn):
                                 session.state = "idle"
                                 await _send_json(ws, {"type": "state", "state": "idle", "emotion": emo, "turn_id": t_id})
                         except asyncio.CancelledError:
                             pass
+                        finally:
+                            turn.close()
 
                     session.active_task = asyncio.create_task(_do_replay(tid, replay_text, replay_emotion))
 

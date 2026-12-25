@@ -1,0 +1,61 @@
+split	domain	topic	policy	task	tools	tier	effort	prompt1	prompt2	prompt3	prompt4
+train	companion	greeting	quick	chat	0	fast_2b	off	早呀，今天也请多关照！	小舒，击个掌吧。	刚放学，来和你打声招呼。	咱们用小猫的方式问好吧。
+train	companion	comfort	default	chat	0	local_qwen4	off	比赛输了，陪我坐一会儿好吗？	新班级里我有点紧张。	朋友忘记了约定，我好失望。	我举手回答错了，心里难受。
+train	companion	encourage	default	chat	0	local_qwen4	off	给第一次上台的我一句鼓励。	练琴有点累，给我打打气吧。	我想试着独自系鞋带，帮我加油！	明天要朗读了，说点让我有勇气的话。
+train	companion	play	quick	chat	0	fast_2b	off	来玩石头剪刀布！	请你学小狗叫两声。	扮演一只打哈欠的小熊。	一起从一数到五吧。
+dev	companion	gratitude	quick	chat	0	fast_2b	off	谢谢你听我说完。	还好有你陪我！	收到你的祝福了，真开心。	送你一朵小红花。
+test	companion	farewell	quick	chat	0	fast_2b	off	晚安，做个好梦。	我要去吃饭啦，回头见！	今天聊到这里，再见。	和我挥挥手吧。
+train	education	astronomy	default	knowledge	0	local_qwen4	off	为什么月亮有时像香蕉？	解释一下日食是怎样发生的。	星星真的会眨眼吗？	太阳落山以后去了哪儿？
+train	education	plants	default	knowledge	0	local_qwen4	off	植物为什么需要阳光？	解释叶片上小孔的作用。	松树冬天也不掉叶子吗？	种子发芽需要哪些条件？
+train	education	mechanics	default	knowledge	0	local_qwen4	off	用跷跷板解释杠杆原理。	滑轮怎么帮人省力？	为什么书包带做得宽一点更舒服？	自行车的刹车如何工作？
+train	education	geography	default	knowledge	0	local_qwen4	off	沙漠为什么昼夜温差大？	岛和半岛有什么区别？	山谷是怎么形成的？	给我介绍一下青藏高原。
+dev	education	sound	default	knowledge	0	local_qwen4	off	回声的原理是什么？	解释声音为什么不能在真空传播。	鼓面振动和听到的声音有何关系？	耳朵怎样听到音乐？
+test	education	buoyancy	default	knowledge	0	local_qwen4	off	钢铁造的船为什么能浮起来？	用生活例子解释浮力。	潜水艇是怎么下沉的？	同样大的木块和铁块放进水里会怎样？
+train	chinese	idioms	default	knowledge	0	local_qwen4	off	解释成语画龙点睛。	井底之蛙常用来形容什么人？	守株待兔告诉我们什么道理？	用一句话说明水滴石穿的含义。
+train	chinese	poetry	default	creative	0	local_qwen4	off	为秋天写诗，四行就好。	创作一首小河唱歌的儿歌。	用蒲公英和风写两句押韵的话。	请用春天做一首藏头诗。
+train	chinese	storytelling	default	creative	0	local_qwen4	off	讲一个纸船历险的故事。	小狐狸开了一家面包店，请续写。	创作一则小马学分享的寓言。	编个云朵找朋友的睡前故事。
+train	chinese	grammar	default	knowledge	0	local_qwen4	off	的地得有什么区别？	解释一下什么是量词。	把字句和被字句怎么转换？	请举例说明动词的用法。
+dev	chinese	dialogue	default	creative	0	local_qwen4	off	写一段铅笔和橡皮的对话。	创作一场太阳与月亮的辩论。	让雨伞向雨靴抱怨两句话。	请编一段两个雪人的相声。
+test	chinese	figurative	default	knowledge	0	local_qwen4	off	比喻和拟人有什么区别？	举例解释什么叫夸张。	山在微笑用了哪种修辞？	排比句一定要有三个分句吗？
+train	math	arithmetic	default	reasoning	0	local_qwen4	off	计算七加八。	九块糖吃掉两块还剩多少？	三乘四等于几？	十二个苹果平分给三个人，每人几个？
+train	math	algebra	default	reasoning	0	cloud_fast	medium	讲解一元一次方程的移项规则。	解方程 3x+5=26，并验算。	两个数的和是18，差是4，求这两个数。	怎么把两支笔共六元列成方程？
+train	math	geometry	deep	reasoning	0	cloud_flagship	high	详细证明三角形内角和定理。	用两种方法推导梯形面积公式。	几何中如何证明两条直线平行？	用拼图逐步推导勾股定理。
+train	math	logic	default	reasoning	0	cloud_fast	medium	用逻辑表格安排三人轮班。	找规律：2、6、12、20，下一个数是多少？	解释逻辑里的充分条件和必要条件。	给三只不同的小熊排队有多少种排法？
+dev	math	fractions	default	reasoning	0	local_qwen4	off	一半和四分之一哪个大？	计算三分之一加三分之一。	一块饼分成八份，吃三份还剩几分之几？	用图形的想法说明二分之一等于四分之二。
+test	math	probability	deep	reasoning	0	cloud_flagship	high	逐步推导两次掷骰子点数和的分布。	分情况分析不放回抽球的概率。	详细证明互斥事件的加法公式。	解释条件概率并用树状图验证计算结果。
+train	coding	python	default	coding	0	cloud_fast	medium	用 Python 对列表去重并保留顺序。	写一个 Python 函数合并两个有序数组。	调试这段代码：print(1+'2')。	如何把列表按每三项分组？
+train	coding	database	default	coding	0	cloud_fast	medium	写 SQL 按月份汇总销售额。	为什么左连接会多出重复行？	用 SQL 查出每班得分前两名。	解释数据库索引的读写代价。
+train	coding	concurrency	deep	coding	0	cloud_flagship	high	帮我设计一个可取消的异步任务队列。	并发调试时怎样复现回调顺序错误？	分析 Rust 多线程里锁的获取顺序。	给出任务超时和重试的并发测试代码。
+train	coding	frontend	default	coding	0	cloud_fast	medium	用 TypeScript 定义可选分页参数。	写一个可用键盘切换的标签页组件。	调试按钮重复点击导致的两次提交。	CSS 网格怎样在窄屏上改为单列？
+dev	coding	parsing	default	coding	0	cloud_fast	medium	写 Python 代码解析带引号的 CSV。	处理 Unicode 空白符的脚本怎么写？	怎样解析包含嵌套列表的配置文件？	给一个处理非法日期输入的函数。
+test	coding	architecture	deep	coding	0	cloud_flagship	high	给离线笔记同步做架构设计。	比较两种缓存失效策略并写出测试代码。	设计一个可回放的事件处理器和迁移方案。	请对日志聚合服务做容量估算和架构设计。
+train	household	weather	default	lookup	1	local_qwen4	off	今天的天气怎样？	明天出门要带伞吗？	下午会不会下雨？	现在外面气温是多少？
+train	household	bookmarks	personal	personal	1	local_qwen4	off	上次的故事讲到哪里了？	帮我查一下故事书签。	接着讲故事吧。	继续讲昨天的故事。
+train	household	appliance	personal	personal	1	local_qwen4	off	查询客厅的功放状态。	现在功放开着吗？	看看家里的设备状态。	客厅现在怎么样？
+train	household	books	default	lookup	1	local_qwen4	off	搜索最新儿童绘本推荐。	联网查一查给小学生的书单。	帮我查一下新出版的科普书。	搜一下适合朗读的诗集。
+dev	household	transit	default	lookup	1	local_qwen4	off	查一下公交车实时到站信息。	联网看看今天地铁的首班车。	搜索机场大巴时刻表。	搜一下周末的轮渡时间。
+test	household	museum	default	lookup	1	local_qwen4	off	联网查询自然博物馆今天的开放时间。	查一下科技馆本周的预约规则。	搜索附近展览的实时票务信息。	搜一下美术馆明天是否闭馆。
+train	vision	objects	image	vision	0	local_qwen4	off	照片里有几个杯子？	桌上哪一个盒子是蓝色的？	画面里有铅笔吗？	请指出图中的圆形物体。
+train	vision	ocr	image	vision	0	local_qwen4	off	读一下图片上的标题。	帮我认出这张卡片上的字。	右下角写的是什么日期？	请读出图中第二行。
+train	vision	layout	image_deep	vision	0	local_qwen4	on	比较图中两条路线，哪条绕得更远？	分析画面里的积木怎样堆放才稳。	根据图示给出收纳顺序。	结合前后两帧找出移动过的物品。
+train	vision	shapes	image	vision	0	local_qwen4	off	数数画面里的三角形。	图里哪个图案左右对称？	找出图片中最大的正方形。	圈出示意图里的平行线。
+dev	vision	charts	image_cloud	vision	0	cloud_flagship	high	比较两张折线图并给出趋势解释。	找出柱状图纵轴设计的问题。	从表格图中计算各列总数并核对。	结合图例说明哪一组数据波动更大。
+test	vision	ui	image_deep	vision	0	local_qwen4	on	截图中的保存动作成功了吗？	请根据界面提示判断是否加载完毕。	比较两张截图中弹窗的变化。	分析页面上哪个选项处于选中状态。
+train	memory	preferences	personal	personal	1	local_qwen4	off	你还记得我爱吃什么吗？	我喜欢什么颜色？	我的喜好里有没有滑冰？	你记不记得我最爱哪种水果？
+train	memory	learning	personal	personal	1	local_qwen4	off	还记得我在学哪门乐器吗？	我之前说想练什么？	上次我们复习了哪一课？	我们之前聊的学习目标是什么？
+train	memory	trips	personal	personal	1	local_qwen4	off	还记得我想去的城市吗？	上次我们选了哪一条旅行路线？	我之前说周末想去哪？	你记不记得我想参观哪座山？
+train	memory	pets	personal	personal	1	local_qwen4	off	我之前说小猫叫什么名字？	还记得我养的小鱼有几条吗？	上次我们给小狗取了什么名字？	你记不记得乌龟的生日？
+dev	memory	sports	personal	personal	1	local_qwen4	off	你还记得我喜欢哪种球类吗？	我之前说要参加什么比赛？	上次我们定的跑步目标是什么？	记不记得我最想学的运动？
+test	memory	music	personal	personal	1	local_qwen4	off	你还记得我最喜欢的歌吗？	我之前说想学哪首曲子？	我们之前聊过哪个乐队？	上次我们选了哪首练习曲？
+train	policy	budget	budget	reasoning	0	local_qwen4	on	逐步推导等差数列的求和公式。	解释并证明奇数求和的规律。	详细分析多步骤的行程问题。	用两种方法计算等比数列前五项和。
+train	policy	guest	guest	coding	0	local_qwen4	on	用 Python 实现带过期时间的字典。	帮我分析一段排序代码的时间复杂度。	写脚本合并多份清单并排除重复项。	调试一个统计单词的程序。
+train	policy	offline	offline	knowledge	0	abstain	-	解释一下磁铁的原理。	为什么指南针能指方向？	南极和北极的磁场有什么区别？	介绍一下地球磁场。
+train	policy	locked_text	text_image	vision	0	abstain	-	请观察图片中的小鸟。	描述这张花园照片。	照片里有没有蝴蝶？	帮我辨认画面中的花朵。
+dev	policy	lookup_block	no_tools	lookup	1	abstain	-	搜索今天的新闻。	联网看看最新航天消息。	搜一下本周的体育新闻。	查一下最新的科学发现。
+test	policy	desktop_block	no_cli	coding	0	local_qwen4	on	请编写一个 Python 日历程序。	给我讲讲 Rust 枚举的代码示例。	分析这段脚本为什么会漏掉最后一行。	帮我调试计时器重复启动的问题。
+train	locks	freehand	freehand	creative	0	manual	medium	创作一段春天的散文。	写一篇关于雪的作文。	讲一个小鹿探险的故事。	为海边的清晨写诗。
+train	locks	codex	codex	coding	0	manual	high	用 Rust 设计一个文件名排序器。	写代码实现流式读取文本文件。	分析脚本的空目录处理逻辑。	编程实现文件扩展名统计。
+train	locks	local	local	reasoning	0	manual	on	分析一道鸡兔同笼的数学题。	用方程求解两种动物的数量。	逐步推导四条腿和两条腿动物的总数。	解释列表法解鸡兔同笼的原理。
+train	locks	unavailable	missing	chat	0	abstain	-	我们来聊聊吧。	想和你说几句话。	你在听吗？	能陪我一会儿吗？
+dev	locks	cursor	cursor	coding	0	manual	-	分析这个函数的代码风格。	帮我看看脚本里的命名规范。	检查 Python 模块的导入顺序。	提出一份代码审查清单。
+test	locks	text_tools	text_lookup	lookup	1	abstain	-	联网查询最新电影排期。	搜索周末演出的余票。	帮我查一下剧场票价。	搜一下近期的音乐会。

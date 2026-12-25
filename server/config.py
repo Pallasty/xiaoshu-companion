@@ -40,6 +40,9 @@ class Settings:
     fast_llm_model: str = os.environ.get("XIAOSHU_FAST_LLM_MODEL", "edgeinstant")
     fast_llm_timeout_s: float = float(os.environ.get("XIAOSHU_FAST_LLM_TIMEOUT", "15.0"))
 
+    # Advisory only. Opt in to storing categorical shadow comparisons with routing logs.
+    xacr_shadow_enabled: bool = os.environ.get("XIAOSHU_XACR_SHADOW", "0").strip().lower() in ("1", "true", "yes")
+
     # Selectable deep reasoning backends
     # Tiered default: L0 EdgeIn-2B (policy router + fast) -> L1 local_qwen4 -> L2 gpt-6.2-sol -> L3 gpt-6.3-astra
     cloud_backend: str = os.environ.get("XIAOSHU_CLOUD_BACKEND", "auto")

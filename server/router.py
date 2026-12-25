@@ -243,6 +243,7 @@ class RouteDecision:
     vision_scene: str = ""
     vision_lens_combo: str = ""
     vision_lens_badge: str = ""
+    requested_effort: str = ""  # adapter request; not evidence of provider-side execution
 
 
 @dataclass(frozen=True)
@@ -648,6 +649,7 @@ def parse_cloud_decision(
     source: str,
     *,
     reported_model: str = "",
+    requested_effort: str = "",
     op_steps: tuple[AgentOpStep, ...] = (),
     max_reply_chars: int = 240,
     allow_cn: bool = True,
@@ -666,7 +668,7 @@ def parse_cloud_decision(
             cloud_reason="",
             elapsed_ms=elapsed_ms,
             source=source,
-            reported_model=reported_model,
+            reported_model=reported_model, requested_effort=requested_effort,
             op_steps=op_steps,
         )
     emotion = str(data.get("emotion", "happy")).strip().lower()
@@ -692,7 +694,7 @@ def parse_cloud_decision(
         source=source,
         memory_note=memory_note,
         proposal=proposal,
-        reported_model=reported_model,
+        reported_model=reported_model, requested_effort=requested_effort,
         op_steps=op_steps,
     )
 
@@ -1177,7 +1179,7 @@ class CognitiveRouter:
                 raw,
                 elapsed_ms,
                 source="codex_exec",
-                reported_model=selected_model or "codex-default",
+                reported_model=selected_model or "codex-default", requested_effort=eff,
                 max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
                 allow_cn=turn.cn_resources_enabled,
                 allow_overseas=turn.overseas_resources_enabled,
@@ -1424,6 +1426,7 @@ class CognitiveRouter:
                 elapsed_ms,
                 source="local_qwen4",
                 reported_model=agent_res.reported_model or SETTINGS.local_qwen4_model,
+                requested_effort="on" if enable_thinking else "off",
                 op_steps=tuple(agent_res.op_steps),
                 max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
                 allow_cn=turn.cn_resources_enabled,
@@ -1443,6 +1446,7 @@ class CognitiveRouter:
                     memory_note=parsed.memory_note,
                     proposal=parsed.proposal,
                     reported_model=parsed.reported_model,
+                    requested_effort=parsed.requested_effort,
                     op_steps=parsed.op_steps,
                     target_tier=parsed.target_tier,
                     handoff_brief=parsed.handoff_brief,
@@ -1529,6 +1533,7 @@ class CognitiveRouter:
         raw = json.dumps({key: data[key] for key in ("reply", "emotion", "card_title", "card_points") if key in data})
         return parse_cloud_decision(
             raw, int((time.perf_counter() - started) * 1000), source="freehand_cli", reported_model=model,
+            requested_effort=params["freehand_effort"],
             max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
             allow_cn=turn.cn_resources_enabled, allow_overseas=turn.overseas_resources_enabled,
             child_safe_only=turn.child_safe_filter_enabled, allowed_sites=turn.resource_sites or None,
@@ -1650,7 +1655,7 @@ class CognitiveRouter:
                 raw,
                 elapsed_ms,
                 source="cursor_cli",
-                reported_model=SETTINGS.cursor_cli_model or "cursor-auto",
+                reported_model=cursor_model or "cursor-auto",
                 max_reply_chars=_reply_max_chars_for_prefs(turn.reasoning_depth, turn.output_length_mode),
                 allow_cn=turn.cn_resources_enabled,
                 allow_overseas=turn.overseas_resources_enabled,
