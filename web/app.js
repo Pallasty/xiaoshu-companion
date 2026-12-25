@@ -685,9 +685,10 @@
   let playing = false;
   let autoplayBlocked = false;
   let decodingInProgress = false;
+  let currentDecodingItem = null;
   let pendingDecodeQueue = [];
   let decodedWaitQueue = [];
-  const activeSources = new Set();
+  const activeSources = new Map();
   const subtitleTimers = new Set();
 
   // Audio-driven avatar state & sentence-synced subtitle tracking
@@ -1935,8 +1936,35 @@
     }
   }
 
+  function sendPlaybackReceipt(type, item) {
+    if (!item || !item.playbackId || !item.chunkId || item.receiptSent) return;
+    item.receiptSent = true;
+    sendJson({
+      type,
+      turn_id: item.turnId,
+      playback_id: item.playbackId,
+      chunk_id: item.chunkId,
+    });
+  }
+
+  function hasPlaybackId(playbackId) {
+    if (!playbackId) return false;
+    if (currentDecodingItem && currentDecodingItem.playbackId === playbackId) return true;
+    for (const item of pendingDecodeQueue) {
+      if (item && item.playbackId === playbackId) return true;
+    }
+    for (const item of decodedWaitQueue) {
+      if (item && item.playbackId === playbackId) return true;
+    }
+    for (const item of activeSources.values()) {
+      if (item && item.playbackId === playbackId) return true;
+    }
+    return false;
+  }
+
   function scheduleDecodedItem(item) {
     if (item.gen !== playbackGen || item.turnId < activeTurnId) {
+      sendPlaybackReceipt("playback_aborted", item);
       checkPlaybackFinished();
       return;
     }
@@ -1955,7 +1983,7 @@
     const startTime = Math.max(now + 0.015, nextPlayTime);
     nextPlayTime = startTime + item.audioBuffer.duration;
     playing = true;
-    activeSources.add(src);
+    activeSources.set(src, item);
 
     const delayMs = Math.max(0, Math.round((startTime - now) * 1000));
     if (delayMs <= 12) {
@@ -1973,6 +2001,11 @@
     src.onended = () => {
       activeSources.delete(src);
       try { src.disconnect(); } catch (_) {}
+      if (item.gen === playbackGen && item.turnId >= activeTurnId) {
+        sendPlaybackReceipt("playback_ended", item);
+      } else {
+        sendPlaybackReceipt("playback_aborted", item);
+      }
       checkPlaybackFinished();
     };
 
@@ -2014,7 +2047,9 @@
     try {
       while (pendingDecodeQueue.length > 0) {
         const item = pendingDecodeQueue.shift();
-        if (!item || item.gen !== playbackGen || item.turnId < activeTurnId) {
+        if (!item) continue;
+        if (item.gen !== playbackGen || item.turnId < activeTurnId) {
+          sendPlaybackReceipt("playback_aborted", item);
           continue;
         }
         const ctx = ensurePlaybackAudio();
@@ -2023,13 +2058,19 @@
             await ctx.resume();
           } catch (_) {}
         }
+        currentDecodingItem = item;
         try {
           const audioBuffer = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+          currentDecodingItem = null;
           if (item.gen !== playbackGen || item.turnId < activeTurnId) {
+            sendPlaybackReceipt("playback_aborted", item);
             continue;
           }
           scheduleDecodedItem({
             turnId: item.turnId,
+            playbackId: item.playbackId,
+            chunkId: item.chunkId,
+            receiptSent: item.receiptSent,
             seq: item.seq,
             total: item.total,
             text: item.text,
@@ -2038,10 +2079,13 @@
             audioBuffer,
           });
         } catch (_) {
-          // Skip corrupt chunk without stalling the queue.
+          currentDecodingItem = null;
+          // Skip corrupt chunk without stalling the queue, and report abort receipt.
+          sendPlaybackReceipt("playback_aborted", item);
         }
       }
     } finally {
+      currentDecodingItem = null;
       decodingInProgress = false;
       checkPlaybackFinished();
     }
@@ -2049,15 +2093,28 @@
 
   function enqueueAudioChunk(msg) {
     const turnId = msg.turn_id || 0;
-    if (turnId < activeTurnId || !msg.wav_b64) return;
+    const playbackId = typeof msg.playback_id === "string" ? msg.playback_id : "";
+    const chunkId = typeof msg.chunk_id === "string" ? msg.chunk_id : "";
+    if (turnId < activeTurnId || !msg.wav_b64) {
+      if (playbackId && chunkId) {
+        sendPlaybackReceipt("playback_aborted", { turnId, playbackId, chunkId, receiptSent: false });
+      }
+      return;
+    }
     let arrayBuffer;
     try {
       arrayBuffer = base64ToArrayBuffer(msg.wav_b64);
     } catch (_) {
+      if (playbackId && chunkId) {
+        sendPlaybackReceipt("playback_aborted", { turnId, playbackId, chunkId, receiptSent: false });
+      }
       return;
     }
     pendingDecodeQueue.push({
       turnId,
+      playbackId,
+      chunkId,
+      receiptSent: false,
       seq: msg.seq || 0,
       total: msg.total || 1,
       text: msg.text || "",
@@ -2068,13 +2125,22 @@
     drainDecodeQueue();
   }
 
-  function stopPlayback() {
+  function stopPlayback(opts) {
+    const sendAbort = !opts || opts.sendAbort !== false;
+    const abortedItems = [];
+    if (currentDecodingItem) {
+      abortedItems.push(currentDecodingItem);
+    }
+    pendingDecodeQueue.forEach((item) => abortedItems.push(item));
+    decodedWaitQueue.forEach((item) => abortedItems.push(item));
+    activeSources.forEach((item) => abortedItems.push(item));
+
     playbackGen += 1;
     pendingDecodeQueue = [];
     decodedWaitQueue = [];
     clearSubtitleTimers();
     hideAudioResumeBanner();
-    activeSources.forEach((src) => {
+    activeSources.forEach((_item, src) => {
       try {
         src.onended = null;
         src.stop(0);
@@ -2086,6 +2152,9 @@
     playing = false;
     stopMouthMeter();
     deferredState = null;
+    if (sendAbort) {
+      abortedItems.forEach((item) => sendPlaybackReceipt("playback_aborted", item));
+    }
     // Preserve full reply text whenever playback stops or is interrupted
     if (currentReply && currentReply.fullText) {
       botBubble.textContent = currentReply.fullText;
@@ -3058,6 +3127,7 @@
         type: "hello",
         device_name: navigator.userAgent.slice(0, 38),
         member_id: activeMemberId,
+        playback_receipts: 1,
       }));
     };
 
@@ -3418,6 +3488,13 @@
         }
         case "audio_chunk": {
           enqueueAudioChunk(msg);
+          break;
+        }
+        case "playback_stop": {
+          const targetPid = typeof msg.playback_id === "string" ? msg.playback_id : "";
+          if (!targetPid || hasPlaybackId(targetPid)) {
+            stopPlayback({ sendAbort: false });
+          }
           break;
         }
         case "stopped": {

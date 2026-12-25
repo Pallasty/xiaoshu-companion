@@ -36,17 +36,18 @@ class SpeechHandoff:
     """In-memory ledger. A full ledger refuses new segments rather than evicting IDs."""
 
     def __init__(self, *, ttl_s: float = 15, capacity: int = 4096,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, hub: SatelliteHub | None = None) -> None:
         if not math.isfinite(ttl_s) or ttl_s < 1 or type(capacity) is not int or capacity < 1:
             raise ValueError('invalid speech ledger limits')
         self._thread = get_ident()
         self._capacity = capacity
-        self._clock = clock
-        self._now = clock()
+        self._clock = hub.lease_clock if hub is not None else clock
+        self._now = self._clock()
         if not math.isfinite(self._now):
             raise ValueError('invalid initial clock')
         # Sample once per synchronous operation, including the hub's lease checks.
-        self._hub = SatelliteHub(default_lease_ttl_s=ttl_s, clock=lambda: self._now)
+        self._ttl_s = ttl_s
+        self._hub = hub if hub is not None else SatelliteHub(default_lease_ttl_s=ttl_s, clock=lambda: self._now)
         self._active: dict[str, _Segment] = {}
         self._ended: dict[str, Playback] = {}
 
@@ -82,13 +83,15 @@ class SpeechHandoff:
                 self._stop(item)
 
     def connect(self, *, body_id: str, kind: str, room: str,
-                member: str | None = None, dnd: bool = False) -> SatelliteRecord:
+                member: str | None = None, dnd: bool = False,
+                idle_screensaver: bool = False) -> SatelliteRecord:
         """Register a trusted host binding. Re-registering fences old callbacks."""
         self._tick()
         connection = self._hub.register_satellite(
             body_id=body_id, kind=kind, room=room, dnd=dnd,
             trust_tier='member_terminal' if member else 'public_living_room',
             bound_member_id=member,
+            idle_screensaver=idle_screensaver,
         )
         self._lost(connection.body_id)
         return connection
@@ -126,7 +129,7 @@ class SpeechHandoff:
                 or len(self._active) + len(self._ended) >= self._capacity
                 or (private and not target.bound_member_id) or not self._available(target)):
             return None
-        lease = self._hub.acquire_speech_lease(target.body_id, turn_id=segment_id).lease
+        lease = self._hub.acquire_speech_lease(target.body_id, turn_id=segment_id, ttl_s=self._ttl_s).lease
         if lease is not None:
             self._active[segment_id] = _Segment(lease, private)
         return lease

@@ -253,9 +253,12 @@ class SatelliteHub:
         default_lease_ttl_s: float = 15.0,
         max_events: int = 200,
         clock: Callable[[], float] | None = None,
+        lease_clock: Callable[[], float] | None = None,
     ) -> None:
         self.default_lease_ttl_s = max(1.0, float(default_lease_ttl_s))
         self._clock = clock or time.time
+        # Keep event/heartbeat timestamps in wall time even for monotonic speech TTLs.
+        self.lease_clock = lease_clock or self._clock
         self._satellites: dict[str, SatelliteRecord] = {}
         self._leases: dict[str, SpeechLease] = {}
         self._events: deque[SatelliteEvent] = deque(maxlen=max(10, int(max_events)))
@@ -416,7 +419,7 @@ class SatelliteHub:
     # Single-Point Speech Lease (aligned with AB `embodiment_lease`)
     # ------------------------------------------------------------------
     def _prune_expired_leases(self) -> int:
-        now = self._clock()
+        now = self.lease_clock()
         expired = [lid for lid, lease in self._leases.items() if lease.is_expired(now)]
         for lid in expired:
             lease = self._leases.pop(lid)
@@ -450,7 +453,7 @@ class SatelliteHub:
 
         clean_member = None if sat.is_public_domain else ((member_id or "").strip() or sat.bound_member_id)
         effective_ttl = max(0.5, float(self.default_lease_ttl_s if ttl_s is None else ttl_s))
-        now = self._clock()
+        now = self.lease_clock()
 
         # Check room conflict and member conflict against other terminals
         existing_same_body: SpeechLease | None = None
