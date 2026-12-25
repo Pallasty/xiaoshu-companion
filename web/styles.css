@@ -2949,9 +2949,28 @@ body[data-state="listening"] .voice-ring,
 body[data-state="speaking"] .voice-ring {
   animation: voiceRipple 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
+body[data-state="speaking"] .voice-ring {
+  border-width: calc(2px + var(--voice-level, 0) * 2.5px);
+}
 @keyframes voiceRipple {
   0% { transform: scale(0.86); opacity: 0.55; }
   100% { transform: scale(1.24); opacity: 0; }
+}
+
+/* 播音音量驱动的柔和说话口型层（仅 speaking 态随 RMS 音量开合，静默时隐藏） */
+.mouth-rig-group {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.08s ease-out;
+}
+.mouth-rig-group .mouth-shape {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scaleY(var(--mouth-open, 0.15));
+  transition: transform 0.055s linear;
+}
+body[data-state="speaking"] .mouth-rig-group.is-talking {
+  opacity: var(--mouth-opacity, 0.85);
 }
 
 /* ===== 阶段二：形象专属部件与环境微动效（星轨 / 齿轮 / 茶雾 / 晨露 / 萤火 / 泡泡 / 音符） ===== */

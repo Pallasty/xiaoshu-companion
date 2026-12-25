@@ -413,6 +413,7 @@
   const linglianAvatarImg = document.getElementById("linglianAvatar");
   const avatarRig = document.getElementById("avatarRig");
   const avatarBlinkGroup = document.getElementById("avatarBlinkGroup");
+  const avatarMouthGroup = document.getElementById("avatarMouthGroup");
   const avatarFxOverlay = document.getElementById("avatarFxOverlay");
   const avatarHalo = document.getElementById("avatarHalo");
 
@@ -526,6 +527,49 @@
     avatarBlinkGroup.innerHTML = mkEye(rig.lx, rig.ly, rig.lrx, rig.lry) + mkEye(rig.rx, rig.ry, rig.rrx, rig.rry);
   }
 
+  // Per-avatar mouth rig overrides for avatars without blink rig or with custom mouth placement
+  const AVATAR_MOUTH_OVERRIDES = {
+    feiya:  { mx: 50.0, my: 53.5, rx: 3.1, ry: 2.3, fill: "#4a2333", tongue: "#f48fb1" },
+    chayun: { mx: 50.0, my: 54.0, rx: 2.9, ry: 2.1, fill: "#4e2a1e", tongue: "#f59e8b" },
+    xinghe: { mx: 50.2, my: 36.4, rx: 2.2, ry: 1.7, fill: "#0e3038", tongue: "#5eead4" },
+  };
+
+  function renderAvatarMouthRig(avatarId) {
+    if (!avatarMouthGroup) return;
+    let m = AVATAR_MOUTH_OVERRIDES[avatarId];
+    if (!m) {
+      const rig = AVATAR_EYE_RIGS[avatarId];
+      if (!rig) {
+        avatarMouthGroup.innerHTML = "";
+        return;
+      }
+      const eyeMidX = (rig.lx + rig.rx) * 0.5;
+      const eyeMidY = (rig.ly + rig.ry) * 0.5;
+      const avgRy = (rig.lry + rig.rry) * 0.5;
+      const eyeSpan = Math.abs(rig.rx - rig.lx);
+      m = {
+        mx: eyeMidX,
+        my: eyeMidY + Math.max(avgRy * 1.45, eyeSpan * 0.34),
+        rx: Math.min(3.8, Math.max(2.0, eyeSpan * 0.16)),
+        ry: Math.min(2.8, Math.max(1.5, avgRy * 0.52)),
+        fill: rig.lash || "#3b1f2b",
+        tongue: "#f48fb1",
+      };
+    }
+    const mx = m.mx.toFixed(1);
+    const my = m.my.toFixed(1);
+    const rx = m.rx.toFixed(1);
+    const ry = m.ry.toFixed(1);
+    const ty = (m.my + m.ry * 0.35).toFixed(1);
+    const trx = (m.rx * 0.62).toFixed(1);
+    const try_ = (m.ry * 0.48).toFixed(1);
+    avatarMouthGroup.innerHTML =
+      `<g class="mouth-shape">` +
+      `<ellipse cx="${mx}" cy="${my}" rx="${rx}" ry="${ry}" fill="${m.fill}" opacity="0.9"/>` +
+      `<ellipse cx="${mx}" cy="${ty}" rx="${trx}" ry="${try_}" fill="${m.tongue}" opacity="0.72"/>` +
+      `</g>`;
+  }
+
   function scheduleNextBlink() {
     if (blinkTimerId) clearTimeout(blinkTimerId);
     const delay = 2800 + Math.random() * 3400;
@@ -630,6 +674,10 @@
   // Gapless Web Audio API playback engine (interruptible)
   let playbackCtx = null;
   let playbackGain = null;
+  let playbackAnalyser = null;
+  let playbackAnalyserBuf = null;
+  let mouthMeterRafId = null;
+  let mouthSmoothLevel = 0;
   let playbackGen = 0;
   let nextPlayTime = 0;
   let playing = false;
@@ -1731,8 +1779,70 @@
       playbackGain = playbackCtx.createGain();
       playbackGain.gain.value = playbackVolume;
       playbackGain.connect(playbackCtx.destination);
+      try {
+        playbackAnalyser = playbackCtx.createAnalyser();
+        playbackAnalyser.fftSize = 256;
+        playbackAnalyser.smoothingTimeConstant = 0.55;
+        playbackAnalyserBuf = new Uint8Array(playbackAnalyser.fftSize);
+        playbackGain.connect(playbackAnalyser);
+      } catch (_) {
+        playbackAnalyser = null;
+        playbackAnalyserBuf = null;
+      }
     }
     return playbackCtx;
+  }
+
+  function applyVoiceLevel(level) {
+    const clamped = Math.max(0, Math.min(1, level));
+    if (avatarRig) {
+      avatarRig.style.setProperty("--voice-level", clamped.toFixed(3));
+    }
+    const stage = avatarRig && avatarRig.parentElement;
+    if (stage) {
+      stage.style.setProperty("--voice-level", clamped.toFixed(3));
+    }
+    if (avatarMouthGroup) {
+      const talking = clamped > 0.045 && document.body.dataset.state === "speaking";
+      avatarMouthGroup.classList.toggle("is-talking", talking);
+      const openScale = 0.18 + clamped * 1.02;
+      const opacity = talking ? Math.min(0.92, 0.35 + clamped * 0.7) : 0;
+      avatarMouthGroup.style.setProperty("--mouth-open", openScale.toFixed(3));
+      avatarMouthGroup.style.setProperty("--mouth-opacity", opacity.toFixed(3));
+    }
+  }
+
+  function stopMouthMeter() {
+    if (mouthMeterRafId !== null) {
+      cancelAnimationFrame(mouthMeterRafId);
+      mouthMeterRafId = null;
+    }
+    mouthSmoothLevel = 0;
+    applyVoiceLevel(0);
+  }
+
+  function startMouthMeter() {
+    if (mouthMeterRafId !== null) return;
+    if (!playbackAnalyser || !playbackAnalyserBuf) return;
+    const tick = () => {
+      if (!playing && activeSources.size === 0) {
+        stopMouthMeter();
+        return;
+      }
+      playbackAnalyser.getByteTimeDomainData(playbackAnalyserBuf);
+      let sumSq = 0;
+      for (let i = 0; i < playbackAnalyserBuf.length; i += 1) {
+        const v = (playbackAnalyserBuf[i] - 128) / 128;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / playbackAnalyserBuf.length);
+      // Map typical TTS RMS (0.015..0.22) smoothly to 0..1
+      const norm = Math.max(0, Math.min(1, (rms - 0.012) * 5.2));
+      mouthSmoothLevel = mouthSmoothLevel * 0.42 + norm * 0.58;
+      applyVoiceLevel(mouthSmoothLevel);
+      mouthMeterRafId = requestAnimationFrame(tick);
+    };
+    mouthMeterRafId = requestAnimationFrame(tick);
   }
 
   function showAudioResumeBanner() {
@@ -1778,6 +1888,7 @@
     if (!recording) {
       setVisualState("speaking", emotion);
     }
+    startMouthMeter();
     if (item.text) {
       if (item.seq === 0) {
         currentReply.chunksShown = [item.text];
@@ -1802,6 +1913,7 @@
     ) {
       playing = false;
       nextPlayTime = 0;
+      stopMouthMeter();
       if (currentReply.fullText && currentReply.chunksShown.length === 0) {
         botBubble.textContent = currentReply.fullText;
       }
@@ -1970,6 +2082,7 @@
     activeSources.clear();
     nextPlayTime = 0;
     playing = false;
+    stopMouthMeter();
     deferredState = null;
     // Preserve full reply text whenever playback stops or is interrupted
     if (currentReply && currentReply.fullText) {
@@ -2083,6 +2196,7 @@
       });
     }
     renderAvatarBlinkRig(known);
+    renderAvatarMouthRig(known);
     renderAvatarSignatureFx(known);
     preloadAvatarExpressions(preset);
     syncAvatarExpressionSprite(document.body.dataset.state || "idle", document.body.dataset.emotion || "happy");
