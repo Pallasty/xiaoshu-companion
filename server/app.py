@@ -69,6 +69,8 @@ from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
 from .active_speaker import LivingRoomSpeakerResolver
+from .proactive_silence import ProactiveSilenceGovernor
+from .nightly_consolidator import NightlyFamilyMemoryConsolidator
 from .satellite_hub import SatelliteHub, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
 from .turn_calibration import read_calibration_status
 from .turn_detector import build_turn_detector
@@ -373,6 +375,8 @@ class CompanionRuntime:
         self.evidence = EvidenceAccumulator(self.store.db_path)
         self.turn_detector_model, self.turn_detector_status = build_turn_detector()
         self.active_speaker = LivingRoomSpeakerResolver()
+        self.proactive_silence = ProactiveSilenceGovernor()
+        self.nightly_consolidator = NightlyFamilyMemoryConsolidator(self.store.db_path)
         self.story_director = StoryDirectorBridge(
             family_cast=FamilyCastRegistry(SETTINGS.runtime_dir / "story_cast.json"),
         )
@@ -549,6 +553,7 @@ async def _no_stale_static_cache(request: Request, call_next):
     protected = (path.startswith("/api/household/") or path in {
         "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
+        "/api/parent/memory/nightly_consolidate",
     })
     history_grant = request.headers.get("X-Member-Token", "")
     req_mid = request.query_params.get("member_id", "")
@@ -791,6 +796,8 @@ def household_skills() -> dict[str, Any]:
             "turn_calibration": read_calibration_status(),
             "satellites": RUNTIME.satellite_hub.snapshot(),
             "active_speaker": RUNTIME.active_speaker.status(),
+            "proactive_silence": RUNTIME.proactive_silence.status(),
+            "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
             "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
 
 
@@ -1536,6 +1543,8 @@ async def parent_status():
             "pending_proposals": len(RUNTIME.store.list_proposals(status="pending", limit=50)),
             "satellites": RUNTIME.satellite_hub.snapshot(),
             "active_speaker": RUNTIME.active_speaker.status(),
+            "proactive_silence": RUNTIME.proactive_silence.status(),
+            "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
             "turn_detector": RUNTIME.turn_detector_status,
             "turn_calibration": read_calibration_status(),
             "stats": RUNTIME.stats,
@@ -1559,6 +1568,14 @@ async def parent_status():
             "recent_turns": list(RUNTIME.recent_turns),
         }
     )
+
+
+@app.post("/api/parent/memory/nightly_consolidate")
+async def parent_memory_nightly_consolidate(payload: dict[str, Any] = Body(default_factory=dict)) -> JSONResponse:
+    """Read-only parent dry-run of nightly family memory consolidation (proposals only, zero auto-writes)."""
+    use_local_qwen4 = bool(payload.get("use_local_qwen4", False))
+    report = await RUNTIME.nightly_consolidator.run(use_local_qwen4=use_local_qwen4)
+    return JSONResponse(report.to_dict(), headers={"Cache-Control": "no-store"})
 
 
 def _load_member_advanced_overrides() -> dict[str, dict[str, Any]]:
