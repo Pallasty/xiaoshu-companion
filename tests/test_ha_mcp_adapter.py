@@ -435,3 +435,160 @@ def test_jsonrpc_error_degrades_gracefully(monkeypatch: pytest.MonkeyPatch) -> N
     assert res.data is not None
     assert res.data["degraded"] is True
     assert res.data["reason"] == "rpc_error"
+
+
+# ---------------------------------------------------------------------------
+# 9. Real HA 2026.12 prefixed tool names (`<domain>__<Tool>`)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "tool_name,entity_id,expected_tier",
+    [
+        ("homeassistant__GetLiveContext", "", "L0"),
+        ("intent__HassTurnOn", "light.living_room", "L1"),
+        ("intent__HassTurnOff", "light.living_room", "L1"),
+        ("light__HassLightSet", "light.living_room", "L1"),
+        ("media_player__HassSetVolume", "media_player.living_room", "L1"),
+        ("media_player__HassMediaPlayerMute", "media_player.living_room", "L1"),
+        ("media_player__HassMediaPlayerUnmute", "media_player.living_room", "L1"),
+        # Prefixed high-risk / unreviewed tools MUST stay fail-closed L2
+        ("intent__HassTurnOn", "lock.front_door", "L2"),
+        ("intent__HassTurnOn", "switch.ac", "L2"),
+        ("homeassistant__call_action", "light.living_room", "L2"),
+        ("config__update_core_config", "", "L2"),
+        ("config__remove_entity", "light.living_room", "L2"),
+        ("intent__HassSetPosition", "cover.kitchen_window", "L2"),
+        ("climate__HassClimateSetTemperature", "climate.hvac", "L2"),
+        ("media_player__HassMediaPause", "media_player.living_room", "L2"),
+        ("fan__HassFanSetSpeed", "fan.living_room_fan", "L2"),
+        ("repairs__start_fix_flow", "", "L2"),
+    ],
+)
+def test_prefixed_real_ha_tools_map_to_reviewed_tiers(
+    tool_name: str, entity_id: str, expected_tier: str
+) -> None:
+    _, tier = map_mcp_tool_to_action(tool_name, entity_id)
+    assert tier == expected_tier
+
+
+def test_prefixed_l0_and_l1_calls_send_real_full_tool_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XIAOSHU_HA_TOKEN", "test-lan-token")
+    sent: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content.decode()))
+        return _rpc_ok({"content": [{"type": "text", "text": "ok"}], "isError": False})
+
+    transport = _RecordingTransport(handler)
+    adapter = HomeAssistantMcpAdapter(
+        base_url="http://192.168.1.50:8123",
+        allowed_entities=["light.living_room"],
+        transport=transport,
+    )
+
+    l1 = asyncio.run(
+        adapter.call_tool(
+            tool_name="intent__HassTurnOn",
+            entity_id="light.living_room",
+            actor="parent",
+            home_l1_enabled=True,
+        )
+    )
+    assert l1.ok is True and l1.tier == "L1"
+    assert sent[-1]["params"]["name"] == "intent__HassTurnOn"
+
+    l0 = asyncio.run(adapter.call_tool(tool_name="homeassistant__GetLiveContext", actor="child"))
+    assert l0.tier == "L0"
+    assert sent[-1]["params"]["name"] == "homeassistant__GetLiveContext"
+
+
+def test_prefixed_l2_tool_blocked_with_zero_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XIAOSHU_HA_TOKEN", "test-lan-token")
+    transport = _RecordingTransport(lambda req: _rpc_ok({"content": []}))
+    adapter = HomeAssistantMcpAdapter(
+        base_url="http://192.168.1.50:8123",
+        allowed_entities=["lock.front_door"],
+        transport=transport,
+    )
+    res = asyncio.run(
+        adapter.call_tool(
+            tool_name="intent__HassTurnOn",
+            entity_id="lock.front_door",
+            actor="child",
+            home_l1_enabled=True,
+        )
+    )
+    assert res.ok is False
+    assert res.tier == "L2"
+    assert res.requires_parent_proposal is True
+    assert len(transport.requests) == 0
+
+
+def test_intent_calls_target_by_name_and_domain_not_entity_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XIAOSHU_HA_TOKEN", "test-lan-token")
+    sent: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content.decode()))
+        return _rpc_ok({"content": [{"type": "text", "text": "ok"}], "isError": False})
+
+    adapter = HomeAssistantMcpAdapter(
+        base_url="http://192.168.1.50:8123",
+        allowed_entities=["light.living_room"],
+        transport=_RecordingTransport(handler),
+    )
+    asyncio.run(
+        adapter.call_tool(
+            tool_name="intent__HassTurnOn",
+            entity_id="light.living_room",
+            actor="parent",
+            home_l1_enabled=True,
+        )
+    )
+    args = sent[-1]["params"]["arguments"]
+    assert args == {"name": "light.living_room", "domain": ["light"]}
+
+
+def test_unexpected_intent_target_is_flagged_not_reported_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XIAOSHU_HA_TOKEN", "test-lan-token")
+    body = json.dumps(
+        {
+            "speech": {},
+            "response_type": "action_done",
+            "data": {
+                "success": [
+                    {"name": "Living", "type": "entity", "id": "light.living_room"},
+                    {"name": "Living 2", "type": "entity", "id": "light.living_room_2"},
+                ],
+                "failed": [],
+            },
+        }
+    )
+    adapter = HomeAssistantMcpAdapter(
+        base_url="http://192.168.1.50:8123",
+        allowed_entities=["light.living_room"],
+        transport=_RecordingTransport(
+            lambda req: _rpc_ok({"content": [{"type": "text", "text": body}], "isError": False})
+        ),
+        clock=lambda: 1700000100.0,
+    )
+    res = asyncio.run(
+        adapter.call_tool(
+            tool_name="intent__HassTurnOn",
+            entity_id="light.living_room",
+            actor="parent",
+            home_l1_enabled=True,
+        )
+    )
+    assert res.ok is False
+    assert res.data is not None
+    assert res.data["unexpected_targets"] == ["light.living_room_2"]
+    assert "超出白名单" in res.detail
+    # Change already happened in HA, so it must still be recorded as reversible.
+    assert res.data["executed"] is True
+    assert res.data["undo"]["undo_action"] == "light_off"

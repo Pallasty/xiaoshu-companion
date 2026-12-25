@@ -18,6 +18,7 @@ Security invariants (fail-closed):
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -145,6 +146,22 @@ _ENTITY_ID_RE = re.compile(r"^[a-z0-9_]{1,32}\.[a-z0-9_]{1,96}$")
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
+def _intent_success_targets(rpc_result: dict[str, Any]) -> list[str] | None:
+    """Return entity ids HA reports as successfully targeted by an intent call, if present."""
+    for item in rpc_result.get("content") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        try:
+            payload = json.loads(item["text"])
+        except ValueError:
+            continue
+        data = payload.get("data") if isinstance(payload, dict) else None
+        success = data.get("success") if isinstance(data, dict) else None
+        if isinstance(success, list):
+            return [str(s.get("id", "")).lower() for s in success if isinstance(s, dict)]
+    return None
+
+
 def _is_private_or_local_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True strictly for loopback, RFC1918/ULA private, or link-local addresses."""
     if ip.is_unspecified or ip.is_multicast:
@@ -214,6 +231,21 @@ def extract_entity_domain(entity_id: str) -> str:
     return clean.split(".", 1)[0]
 
 
+# Reviewed aliases for real HA 2026.12 MCP tool names (`<domain>__<Tool>`).
+# Deliberately excluded (stay fail-closed L2): homeassistant__call_action,
+# config__*, climate__HassClimateSetTemperature, intent__HassSetPosition,
+# media_player pause/unpause, fan/vacuum/todo/humidifier/assist_satellite tools.
+HA_MCP_PREFIXED_TOOL_ALIASES: dict[str, str] = {
+    "homeassistant__GetLiveContext": "GetLiveContext",
+    "intent__HassTurnOn": "HassTurnOn",
+    "intent__HassTurnOff": "HassTurnOff",
+    "light__HassLightSet": "HassLightSet",
+    "media_player__HassSetVolume": "set_volume",
+    "media_player__HassMediaPlayerMute": "mute",
+    "media_player__HassMediaPlayerUnmute": "unmute",
+}
+
+
 def map_mcp_tool_to_action(tool_name: str, entity_id: str = "") -> tuple[str, str]:
     """Map an HA MCP tool + optional entity_id to `(canonical_action, tier)`.
 
@@ -223,6 +255,11 @@ def map_mcp_tool_to_action(tool_name: str, entity_id: str = "") -> tuple[str, st
     clean_tool = (tool_name or "").strip()
     clean_entity = (entity_id or "").strip().lower()
     domain = extract_entity_domain(clean_entity) if clean_entity else ""
+
+    # Real HA MCP names carry a `<domain>__` prefix. Only explicitly reviewed
+    # aliases are unwrapped; every other prefixed tool keeps its full name and
+    # falls through to the fail-closed L2 branch below.
+    clean_tool = HA_MCP_PREFIXED_TOOL_ALIASES.get(clean_tool, clean_tool)
 
     # Explicit L2 tools always fail closed to L2
     if clean_tool in HA_MCP_L2_TOOLS:
@@ -237,7 +274,7 @@ def map_mcp_tool_to_action(tool_name: str, entity_id: str = "") -> tuple[str, st
         action = HA_MCP_L0_TOOLS[clean_tool]
         return action, classify_action_tier(action)
 
-    # Generic Assist TurnOn / TurnOff: domain-gated
+        # Generic Assist TurnOn / TurnOff: domain-gated
     if clean_tool == "HassTurnOn":
         if domain in HA_MCP_GENERIC_TURN_ON:
             action = HA_MCP_GENERIC_TURN_ON[domain]
@@ -752,7 +789,15 @@ class HomeAssistantMcpAdapter:
 
         # 3. Execute JSON-RPC `tools/call` over LAN-only client
         rpc_args = dict(args)
-        if raw_entity and "entity_id" not in rpc_args:
+        domain = extract_entity_domain(raw_entity) if raw_entity else ""
+        if raw_entity and clean_tool in HA_MCP_PREFIXED_TOOL_ALIASES:
+            # Real HA intent/Live-context tools target by `name` + `domain`,
+            # not by `entity_id` (which HA rejects or treats as "all devices").
+            rpc_args.pop("entity_id", None)
+            rpc_args["name"] = raw_entity
+            if domain:
+                rpc_args["domain"] = [domain]
+        elif raw_entity and "entity_id" not in rpc_args:
             rpc_args["entity_id"] = raw_entity
 
         ok, rpc_result, reason_code, detail = await self._jsonrpc_post(
@@ -774,13 +819,23 @@ class HomeAssistantMcpAdapter:
             return res
 
         is_error = bool(rpc_result.get("isError", False))
+        unexpected_targets: list[str] = []
+        if tier == "L1" and raw_entity and clean_tool in HA_MCP_PREFIXED_TOOL_ALIASES:
+            # Name-based targeting can match more than the requested entity.
+            # Detect it from HA's own success list; this is detection, not prevention.
+            reported = _intent_success_targets(rpc_result)
+            if reported is not None:
+                unexpected_targets = [t for t in reported if t != raw_entity]
+                if unexpected_targets:
+                    is_error = True
         result_data: dict[str, Any] = {
-            "executed": not is_error,
+            "executed": not is_error or bool(unexpected_targets),
             "tool_name": clean_tool,
             "mcp_result": rpc_result,
+            "unexpected_targets": unexpected_targets,
         }
 
-        if tier == "L1" and not is_error:
+        if tier == "L1" and result_data["executed"]:
             undo_meta = {
                 "undo_id": f"undo_{uuid.uuid4().hex[:10]}",
                 "reversible": True,
@@ -804,7 +859,11 @@ class HomeAssistantMcpAdapter:
                 f"HA MCP {tier} 执行成功：{clean_tool}"
                 + (f" -> {raw_entity}" if raw_entity else "")
                 if not is_error
-                else f"HA MCP 工具返回错误：{clean_tool}"
+                else (
+                    f"HA 报告的作用对象超出白名单（{', '.join(unexpected_targets)}），需家长复核"
+                    if unexpected_targets
+                    else f"HA MCP 工具返回错误：{clean_tool}"
+                )
             ),
             requires_parent_proposal=False,
             data=result_data,
