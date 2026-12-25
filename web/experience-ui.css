@@ -212,4 +212,17 @@
     padding: 12px;
     border-radius: 14px;
   }
+  .experience-ui-btn {
+    min-height: 42px;
+    padding: 8px 14px;
+    font-size: 0.9rem;
+    touch-action: manipulation;
+  }
+  .experience-ui-field {
+    font-size: 16px; /* 防止 iOS Safari 聚焦缩放 */
+    min-height: 42px;
+  }
+  .experience-ui-header {
+    gap: 8px;
+  }
 }
