@@ -68,6 +68,7 @@ from .safety import check_child_input, match_instant_command, split_sentences_fo
 from .session_kernel import TurnScope
 from .skill_contracts import AntiPatternRegistry, SkillContractStore
 from .pedagogy_guard import PedagogyGuardState, evaluate_child_turn, filter_child_reply
+from .active_speaker import LivingRoomSpeakerResolver
 from .satellite_hub import SatelliteHub, VALID_SATELLITE_KINDS, VALID_TRUST_TIERS
 from .turn_calibration import read_calibration_status
 from .turn_detector import build_turn_detector
@@ -371,6 +372,7 @@ class CompanionRuntime:
         self.bitemporal = BitemporalFamilyMemory(self.store.db_path)
         self.evidence = EvidenceAccumulator(self.store.db_path)
         self.turn_detector_model, self.turn_detector_status = build_turn_detector()
+        self.active_speaker = LivingRoomSpeakerResolver()
         self.story_director = StoryDirectorBridge(
             family_cast=FamilyCastRegistry(SETTINGS.runtime_dir / "story_cast.json"),
         )
@@ -788,6 +790,7 @@ def household_skills() -> dict[str, Any]:
             "turn_detector": RUNTIME.turn_detector_status,
             "turn_calibration": read_calibration_status(),
             "satellites": RUNTIME.satellite_hub.snapshot(),
+            "active_speaker": RUNTIME.active_speaker.status(),
             "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
 
 
@@ -1532,6 +1535,7 @@ async def parent_status():
             "history_stats": RUNTIME.store.stats(),
             "pending_proposals": len(RUNTIME.store.list_proposals(status="pending", limit=50)),
             "satellites": RUNTIME.satellite_hub.snapshot(),
+            "active_speaker": RUNTIME.active_speaker.status(),
             "turn_detector": RUNTIME.turn_detector_status,
             "turn_calibration": read_calibration_status(),
             "stats": RUNTIME.stats,
