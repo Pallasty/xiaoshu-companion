@@ -845,7 +845,7 @@ def household_skills() -> dict[str, Any]:
             "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
             "skill_distillation": {
                 "enabled": True,
-                "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+                "active_skills": list(getattr(RUNTIME.skill_student, "list_active_skill_ids", lambda: ())()),
                 "student": RUNTIME.skill_student.stats.snapshot(),
                 "distiller": RUNTIME.skill_distiller.stats.snapshot(),
             },
@@ -1672,7 +1672,7 @@ async def parent_status():
             "nightly_consolidation": RUNTIME.nightly_consolidator.status(),
             "skill_distillation": {
                 "enabled": True,
-                "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+                "active_skills": list(getattr(RUNTIME.skill_student, "list_active_skill_ids", lambda: ())()),
                 "student": RUNTIME.skill_student.stats.snapshot(),
                 "distiller": RUNTIME.skill_distiller.stats.snapshot(),
             },
@@ -1713,7 +1713,7 @@ async def parent_skills_distillation() -> JSONResponse:
         {
             "ok": True,
             "enabled": True,
-            "active_skills": list(RUNTIME.skill_student.list_active_skill_ids()),
+            "active_skills": list(getattr(RUNTIME.skill_student, "list_active_skill_ids", lambda: ())()),
             "student": RUNTIME.skill_student.stats.snapshot(),
             "distiller": RUNTIME.skill_distiller.stats.snapshot(),
             "governance": {
