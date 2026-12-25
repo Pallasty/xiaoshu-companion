@@ -612,8 +612,10 @@ class HostToolExecutor:
         ab_db_path: Path | None = None,
         ai_prefs: dict[str, Any] | None = None,
         turn: TurnScope | None = None,
+        owns_turn: Callable[[TurnScope], bool] | None = None,
     ) -> None:
         self.turn = turn
+        self._owns_turn = owns_turn
         self.ab = ab
         self.store = store
         self.home_gateway = home_gateway
@@ -642,7 +644,13 @@ class HostToolExecutor:
 
     def require_current_turn(self) -> None:
         """Do not let an expired request trigger more tool rounds or fallbacks."""
-        if self.turn is not None and (not self.turn.active or self.turn.member_id != self.member_id):
+        turn = self.turn
+        if turn is None:
+            return
+        if not turn.active or turn.member_id != self.member_id:
+            raise asyncio.CancelledError
+        if self._owns_turn is not None and not self._owns_turn(turn):
+            turn.close()
             raise asyncio.CancelledError
 
     async def execute(
@@ -664,6 +672,7 @@ class HostToolExecutor:
             turn.settle(call_id, confirmed=False)
             self.require_current_turn()
             raise
+        self.require_current_turn()
         if not turn.settle(call_id, confirmed=True):
             raise asyncio.CancelledError
         return outcome
