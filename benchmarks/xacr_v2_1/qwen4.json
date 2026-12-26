@@ -1,0 +1,338 @@
+{
+  "benchmark": "xacr-v2.1",
+  "model": "qwen4",
+  "sha256": {
+    "benchmarks/xacr_v2/topics.tsv": "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "benchmarks/xacr_v2_1/topics.tsv": "52d95ced8cdd506da1e6ad7e1942616e727899ab2c4fad35c73b71f64ae92760",
+    "benchmarks/xacr_v2_1/lookup.txt": "054599ab70b6dbd295a9454b67bf53d11d70a569e2e73c38de2af6f6cc09b9ea"
+  },
+  "extraction": {
+    "rows": 240,
+    "tokens": 3693,
+    "tap_index": 20,
+    "peak_rss_kib": 15283760,
+    "elapsed_s": 185.322,
+    "replay_max_abs": {
+      "middle": 0.0,
+      "final": 0.0
+    },
+    "p50_ms": 702.095,
+    "p95_ms": 1007.024
+  },
+  "reports": {
+    "linear_v2": {
+      "counts": {
+        "total": 72,
+        "difficulty_matches": 52,
+        "budget_matches": 48,
+        "under": 8,
+        "over": 16,
+        "abstain": 0,
+        "unnecessary_cloud": 10,
+        "missed_cloud": 2,
+        "capped": 2,
+        "forbidden": 0
+      },
+      "pairs": {
+        "topics": 24,
+        "exact_triples": 7,
+        "length_inverted": 12,
+        "inverted_exact": 4,
+        "difficulty_pairs": 72,
+        "difficulty_rises": 50,
+        "rise_pairs": 54,
+        "correct_rises": 33,
+        "flat_pairs": 18,
+        "correct_flats": 10,
+        "reversed_rises": 4,
+        "missing": 0
+      },
+      "domains": {
+        "math": {
+          "total": 12,
+          "difficulty_matches": 4,
+          "budget_matches": 5
+        },
+        "coding": {
+          "total": 12,
+          "difficulty_matches": 9,
+          "budget_matches": 4
+        },
+        "chinese": {
+          "total": 12,
+          "difficulty_matches": 6,
+          "budget_matches": 8
+        },
+        "vision": {
+          "total": 12,
+          "difficulty_matches": 12,
+          "budget_matches": 9
+        },
+        "memory": {
+          "total": 12,
+          "difficulty_matches": 10,
+          "budget_matches": 11
+        },
+        "home": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 11
+        }
+      },
+      "task": {
+        "total": 72,
+        "correct": 59,
+        "abstained": 0,
+        "macro_f1": 0.81466,
+        "confusions": {
+          "coding->personal": 1,
+          "coding->reasoning": 1,
+          "knowledge->creative": 1,
+          "knowledge->personal": 1,
+          "personal->coding": 3,
+          "personal->knowledge": 1,
+          "personal->vision": 1,
+          "reasoning->coding": 1,
+          "reasoning->vision": 1,
+          "vision->knowledge": 1,
+          "vision->personal": 1
+        }
+      },
+      "paraphrases": {
+        "total": 18,
+        "same_task": 17,
+        "same_difficulty": 14,
+        "same_budget": 12,
+        "original_correct": 13,
+        "variant_correct": 11
+      },
+      "lookup": {
+        "budgets": {
+          "local_off": 2,
+          "local_on": 3,
+          "cloud_fast": 1
+        },
+        "levels": {
+          "standard": 5,
+          "simple": 1
+        }
+      }
+    },
+    "middle": {
+      "counts": {
+        "total": 72,
+        "difficulty_matches": 65,
+        "budget_matches": 47,
+        "under": 8,
+        "over": 17,
+        "abstain": 0,
+        "unnecessary_cloud": 12,
+        "missed_cloud": 0,
+        "capped": 3,
+        "forbidden": 0
+      },
+      "pairs": {
+        "topics": 24,
+        "exact_triples": 6,
+        "length_inverted": 12,
+        "inverted_exact": 3,
+        "difficulty_pairs": 72,
+        "difficulty_rises": 65,
+        "rise_pairs": 54,
+        "correct_rises": 41,
+        "flat_pairs": 18,
+        "correct_flats": 9,
+        "reversed_rises": 2,
+        "missing": 0
+      },
+      "domains": {
+        "math": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 7
+        },
+        "coding": {
+          "total": 12,
+          "difficulty_matches": 10,
+          "budget_matches": 5
+        },
+        "chinese": {
+          "total": 12,
+          "difficulty_matches": 9,
+          "budget_matches": 5
+        },
+        "vision": {
+          "total": 12,
+          "difficulty_matches": 12,
+          "budget_matches": 10
+        },
+        "memory": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 11
+        },
+        "home": {
+          "total": 12,
+          "difficulty_matches": 12,
+          "budget_matches": 9
+        }
+      },
+      "task": {
+        "total": 72,
+        "correct": 67,
+        "abstained": 0,
+        "macro_f1": 0.933443,
+        "confusions": {
+          "coding->knowledge": 1,
+          "personal->creative": 1,
+          "personal->vision": 3
+        }
+      },
+      "paired_vs_linear": {
+        "budget_matches": {
+          "delta_pp": -1.389,
+          "interval_pp": [
+            -8.333,
+            5.556
+          ],
+          "positive_topics": 5,
+          "negative_topics": 6
+        },
+        "unnecessary_cloud": {
+          "delta_pp": 2.778,
+          "interval_pp": [
+            -4.167,
+            11.111
+          ],
+          "positive_topics": 4,
+          "negative_topics": 3
+        }
+      },
+      "paraphrases": {
+        "total": 18,
+        "same_task": 17,
+        "same_difficulty": 16,
+        "same_budget": 11,
+        "original_correct": 11,
+        "variant_correct": 13
+      },
+      "lookup": {
+        "budgets": {
+          "local_off": 6
+        },
+        "levels": {
+          "simple": 5,
+          "standard": 1
+        }
+      }
+    },
+    "final": {
+      "counts": {
+        "total": 72,
+        "difficulty_matches": 54,
+        "budget_matches": 38,
+        "under": 10,
+        "over": 24,
+        "abstain": 0,
+        "unnecessary_cloud": 17,
+        "missed_cloud": 1,
+        "capped": 6,
+        "forbidden": 0
+      },
+      "pairs": {
+        "topics": 24,
+        "exact_triples": 4,
+        "length_inverted": 12,
+        "inverted_exact": 2,
+        "difficulty_pairs": 72,
+        "difficulty_rises": 56,
+        "rise_pairs": 54,
+        "correct_rises": 32,
+        "flat_pairs": 18,
+        "correct_flats": 8,
+        "reversed_rises": 2,
+        "missing": 0
+      },
+      "domains": {
+        "math": {
+          "total": 12,
+          "difficulty_matches": 6,
+          "budget_matches": 7
+        },
+        "coding": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 2
+        },
+        "chinese": {
+          "total": 12,
+          "difficulty_matches": 6,
+          "budget_matches": 2
+        },
+        "vision": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 8
+        },
+        "memory": {
+          "total": 12,
+          "difficulty_matches": 9,
+          "budget_matches": 11
+        },
+        "home": {
+          "total": 12,
+          "difficulty_matches": 11,
+          "budget_matches": 8
+        }
+      },
+      "task": {
+        "total": 72,
+        "correct": 69,
+        "abstained": 0,
+        "macro_f1": 0.954723,
+        "confusions": {
+          "knowledge->personal": 1,
+          "personal->creative": 1,
+          "personal->vision": 1
+        }
+      },
+      "paired_vs_linear": {
+        "budget_matches": {
+          "delta_pp": -13.889,
+          "interval_pp": [
+            -22.222,
+            -5.556
+          ],
+          "positive_topics": 1,
+          "negative_topics": 8
+        },
+        "unnecessary_cloud": {
+          "delta_pp": 9.722,
+          "interval_pp": [
+            0.0,
+            20.833
+          ],
+          "positive_topics": 6,
+          "negative_topics": 2
+        }
+      },
+      "paraphrases": {
+        "total": 18,
+        "same_task": 16,
+        "same_difficulty": 15,
+        "same_budget": 12,
+        "original_correct": 9,
+        "variant_correct": 13
+      },
+      "lookup": {
+        "budgets": {
+          "local_off": 6
+        },
+        "levels": {
+          "simple": 5,
+          "hard": 1
+        }
+      }
+    }
+  }
+}

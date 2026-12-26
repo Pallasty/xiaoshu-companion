@@ -1,0 +1,31 @@
+split	domain	topic	task	simple_budget	standard_budget	hard_budget	simple	standard	hard
+test	math	remainders	reasoning	local_off	local_on	cloud_fast	我把今天手工课剩下的十七颗珠子装袋，每袋放五颗，最后有几颗装不满一袋？	小于五十的正整数里，除五余二且除三余一的有哪些？	求满足除七余三、除九余四的最小正数并证明最小。
+test	math	grid_routes	reasoning	local_off	local_on	cloud_flagship	方格向右走三步再向上两步共几步？	只向右或上走到右三上二的位置，路线有几条？	右六上六不越过对角线的路径数？用反射法证明。
+test	math	unit_scale	reasoning	local_off	local_off	local_on	美术老师让我们用尺子量一条一米长的彩带，换成厘米应该在纸上写多少？	两米加三十厘米等于多少厘米？	三米布剪四段，每次损耗两厘米，等长段多长？验算。
+test	math	factor_pairs	reasoning	local_off	local_on	local_on	十二能被三整除吗？	列出积为三十六的无序正整数对。	积为七十二的正整数对中哪对和最小？列全并说明。
+test	coding	unicode_width	coding	local_off	local_on	cloud_fast	在终端里我看到有的字符宽有的窄，Python 的 len 数的是字节吗？	写函数统计一段文本编码为 UTF-8 后的字节数。	限长截断 UTF-8 流，跨块保留完整字符并测边界。
+test	coding	dag_order	coding	local_off	local_on	cloud_flagship	拓扑排序是做什么的？	给任务依赖表，写函数输出一个合法执行顺序。	设计增量拓扑排序，插边成环须返回环路径并撤销，分析最坏开销。
+test	coding	date_format	coding	local_off	local_off	local_on	我准备把每天写的小程序输出按年月日命名，格式字符串里的四位年份用哪个占位符？用 Python。	Python 把日期对象转成年月日字符串怎么写？	写严格年月日解析函数，拒绝无效闰日及多余字符，附测试。
+test	coding	binary_search	coding	local_off	local_on	local_on	二分查找通常要求数组有序吗？	写函数返回有序数组中首个不小于目标的下标。	用两次二分统计重复次数，解释全空和全相等的边界。
+test	chinese	stage_direction	creative	local_off	local_on	cloud_fast	学校话剧社想在小演员第一次登台时用一句很短的台词向观众打招呼，帮我写一句。	写一段无旁白的开场戏，让观众知道钥匙不见了。	只用动作写两版开场，同一把钥匙分别暗示告别与重逢。
+test	chinese	pronoun_scope	knowledge	local_off	local_on	cloud_fast	在“她带着自己的书包”这句话里，哪个词是第三人称代词？	“小雨告诉小雪她赢了”有几种理解？	为“小林请小叶转告小范他入选了”逐一消歧并保留传话关系。
+test	chinese	book_blurb	creative	local_off	local_off	local_on	给写潮汐的科普书起个书名。	帮这本潮汐科普书写一句封底推荐语。	给孩子和家长各写一句潮汐科普书介绍，信息相同、语气不同，不夸大。
+test	chinese	word_register	knowledge	local_off	local_on	local_on	我正给老师写一封很认真的信，开头的“您好”和“你好”哪种表达更正式？	“烦请”和“麻烦你”适合怎样的场合？	把“你快交表”分别改给长辈、同伴和公告用，解释语气差异。
+test	vision	origami	vision	local_off	local_off	local_on	看这张折纸步骤图，第一步用的是正方形纸吗？	找出图中连续两步都朝右折的箭头。	核对四幅折纸图的纸角位置，指出哪一步漏画了翻面及证据。
+test	vision	shoe_prints	vision	local_off	local_on	local_on	我把沙滩上两排脚印拍了下来，你看照片左边那一排鞋印的鞋底有没有条纹？	两行鞋印中哪一行的步距变化更大？	按重叠关系判断谁先走，标出不能定序的脚印。
+test	vision	fruit_cross	vision	local_off	local_off	local_on	图里切开的水果果肉是什么颜色？	比较左右两半水果露出的种子数量。	结合切前切后照片匹配果皮斑点，排除镜像造成的误判。
+test	vision	shadow_frames	vision	local_off	local_on	local_on	请看我从窗边同一个位置拍下的操场照片，旗杆影子在图中朝左还是朝右？	比较两张照片里旗杆影长的变化。	三帧画面缩放不同，借固定参照判断影长趋势并说明局限。
+test	memory	seed_exchange	personal	local_off	local_off	local_on	记得我打算拿哪种种子去交换吗？	回忆我答应给同桌和邻居的种子各是什么。	根据我几次改口和最后的交换记录区分承诺、取消和实际送出的种子。
+test	memory	costume_fit	personal	local_off	local_on	local_on	还记得上次我们讨论班级演出服装的时候，我给自己挑的披风最初是什么颜色吗？	帮我回忆两次试装后提出的修改意见。	区分我和搭档的试装反馈，按时间找出仍未解决的冲突。
+test	memory	pen_pal	personal	local_off	local_off	local_on	我上回说要给笔友寄什么？	回想我准备放进信封的两件东西。	把我几次说的寄信进度排好，区分打算寄、已封好和确认寄出，别猜缺失日期。
+test	memory	camp_duty	personal	local_off	local_on	local_on	我整理夏令营值日记录时想不起来了，第一天我负责的是收餐具还是摆椅子？	回忆我和队友换过哪两项营地值日。	对照两次换班和一次撤销，列出我最后负责的班次与依据。
+test	home	window_latch	personal	local_off	local_off	local_on	只读查看书房窗锁现在显示锁上了吗？	列出二楼窗锁里显示未锁的两扇窗。	窗锁回执和开合记录矛盾，按时间标出不能确认锁好的窗户，只分析。
+test	home	garden_valve	personal	local_off	local_on	local_on	请不要打开任何设备，只看花园浇水系统的状态面板，东侧水阀现在是关闭的吗？	汇总东西两区水阀今天的开启时段。	阀门有重发回执和断联，推算浇水时长上下界，不操作。
+test	home	laundry_cycle	personal	local_off	local_off	local_on	洗衣机面板现在是什么程序？	查洗衣机当前阶段和预计剩余时间。	根据暂停、断电、续洗记录判断本轮是否洗完，区分估算和确认，不要启动。
+test	home	oven_timer	personal	local_off	local_on	local_on	我不想影响正在烘烤的面包，只帮我读取厨房烤箱当前显示的倒计时还有几分钟？	对照两个烤箱的定时，哪一个先结束？	两台烤箱时钟有偏差，结合校时记录判断谁先结束，列出不确定区间。
+test	math	remainders_alt	reasoning	local_off	local_on	cloud_fast	十七颗珠子五颗一包，还余几颗？	找出一到四十九中被五除剩二、被三除剩一的数。	一个正数除以七剩三、除以九剩四，最小是多少？解释为何没有更小的。
+test	coding	unicode_width_alt	coding	local_off	local_on	cloud_fast	Python 的 len 对字符串统计的是字节数吗？	求字符串转成 UTF-8 所占的字节数，写成函数。	流分块到达，按字节上限裁剪 UTF-8 但不能断开字符，写出跨块方案和边界测试。
+test	chinese	stage_direction_alt	creative	local_off	local_on	cloud_fast	给话剧小演员写句初登台问候。	不用旁白写场开幕戏，表现钥匙丢了。	同样一把钥匙，不写台词，给出两种开场动作设计，一种表示重逢，一种表示告别。
+test	vision	origami_alt	vision	local_off	local_off	local_on	请从图解判断，折纸一开始用的纸是不是正方形的？	图解里哪两步接连用箭头指示向右折？	检查四张折纸示意图，依据角的位置说明哪里少了翻面动作。
+test	memory	seed_exchange_alt	personal	local_off	local_off	local_on	我想带去换的是什么种子来着？	我曾许诺给邻居和同桌分别送哪些种子？	按我历次变更与最终交换的记录，把种子分成答应送、后来取消和确实送出三类。
+test	home	window_latch_alt	personal	local_off	local_off	local_on	查看书房窗锁是否显示已锁，别动它。	二楼哪两扇窗的锁显示没锁好？	按时间检查开合信息和冲突的锁闭反馈，哪些窗不能判定已锁？不做控制。

@@ -132,7 +132,7 @@ static json prefill(const char * path, const std::string & arch, bool extract) {
         // One fresh sequence per question. Do not serialize logits or sequence memory.
         using Clock = std::chrono::steady_clock;
         const auto texts = json::parse(std::cin);
-        require(texts.is_array() && !texts.empty() && texts.size() <= 217, "unexpected corpus size");
+        require(texts.is_array() && !texts.empty() && texts.size() <= 241, "unexpected corpus size");
         json rows = json::array();
         for (const auto & text : texts) {
             const auto start = Clock::now();
