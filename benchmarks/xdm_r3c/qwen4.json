@@ -1,0 +1,167 @@
+{
+  "benchmark": "xdm-r3c1",
+  "model": "qwen4",
+  "split": "dev",
+  "layers": [
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    28,
+    32,
+    36
+  ],
+  "sha256": {
+    "benchmarks/xacr_v2/topics.tsv": "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "benchmarks/xdm_r3c/dev_rewrites.tsv": "23099cfe3dd775775304f5d66ee9c572d605ff1d3f42d3db0450372c2d6f9e75"
+  },
+  "extraction": {
+    "rows": 216,
+    "tokens": 3403,
+    "tap_index": 20,
+    "peak_rss_kib": 15283872,
+    "elapsed_s": 176.133,
+    "replay_max_abs": {
+      "middle": 0.0,
+      "final": 0.0,
+      "layer_4": 0.0,
+      "layer_8": 0.0,
+      "layer_12": 0.0,
+      "layer_16": 0.0,
+      "layer_24": 0.0,
+      "layer_28": 0.0,
+      "layer_32": 0.0,
+      "layer_36": 0.0
+    },
+    "p50_ms": 726.496,
+    "p95_ms": 1057.823,
+    "read_p50_us": 550.18,
+    "read_p95_us": 679.743
+  },
+  "reports": {
+    "linear_v2": {
+      "task": 26,
+      "rewrite_task": 29,
+      "same_task": 26,
+      "both_task": 23,
+      "difficulty": 29,
+      "rewrite_difficulty": 29,
+      "same_difficulty": 28,
+      "both_difficulty": 25,
+      "rises": 30
+    },
+    "layer_4": {
+      "task": 32,
+      "rewrite_task": 29,
+      "same_task": 25,
+      "both_task": 25,
+      "difficulty": 32,
+      "rewrite_difficulty": 23,
+      "same_difficulty": 26,
+      "both_difficulty": 23,
+      "rises": 32
+    },
+    "layer_8": {
+      "task": 34,
+      "rewrite_task": 31,
+      "same_task": 29,
+      "both_task": 29,
+      "difficulty": 31,
+      "rewrite_difficulty": 25,
+      "same_difficulty": 25,
+      "both_difficulty": 23,
+      "rises": 31
+    },
+    "layer_12": {
+      "task": 35,
+      "rewrite_task": 30,
+      "same_task": 31,
+      "both_task": 30,
+      "difficulty": 32,
+      "rewrite_difficulty": 26,
+      "same_difficulty": 27,
+      "both_difficulty": 25,
+      "rises": 33
+    },
+    "layer_16": {
+      "task": 34,
+      "rewrite_task": 30,
+      "same_task": 32,
+      "both_task": 30,
+      "difficulty": 33,
+      "rewrite_difficulty": 29,
+      "same_difficulty": 28,
+      "both_difficulty": 27,
+      "rises": 32
+    },
+    "middle": {
+      "task": 33,
+      "rewrite_task": 32,
+      "same_task": 31,
+      "both_task": 30,
+      "difficulty": 32,
+      "rewrite_difficulty": 30,
+      "same_difficulty": 28,
+      "both_difficulty": 27,
+      "rises": 33
+    },
+    "layer_24": {
+      "task": 30,
+      "rewrite_task": 29,
+      "same_task": 25,
+      "both_task": 24,
+      "difficulty": 31,
+      "rewrite_difficulty": 30,
+      "same_difficulty": 27,
+      "both_difficulty": 26,
+      "rises": 30
+    },
+    "layer_28": {
+      "task": 30,
+      "rewrite_task": 26,
+      "same_task": 23,
+      "both_task": 22,
+      "difficulty": 32,
+      "rewrite_difficulty": 29,
+      "same_difficulty": 27,
+      "both_difficulty": 26,
+      "rises": 31
+    },
+    "layer_32": {
+      "task": 33,
+      "rewrite_task": 30,
+      "same_task": 27,
+      "both_task": 27,
+      "difficulty": 33,
+      "rewrite_difficulty": 27,
+      "same_difficulty": 26,
+      "both_difficulty": 25,
+      "rises": 33
+    },
+    "layer_36": {
+      "task": 32,
+      "rewrite_task": 26,
+      "same_task": 24,
+      "both_task": 23,
+      "difficulty": 34,
+      "rewrite_difficulty": 27,
+      "same_difficulty": 27,
+      "both_difficulty": 26,
+      "rises": 34
+    },
+    "final": {
+      "task": 32,
+      "rewrite_task": 28,
+      "same_task": 27,
+      "both_task": 26,
+      "difficulty": 33,
+      "rewrite_difficulty": 25,
+      "same_difficulty": 25,
+      "both_difficulty": 24,
+      "rises": 33
+    }
+  },
+  "shallow_candidate": 16
+}

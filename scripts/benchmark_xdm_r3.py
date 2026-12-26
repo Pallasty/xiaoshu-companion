@@ -26,23 +26,27 @@ from scripts.xdm_r1 import LinearTaskModel
 TAPS = ("middle", "final")
 
 
-def extract(runtime: Path, name: str, texts: list[str]) -> dict[str, Any]:
+def extract(runtime: Path, name: str, texts: list[str], *, layers: tuple[int, ...] = ()) -> dict[str, Any]:
     """Send only synthetic text, then repeat the first train row as a reset control."""
     source = runtime.resolve() / "src/llama.cpp"
     libs = source / "build-vulkan/bin"
     with tempfile.TemporaryDirectory(prefix="xdm-r3b-") as tmp:
         binary = Path(tmp) / "probe"
         native.build(source, libs, binary)
-        cmd = native.sandbox(binary, libs, runtime / "models", native.PROFILES[name], True, extract=True)
+        cmd = native.sandbox(binary, libs, runtime / "models", native.PROFILES[name], True,
+                             extract=True, scan=bool(layers))
+        inputs = texts + texts[:1]
+        payload = {"layers": layers, "texts": inputs} if layers else inputs
         start = perf_counter()
-        result = subprocess.run(cmd, input=json.dumps(texts + texts[:1]), text=True, stdout=subprocess.PIPE,
+        result = subprocess.run(cmd, input=json.dumps(payload), text=True, stdout=subprocess.PIPE,
                                 timeout=3600, check=True)
         report = json.loads(result.stdout)
         report["elapsed_s"] = round(perf_counter() - start, 3)
     return report
 
 
-def unpack(name: str, report: dict[str, Any], count: int) -> tuple[dict[str, r2.Matrix], dict[str, Any]]:
+def unpack(name: str, report: dict[str, Any], count: int, *,
+           layers: tuple[int, ...] = ()) -> tuple[dict[str, r2.Matrix], dict[str, Any]]:
     """Check the R3A contract and replay before fitting. Drop the control row."""
     native.validate(report, native.PROFILES[name], False)
     reference = json.loads(native.SOURCE.with_name("cpu_audit.json").read_text())["models"][name]
@@ -55,7 +59,12 @@ def unpack(name: str, report: dict[str, Any], count: int) -> tuple[dict[str, r2.
             or rows[0]["tokens"] != rows[-1]["tokens"] or data["peak_rss_kib"] <= 0):
         raise ValueError("invalid extraction metadata")
     features, errors = {}, {}
-    for key, width in zip(TAPS, (shape["tap_width"], shape["last_width"]), strict=True):
+    widths = {"middle": shape["tap_width"], "final": shape["last_width"]}
+    if layers:
+        widths.update({f"layer_{i}": shape["tap_width"] for i in layers if i != shape["tap_index"]})
+        if any(row.keys() != set(widths) | {"ms", "tokens", "read_us"} for row in rows):
+            raise ValueError("unexpected scan outputs")
+    for key, width in widths.items():
         matrix = np.asarray([row[key] for row in rows], dtype=np.float64)
         if matrix.shape != (count + 1, width) or not np.isfinite(matrix).all() or (np.ptp(matrix, axis=1) == 0).any():
             raise ValueError("invalid hidden states")
@@ -67,6 +76,12 @@ def unpack(name: str, report: dict[str, Any], count: int) -> tuple[dict[str, r2.
     stats = {"rows": count, "tokens": sum(r["tokens"] for r in rows[:-1]), "tap_index": data["tap_index"],
              "peak_rss_kib": data["peak_rss_kib"], "elapsed_s": report["elapsed_s"], "replay_max_abs": errors,
              "p50_ms": round(float(np.percentile(times, 50)), 3), "p95_ms": round(float(np.percentile(times, 95)), 3)}
+    if layers:
+        read = np.asarray([r["read_us"] for r in rows[:-1]])
+        if not np.isfinite(read).all() or (read < 0).any():
+            raise ValueError("invalid layer timing")
+        stats.update(read_p50_us=round(float(np.median(read)), 3),
+                     read_p95_us=round(float(np.percentile(read, 95)), 3))
     return features, stats
 
 

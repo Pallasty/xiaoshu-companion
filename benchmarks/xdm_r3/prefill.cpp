@@ -69,7 +69,7 @@ static double max_delta(const Row & a, const Row & b) {
     return delta;
 }
 
-static json prefill(const char * path, const std::string & arch, bool extract) {
+static json prefill(const char * path, const std::string & arch, bool extract, bool scan) {
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -96,7 +96,24 @@ static json prefill(const char * path, const std::string & arch, bool extract) {
     std::unique_ptr<llama_context, decltype(&llama_free)> context(llama_init_from_model(m, cp), llama_free);
     auto * ctx = context.get();
     require(ctx != nullptr, "context failed");
-    llama_set_embeddings_layer_inp(ctx, tap, true);
+    json texts;
+    std::vector<int> taps{tap};
+    if (extract) {
+        texts = json::parse(std::cin);
+        if (scan) {
+            taps = texts.at("layers").get<std::vector<int>>();
+            require(taps.size() == 9 && std::find(taps.begin(), taps.end(), tap) != taps.end(), "invalid scan");
+            auto inputs = std::move(texts.at("texts"));
+            texts = std::move(inputs);
+        }
+        require(texts.is_array() && !texts.empty() && texts.size() <= 241, "unexpected corpus size");
+    }
+    int previous = 0;
+    for (int lid : taps) {
+        require(lid > previous && lid < layers, "invalid layer order or index");
+        llama_set_embeddings_layer_inp(ctx, lid, true);
+        previous = lid;
+    }
     auto mem = llama_get_memory(ctx);
     require(mem != nullptr, "no sequence memory");
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
@@ -109,7 +126,8 @@ static json prefill(const char * path, const std::string & arch, bool extract) {
         require(n > 0 && n <= 64, "unexpected token count");
         return n;
     };
-    struct Outputs { Row last, middle, scores; };
+    using Clock = std::chrono::steady_clock;
+    struct Outputs { Row last, middle, scores; std::map<std::string, Row> extra; double read_us; };
     auto run = [&](int begin, int end) {
         llama_batch_ext_clear(batch.get());
         for (int i = begin; i < end; ++i) {
@@ -122,17 +140,22 @@ static json prefill(const char * path, const std::string & arch, bool extract) {
         require(llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0, "prefill failed");
         llama_synchronize(ctx);
         require(llama_memory_seq_pos_max(mem, 0) == end - 1, "sequence position mismatch");
-        const float * mid = llama_get_embeddings_layer_inp(ctx, tap);
-        require(mid != nullptr, "missing layer input");
-        return Outputs{checked(llama_get_embeddings_ith(ctx, -1), output),
-                       checked(mid + (end - begin - 1) * width, width),
-                       extract ? Row{} : checked(llama_get_logits_ith(ctx, -1), logits)};
+        const auto start = Clock::now();
+        Outputs result{};
+        result.last = checked(llama_get_embeddings_ith(ctx, -1), output);
+        for (int lid : taps) {
+            const float * data = llama_get_embeddings_layer_inp(ctx, lid);
+            require(data != nullptr, "missing layer input");
+            auto row = checked(data + (end - begin - 1) * width, width);
+            if (lid == tap) result.middle = std::move(row);
+            else result.extra.emplace("layer_" + std::to_string(lid), std::move(row));
+        }
+        result.read_us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (!extract) result.scores = checked(llama_get_logits_ith(ctx, -1), logits);
+        return result;
     };
     if (extract) {
         // One fresh sequence per question. Do not serialize logits or sequence memory.
-        using Clock = std::chrono::steady_clock;
-        const auto texts = json::parse(std::cin);
-        require(texts.is_array() && !texts.empty() && texts.size() <= 241, "unexpected corpus size");
         json rows = json::array();
         for (const auto & text : texts) {
             const auto start = Clock::now();
@@ -142,6 +165,10 @@ static json prefill(const char * path, const std::string & arch, bool extract) {
             const auto result = run(0, n);
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
             rows.push_back({{"tokens", n}, {"ms", ms}, {"middle", result.middle}, {"final", result.last}});
+            if (scan) {
+                rows.back()["read_us"] = result.read_us;
+                for (const auto & item : result.extra) rows.back()[item.first] = item.second;
+            }
             if (rows.size() % 12 == 0) std::cerr << "extracted " << rows.size() << '/' << texts.size() << '\n';
         }
         rusage usage{};
@@ -181,12 +208,15 @@ int main(int argc, char ** argv) {
     try {
         require(argc >= 4, "expected mode, architecture and GGUF files");
         const std::string mode = argv[1], arch = argv[2];
-        require(mode == "inspect" || mode == "prefill" || mode == "extract", "unknown mode");
+        require(mode == "inspect" || mode == "prefill" || mode == "extract" || mode == "scan", "unknown mode");
         require(arch == "qwen4exp" || arch == "muse-glimmer", "unsupported architecture");
         json report = {{"llama_version", llama_version()}, {"shards", json::array()}};
         for (int i = 3; i < argc; ++i) report["shards"].push_back(inspect(argv[i]));
         require(report["shards"][0].value("architecture", "") == arch, "unexpected GGUF architecture");
-        if (mode != "inspect") report[mode] = prefill(argv[3], arch, mode == "extract");
+        if (mode != "inspect") {
+            const bool scan = mode == "scan";
+            report[scan ? "extract" : mode] = prefill(argv[3], arch, mode == "extract" || scan, scan);
+        }
         std::cout << report.dump() << std::endl;
     } catch (const std::exception & error) {
         std::cerr << error.what() << std::endl;
