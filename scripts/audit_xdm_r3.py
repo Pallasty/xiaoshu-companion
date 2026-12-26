@@ -44,7 +44,7 @@ def build(source: Path, libs: Path, binary: Path) -> None:
 
 
 def sandbox(binary: Path, libs: Path, models: Path, profile: Profile, prefill: bool,
-            *, extract: bool = False, scan: bool = False) -> list[str]:
+            *, extract: bool = False, scan: bool = False, observe: bool = False) -> list[str]:
     """Expose only the selected shards under their split filenames; no network, home or GPU."""
     cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
            "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--proc", "/proc",
@@ -61,6 +61,10 @@ def sandbox(binary: Path, libs: Path, models: Path, profile: Profile, prefill: b
     if extract and not prefill:
         raise ValueError("extraction requires prefill")
     mode = "scan" if scan else "extract" if extract else ("prefill" if prefill else "inspect")
+    if observe:
+        if not prefill or extract or profile.arch != "qwen4exp":
+            raise ValueError("observation requires Qwen4 prefill only")
+        mode = "observe"
     cmd.extend(["--chdir", "/", "/probe", mode, profile.arch])
     return cmd + [f"/models/{name}" for name in profile.files]
 

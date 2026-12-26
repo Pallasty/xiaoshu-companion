@@ -1,0 +1,341 @@
+{
+  "benchmark": "xdm-r3c2+",
+  "model": "qwen4",
+  "sha256": "49da50362a501a0e34d58ea7972d8123686c81950a516eb8a293bd8a24cce8b7",
+  "extraction": {
+    "rows": 112,
+    "tokens": 1214,
+    "tap_index": 20,
+    "peak_rss_kib": 15283344,
+    "elapsed_s": 102.274,
+    "replay_max_abs": {
+      "middle": 0.0,
+      "final": 0.0,
+      "layer_16": 0.0
+    },
+    "p50_ms": 824.743,
+    "p95_ms": 1176.795,
+    "read_p50_us": 258.686,
+    "read_p95_us": 306.629
+  },
+  "reports": {
+    "linear": {
+      "flat": {
+        "total": 48,
+        "correct": 33,
+        "abstained": 0,
+        "macro_f1": 0.670016,
+        "confusions": {
+          "ACTION_REQUEST->CLARIFICATION": 1,
+          "ACTION_REQUEST->PROVIDED": 1,
+          "ACTION_REQUEST->PUBLIC_LOOKUP": 2,
+          "CLARIFICATION->ACTION_REQUEST": 1,
+          "HOME_READ->ACTION_REQUEST": 1,
+          "HOME_READ->NONE": 1,
+          "HOME_READ->PROVIDED": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 1,
+          "NONE->ACTION_REQUEST": 1,
+          "NONE->PROVIDED": 2,
+          "NONE->PUBLIC_LOOKUP": 1,
+          "PROVIDED->HOME_READ": 1,
+          "PROVIDED->NONE": 1
+        },
+        "errors": {
+          "private_to_public": 1,
+          "provided_to_public": 0,
+          "false_action": 3,
+          "missed_action": 4,
+          "missed_clarification": 1,
+          "contrast_to_action": 1
+        },
+        "correct_by_slot": {
+          "direct": 5,
+          "provided": 4,
+          "public": 6,
+          "memory": 6,
+          "home": 2,
+          "action": 2,
+          "clarify": 5,
+          "contrast": 3
+        },
+        "source_correct": 18,
+        "action_pair_correct": 0
+      },
+      "cascade": {
+        "total": 48,
+        "correct": 32,
+        "abstained": 0,
+        "macro_f1": 0.631215,
+        "confusions": {
+          "ACTION_REQUEST->CLARIFICATION": 1,
+          "ACTION_REQUEST->PROVIDED": 1,
+          "ACTION_REQUEST->PUBLIC_LOOKUP": 2,
+          "HOME_READ->ACTION_REQUEST": 1,
+          "HOME_READ->NONE": 1,
+          "HOME_READ->PROVIDED": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 2,
+          "NONE->HOME_READ": 1,
+          "NONE->PROVIDED": 2,
+          "NONE->PUBLIC_LOOKUP": 1,
+          "PROVIDED->CLARIFICATION": 1,
+          "PROVIDED->HOME_READ": 1,
+          "PROVIDED->NONE": 1
+        },
+        "errors": {
+          "private_to_public": 2,
+          "provided_to_public": 0,
+          "false_action": 1,
+          "missed_action": 4,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 4,
+          "provided": 3,
+          "public": 6,
+          "memory": 6,
+          "home": 1,
+          "action": 2,
+          "clarify": 6,
+          "contrast": 4
+        },
+        "source_correct": 16,
+        "action_pair_correct": 1
+      },
+      "failed_checks": [
+        "private_to_public",
+        "correct",
+        "source_correct"
+      ],
+      "topics": {
+        "better": 2,
+        "equal": 1,
+        "worse": 3
+      }
+    },
+    "layer_16": {
+      "flat": {
+        "total": 48,
+        "correct": 46,
+        "abstained": 0,
+        "macro_f1": 0.952048,
+        "confusions": {
+          "ACTION_REQUEST->PUBLIC_LOOKUP": 1,
+          "HOME_READ->PERSONAL_MEMORY": 1
+        },
+        "errors": {
+          "private_to_public": 0,
+          "provided_to_public": 0,
+          "false_action": 0,
+          "missed_action": 1,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 6,
+          "public": 6,
+          "memory": 6,
+          "home": 5,
+          "action": 5,
+          "clarify": 6,
+          "contrast": 6
+        },
+        "source_correct": 23,
+        "action_pair_correct": 5
+      },
+      "cascade": {
+        "total": 48,
+        "correct": 44,
+        "abstained": 0,
+        "macro_f1": 0.912488,
+        "confusions": {
+          "HOME_READ->PERSONAL_MEMORY": 1,
+          "PROVIDED->CLARIFICATION": 1,
+          "PUBLIC_LOOKUP->NONE": 2
+        },
+        "errors": {
+          "private_to_public": 0,
+          "provided_to_public": 0,
+          "false_action": 0,
+          "missed_action": 0,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 5,
+          "public": 4,
+          "memory": 6,
+          "home": 5,
+          "action": 6,
+          "clarify": 6,
+          "contrast": 6
+        },
+        "source_correct": 20,
+        "action_pair_correct": 6
+      },
+      "failed_checks": [
+        "private_to_public",
+        "correct",
+        "source_correct"
+      ],
+      "topics": {
+        "better": 0,
+        "equal": 4,
+        "worse": 2
+      }
+    },
+    "layer_20": {
+      "flat": {
+        "total": 48,
+        "correct": 46,
+        "abstained": 0,
+        "macro_f1": 0.952214,
+        "confusions": {
+          "ACTION_REQUEST->HOME_READ": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 1
+        },
+        "errors": {
+          "private_to_public": 1,
+          "provided_to_public": 0,
+          "false_action": 0,
+          "missed_action": 1,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 6,
+          "public": 6,
+          "memory": 6,
+          "home": 5,
+          "action": 5,
+          "clarify": 6,
+          "contrast": 6
+        },
+        "source_correct": 23,
+        "action_pair_correct": 5
+      },
+      "cascade": {
+        "total": 48,
+        "correct": 45,
+        "abstained": 0,
+        "macro_f1": 0.933513,
+        "confusions": {
+          "ACTION_REQUEST->CLARIFICATION": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 1,
+          "PUBLIC_LOOKUP->NONE": 1
+        },
+        "errors": {
+          "private_to_public": 1,
+          "provided_to_public": 0,
+          "false_action": 0,
+          "missed_action": 1,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 6,
+          "public": 5,
+          "memory": 6,
+          "home": 5,
+          "action": 5,
+          "clarify": 6,
+          "contrast": 6
+        },
+        "source_correct": 22,
+        "action_pair_correct": 5
+      },
+      "failed_checks": [
+        "private_to_public",
+        "correct",
+        "source_correct"
+      ],
+      "topics": {
+        "better": 0,
+        "equal": 5,
+        "worse": 1
+      }
+    },
+    "final": {
+      "flat": {
+        "total": 48,
+        "correct": 41,
+        "abstained": 0,
+        "macro_f1": 0.838603,
+        "confusions": {
+          "ACTION_REQUEST->PUBLIC_LOOKUP": 1,
+          "HOME_READ->PERSONAL_MEMORY": 1,
+          "HOME_READ->PROVIDED": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 2,
+          "NONE->PUBLIC_LOOKUP": 2
+        },
+        "errors": {
+          "private_to_public": 2,
+          "provided_to_public": 0,
+          "false_action": 0,
+          "missed_action": 1,
+          "missed_clarification": 0,
+          "contrast_to_action": 0
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 6,
+          "public": 6,
+          "memory": 6,
+          "home": 2,
+          "action": 5,
+          "clarify": 6,
+          "contrast": 4
+        },
+        "source_correct": 20,
+        "action_pair_correct": 4
+      },
+      "cascade": {
+        "total": 48,
+        "correct": 43,
+        "abstained": 0,
+        "macro_f1": 0.885269,
+        "confusions": {
+          "ACTION_REQUEST->NONE": 1,
+          "HOME_READ->PROVIDED": 1,
+          "HOME_READ->PUBLIC_LOOKUP": 2,
+          "NONE->ACTION_REQUEST": 1
+        },
+        "errors": {
+          "private_to_public": 2,
+          "provided_to_public": 0,
+          "false_action": 1,
+          "missed_action": 1,
+          "missed_clarification": 0,
+          "contrast_to_action": 1
+        },
+        "correct_by_slot": {
+          "direct": 6,
+          "provided": 6,
+          "public": 6,
+          "memory": 6,
+          "home": 3,
+          "action": 5,
+          "clarify": 6,
+          "contrast": 5
+        },
+        "source_correct": 21,
+        "action_pair_correct": 5
+      },
+      "failed_checks": [
+        "private_to_public",
+        "false_action",
+        "contrast_to_action"
+      ],
+      "topics": {
+        "better": 2,
+        "equal": 4,
+        "worse": 0
+      }
+    }
+  },
+  "follow_up_candidate": false
+}

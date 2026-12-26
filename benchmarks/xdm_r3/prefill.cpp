@@ -1,4 +1,5 @@
 // XDM-R3: native llama.cpp audit and synthetic benchmark, no sampling or state files.
+#include "../xdm_r3d/observe.hpp"
 #include <gguf.h>
 #include <llama.h>
 #include <nlohmann/json.hpp>
@@ -69,7 +70,11 @@ static double max_delta(const Row & a, const Row & b) {
     return delta;
 }
 
-static json prefill(const char * path, const std::string & arch, bool extract, bool scan) {
+static json prefill(const char * path, const std::string & arch, const std::string & mode) {
+    const bool scan = mode == "scan";
+    const bool extract = mode == "extract" || scan;
+    const bool observe = mode == "observe";
+    BoundaryTrace trace;
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -85,11 +90,16 @@ static json prefill(const char * path, const std::string & arch, bool extract, b
     const int layers = llama_model_n_layer(m), width = llama_model_n_embd(m);
     const int output = llama_model_n_embd_out(m), logits = llama_vocab_n_tokens(vocab);
     require(layers >= 4 && width > 0 && output > 0 && logits > 0, "invalid model shape");
-    const int tap = layers / 2;
+    require(!observe || (arch == "qwen4exp" && layers == 40 && width == 2048), "unexpected trace model");
+    const int tap = observe ? 16 : layers / 2;
     auto cp = llama_context_default_params();
     cp.n_ctx = 512;
     cp.n_batch = cp.n_ubatch = 64;
     cp.n_threads = cp.n_threads_batch = extract ? 16 : 4;
+    if (observe) {
+        cp.cb_eval = BoundaryTrace::observe;
+        cp.cb_eval_user_data = &trace;
+    }
     cp.embeddings = true;
     cp.pooling_type = LLAMA_POOLING_TYPE_NONE;
     cp.offload_kqv = cp.op_offload = false;
@@ -179,6 +189,36 @@ static json prefill(const char * path, const std::string & arch, bool extract, b
     }
     const int n = tokenize("小舒，三排椅子，每排四把，一共几把？");
     require(n >= 4, "short audit prompt");
+    if (observe) {
+        trace.tokens = n;
+        trace.width = width;
+        trace.residual.resize(n * width * 16);
+        const auto result = run(0, n);
+        require(trace.valid && trace.count == trace.names.size() && trace.streams > 1, "unexpected trace nodes or shape");
+        const float * exported = llama_get_embeddings_layer_inp(ctx, tap);
+        require(exported, "missing trace tap");
+        double error = 0, spread = 0;
+        for (int token = 0; token < n; ++token) {
+            for (int i = 0; i < width; ++i) {
+                const auto base = token * trace.streams * width + i;
+                float sum = 0;
+                for (int stream = 0; stream < trace.streams; ++stream) {
+                    const float value = trace.residual[base + stream * width];
+                    require(std::isfinite(value), "invalid residual");
+                    spread = std::max(spread, std::abs(double(value) - trace.residual[base]));
+                    sum += value;
+                }
+                const float expected = sum * (1.0f / trace.streams);
+                const float actual = exported[token * width + i];
+                require(std::isfinite(actual) && std::isfinite(expected), "invalid mean");
+                error = std::max(error, std::abs(double(expected) - actual));
+            }
+        }
+        require(spread > 0 && error <= 1e-5, "stream mean mismatch");
+        return {{"completed", trace.names}, {"layers", layers}, {"tap_index", tap}, {"width", width},
+                {"tokens", n}, {"streams", trace.streams}, {"max_stream_delta", spread},
+                {"mean_max_abs", error}, {"last_width", result.last.size()}};
+    }
     const int split = n / 2;
     const auto prefix = run(0, split);
     const auto bytes = llama_state_seq_get_size(ctx, 0);
@@ -210,14 +250,15 @@ int main(int argc, char ** argv) {
     try {
         require(argc >= 4, "expected mode, architecture and GGUF files");
         const std::string mode = argv[1], arch = argv[2];
-        require(mode == "inspect" || mode == "prefill" || mode == "extract" || mode == "scan", "unknown mode");
+        require(mode == "inspect" || mode == "prefill" || mode == "extract" || mode == "scan" || mode == "observe",
+                "unknown mode");
         require(arch == "qwen4exp" || arch == "muse-glimmer", "unsupported architecture");
         json report = {{"llama_version", llama_version()}, {"shards", json::array()}};
         for (int i = 3; i < argc; ++i) report["shards"].push_back(inspect(argv[i]));
         require(report["shards"][0].value("architecture", "") == arch, "unexpected GGUF architecture");
         if (mode != "inspect") {
             const bool scan = mode == "scan";
-            report[scan ? "extract" : mode] = prefill(argv[3], arch, mode == "extract" || scan, scan);
+            report[scan ? "extract" : mode] = prefill(argv[3], arch, mode);
         }
         std::cout << report.dump() << std::endl;
     } catch (const std::exception & error) {

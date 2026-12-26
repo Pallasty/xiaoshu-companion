@@ -1,0 +1,29 @@
+{
+  "audit": "xdm-r3d0",
+  "model": "qwen4",
+  "llama_version": "1.2.0-dev",
+  "source_sha256": {
+    "src/models/qwen4exp.cpp": "5a5703deef981cf9c8c8b48e23d9f666895af97478e0e8caa78319e4887257e6",
+    "src/llama-context.cpp": "e829ef25a546cfd8f28d9ef1d2e411791273c3a2d89be84d53fc71092383c248",
+    "include/llama.h": "0ff784ce6ad1d80eea7b65142923c446ed440708e15766f255585deb7557eb86",
+    "ggml/src/ggml-backend.cpp": "2873cd0b70031ddbcf8ddf221dcde88d82fa855159b004f65e1636a8433861bb"
+  },
+  "trace": {
+    "completed": [
+      "l_last-15",
+      "layer_inp-16",
+      "l_last-16",
+      "l_last-39",
+      "result_embd_pooled",
+      "result_output"
+    ],
+    "last_width": 2048,
+    "layers": 40,
+    "max_stream_delta": 13.032721102237701,
+    "mean_max_abs": 0.0,
+    "streams": 4,
+    "tap_index": 16,
+    "tokens": 16,
+    "width": 2048
+  }
+}
