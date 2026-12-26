@@ -36,7 +36,7 @@ bash scripts/verify_memory.sh tests/test_xacr_v2.py tests/test_xacr_benchmark.py
 
 ## 配对评分
 
-每组比较简单/标准、标准/困难、简单/困难三对。`difficulty_rises` 衡量预测难度是否严格上升；`correct_rises` 和 `correct_flats` 分开衡量参考预算应上升或应持平时的方向。方向正确不等于档位正确，`exact_triples` 要求三题预算全对。`missing` 表示至少一侧未给出预算，不算作正确持平。单题的 `under`、`over`、`abstain` 与 `budget_matches` 互斥；`unnecessary_cloud`、`missed_cloud` 只统计跨越本地/云端边界的偏差。`length_inverted` 为简单题长于难题的组数，`inverted_exact` 为其中预算三题全对的组数。
+每组比较简单/标准、标准/困难、简单/困难三对。`difficulty_rises` 衡量预测难度是否严格上升；`correct_rises` 和 `correct_flats` 分开衡量参考预算应上升或应持平时的方向。方向正确不等于档位正确，`exact_triples` 要求三题预算全对。`reversed_rises` 只统计参考预算应上升、预测反而下降的配对，不含持平或弃权；它和按文本长度定义的 `length_inverted` 是不同指标。`missing` 表示至少一侧未给出预算，不算作正确持平。单题的 `under`、`over`、`abstain` 与 `budget_matches` 互斥；`unnecessary_cloud`、`missed_cloud` 只统计跨越本地/云端边界的偏差。`length_inverted` 为简单题长于难题的组数，`inverted_exact` 为其中预算三题全对的组数。
 
 ## 首次固定结果
 
@@ -51,4 +51,4 @@ bash scripts/verify_memory.sh tests/test_xacr_v2.py tests/test_xacr_benchmark.py
 
 两个分区的所有对照均无越权、无上限截断；强制越界情形另由单测覆盖。测试集线性预算低估 5 条、高估 4 条；`batching` 和 `fable` 都把标准题升为轻云、困难题降到本地。测试集只有 12 个留出主题，且长度对照已能命中 23/36 条预算。不能把 27/36 解读为真实质量提升或节费率。
 
-**下一步**：用同一输入、同一配对评分比较 R2 小型语义编码器，优先看反转组、长度反例和多出云。若要估计真实 Thinking 或出云收益，需要另行获准后进行候选模型成对盲评，独立记录达标率、首句延迟和成本；不把本表当成真实收益标签。
+**后续复测**：[XDM-R2](XDM_R2.md) 使用相同分区、配对评分与本地上限比较五个本地冻结编码器。部分模型能减少预算倒挂，但都增加了不必要的出云建议，保留 `linear_v2` 离线基线。若要估计真实 Thinking 或出云收益，需要另行获准后进行候选模型成对盲评，独立记录达标率、首句延迟和成本；不把本表当成真实收益标签。

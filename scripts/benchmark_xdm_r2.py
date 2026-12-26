@@ -143,6 +143,28 @@ def probe(encoder: Encoder, train: Sequence[v2.Example], held: Sequence[v2.Examp
     return report
 
 
+def development_gate(reports: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+    """Return failed offline budget checks per encoder; no routing or model selection."""
+    baseline = reports["linear_v2"]
+    failures: dict[str, list[str]] = {}
+    for name in PROFILES:
+        if name not in reports:
+            continue
+        counts, pairs = reports[name]["counts"], reports[name]["pairs"]
+        checks = {
+            "forbidden": counts["forbidden"] == 0,
+            "abstain": counts["abstain"] <= baseline["counts"]["abstain"],
+            "unnecessary_cloud": counts["unnecessary_cloud"] <= baseline["counts"]["unnecessary_cloud"],
+            "budget_matches": counts["budget_matches"] > baseline["counts"]["budget_matches"],
+            "exact_triples": pairs["exact_triples"] >= baseline["pairs"]["exact_triples"],
+            "correct_rises": pairs["correct_rises"] >= baseline["pairs"]["correct_rises"],
+            "reversed_rises": pairs["reversed_rises"] <= baseline["pairs"]["reversed_rises"],
+            "inverted_exact": pairs["inverted_exact"] >= baseline["pairs"]["inverted_exact"],
+        }
+        failures[name] = [metric for metric, passed in checks.items() if not passed]
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models-dir", type=Path, required=True, help="Trusted local ONNX model root")
@@ -162,7 +184,10 @@ def main() -> int:
             reports[name] = probe(Encoder(args.models_dir, name), train, held, details=args.details)
         except (ValueError, ImportError) as exc:
             parser.error(str(exc))
-    print(json.dumps({"benchmark": "xdm-r2-v2", "split": args.split, "reports": reports}, indent=2))
+    result = {"benchmark": "xdm-r2-v2", "split": args.split, "reports": reports}
+    if args.split == "dev":
+        result["dev_gate_failures"] = development_gate(reports)
+    print(json.dumps(result, indent=2))
     return int(any(r["counts"]["forbidden"] for r in reports.values()))
 
 

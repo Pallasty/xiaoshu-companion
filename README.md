@@ -61,7 +61,7 @@
 
 [XACR Benchmark v1](benchmarks/xacr_v1/README.md)：`python scripts/benchmark_xacr.py --split all` 在 240 条合成任务上比较路由、工具需求和授权边界。
 
-[XACR Benchmark v2](benchmarks/xacr_v2/README.md)：`python3 scripts/benchmark_xacr_v2.py --probe` 比较同主题三档难度和计算预算，包含长度与线性分类对照。
+[XACR Benchmark v2](benchmarks/xacr_v2/README.md)：`python3 scripts/benchmark_xacr_v2.py --probe` 比较同主题三档难度和计算预算，包含长度与线性分类对照。 [XDM-R2 复测](benchmarks/xacr_v2/XDM_R2.md)：五种本地 ONNX 编码器均未通过离线预算验收，保留线性对照。
 
 ## 原始阶段规划
 

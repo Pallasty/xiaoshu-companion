@@ -116,3 +116,42 @@ def test_cli_rejects_self_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["benchmark", "--models-dir", ".", "--split", "train"])
     with pytest.raises(SystemExit, match="2"):
         r2.main()
+
+
+@pytest.mark.parametrize(("section", "metric", "delta"), [
+    ("counts", "forbidden", 1), ("counts", "unnecessary_cloud", 1), ("counts", "abstain", 1),
+    ("counts", "budget_matches", -1), ("pairs", "exact_triples", -1), ("pairs", "correct_rises", -1),
+    ("pairs", "reversed_rises", 1), ("pairs", "inverted_exact", -1),
+])
+def test_dev_budget_gate_requires_strict_improvement_and_no_regressions(
+    section: str, metric: str, delta: int,
+) -> None:
+    dev = [c for c in v2.load_cases() if c.split == "dev"]
+    base = v2.evaluate(dev, v2.rules)
+    candidate = v2.evaluate(dev, v2.rules)
+    for report in (base, candidate):
+        report["pairs"].update(exact_triples=3, inverted_exact=1)
+    name = "bge-small-zh-v1.5"
+    reports = {"linear_v2": base, name: candidate}
+    assert r2.development_gate(reports) == {name: ["budget_matches"]}
+    candidate["counts"]["budget_matches"] += 1
+    assert r2.development_gate(reports) == {name: []}
+    candidate[section][metric] += delta
+    assert r2.development_gate(reports) == {name: [metric]}
+
+
+@pytest.mark.parametrize("split", ["dev", "test"])
+def test_cli_reports_gate_only_on_dev(
+    split: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = "bge-small-zh-v1.5"
+    monkeypatch.setattr(sys, "argv", ["benchmark", "--models-dir", ".", "--split", split])
+    monkeypatch.setattr(r2, "Encoder", lambda *_: None)
+    monkeypatch.setattr(r2, "probe", lambda _, train, held, **kw: v2.evaluate(held, v2.rules))
+    assert r2.main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["split"] == split and name in result["reports"]
+    if split == "dev":
+        assert "budget_matches" in result["dev_gate_failures"][name]
+    else:
+        assert "dev_gate_failures" not in result
