@@ -102,7 +102,9 @@ static json prefill(const char * path, const std::string & arch, bool extract, b
         texts = json::parse(std::cin);
         if (scan) {
             taps = texts.at("layers").get<std::vector<int>>();
-            require(taps.size() == 9 && std::find(taps.begin(), taps.end(), tap) != taps.end(), "invalid scan");
+            const bool frozen_pair = arch == "qwen4exp" && taps == std::vector<int>{16, 20};
+            require((taps.size() == 9 || frozen_pair) && std::find(taps.begin(), taps.end(), tap) != taps.end(),
+                    "invalid scan");
             auto inputs = std::move(texts.at("texts"));
             texts = std::move(inputs);
         }
