@@ -1,0 +1,107 @@
+{
+  "audit": "xdm-r3a",
+  "mode": "prefill",
+  "models": {
+    "qwen4": {
+      "llama_version": "1.2.0-dev",
+      "prefill": {
+        "architecture": "qwen4exp",
+        "last_max_abs": 0.0,
+        "last_width": 2048,
+        "layers": 40,
+        "logits_max_abs": 0.0,
+        "logits_width": 248320,
+        "parameters": 56376690560,
+        "prefix_tokens": 8,
+        "prompt_tokens": 16,
+        "snapshot_bytes": 66364940,
+        "tap_index": 20,
+        "tap_max_abs": 0.0,
+        "tap_width": 2048
+      },
+      "shards": [
+        {
+          "architecture": "qwen4exp",
+          "bytes": 15537914144,
+          "file_type": 23,
+          "tensor_bytes": {
+            "bf16": 1146159104,
+            "f32": 93199872,
+            "iq1_m": 117440512,
+            "iq2_s": 1891631104,
+            "iq2_xs": 698351616,
+            "iq2_xxs": 761266176,
+            "iq3_s": 7612661760,
+            "iq3_xxs": 1027604480,
+            "iq4_xs": 204996608,
+            "q4_K": 609325056,
+            "q5_K": 392167424,
+            "q6_K": 479109120,
+            "q8_0": 492994560
+          },
+          "tensors": {
+            "bf16": 78,
+            "f32": 335,
+            "iq1_m": 2,
+            "iq2_s": 22,
+            "iq2_xs": 9,
+            "iq2_xxs": 11,
+            "iq3_s": 66,
+            "iq3_xxs": 10,
+            "iq4_xs": 20,
+            "q4_K": 31,
+            "q5_K": 37,
+            "q6_K": 10,
+            "q8_0": 280
+          }
+        },
+        {
+          "bytes": 21760487616,
+          "tensor_bytes": {
+            "q8_0": 21760487424
+          },
+          "tensors": {
+            "q8_0": 1
+          }
+        }
+      ]
+    },
+    "muse": {
+      "llama_version": "1.2.0-dev",
+      "prefill": {
+        "architecture": "muse-glimmer",
+        "last_max_abs": 0.0,
+        "last_width": 6656,
+        "layers": 52,
+        "logits_max_abs": 0.0,
+        "logits_width": 202048,
+        "parameters": 27854794240,
+        "prefix_tokens": 8,
+        "prompt_tokens": 16,
+        "snapshot_bytes": 427480,
+        "tap_index": 26,
+        "tap_max_abs": 0.0,
+        "tap_width": 6656
+      },
+      "shards": [
+        {
+          "architecture": "muse-glimmer",
+          "bytes": 11285113248,
+          "file_type": 14,
+          "tensor_bytes": {
+            "f32": 5617664,
+            "iq3_xxs": 9565151232,
+            "q4_K": 1512935424,
+            "q8_0": 188284928
+          },
+          "tensors": {
+            "f32": 313,
+            "iq3_xxs": 312,
+            "q4_K": 2,
+            "q8_0": 104
+          }
+        }
+      ]
+    }
+  }
+}

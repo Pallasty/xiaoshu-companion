@@ -63,6 +63,8 @@
 
 [XACR Benchmark v2](benchmarks/xacr_v2/README.md)：`python3 scripts/benchmark_xacr_v2.py --probe` 比较同主题三档难度和计算预算，包含长度与线性分类对照。 [XDM-R2 复测](benchmarks/xacr_v2/XDM_R2.md)：五种本地 ONNX 编码器均未通过离线预算验收，保留线性对照。
 
+[XDM-R3A 原生预填充审计](benchmarks/xdm_r3/README.md)：`python3 scripts/audit_xdm_r3.py` 默认只读检查 Qwen4 和 Muse Glimmer 1.5 30B 的 GGUF；加 `--prefill` 在隔离 CPU 上验证隐藏状态、logits 与同前缀重放。
+
 ## 原始阶段规划
 
 - **阶段 1**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。
