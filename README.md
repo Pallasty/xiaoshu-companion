@@ -65,6 +65,8 @@
 
 [XDM-R3A 原生预填充审计](benchmarks/xdm_r3/README.md)：`python3 scripts/audit_xdm_r3.py` 默认只读检查 Qwen4 和 Muse Glimmer 1.5 30B 的 GGUF；加 `--prefill` 在隔离 CPU 上验证隐藏状态、logits 与同前缀重放。
 
+[XDM-R3B 双层决策探针](benchmarks/xdm_r3/XDM_R3B.md)：在 v2 合成集对照 Qwen4 和 Muse 的中层输入与末层表征，仅作离线研究，不接管路由。
+
 ## 原始阶段规划
 
 - **阶段 1**：局域网实时语音 + 全屏具身形象 + MI50 快路径 + `codex exec` 慢路径 + 一键打断/停止 + AB 记忆桥。

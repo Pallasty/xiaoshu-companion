@@ -43,7 +43,8 @@ def build(source: Path, libs: Path, binary: Path) -> None:
     ], check=True, timeout=120)
 
 
-def sandbox(binary: Path, libs: Path, models: Path, profile: Profile, prefill: bool) -> list[str]:
+def sandbox(binary: Path, libs: Path, models: Path, profile: Profile, prefill: bool,
+            *, extract: bool = False) -> list[str]:
     """Expose only the selected shards under their split filenames; no network, home or GPU."""
     cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
            "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--proc", "/proc",
@@ -55,7 +56,10 @@ def sandbox(binary: Path, libs: Path, models: Path, profile: Profile, prefill: b
         if not shard.is_relative_to(directory) or not shard.is_file():
             raise ValueError("expected a regular GGUF inside the model directory")
         cmd.extend(["--ro-bind", str(shard), f"/models/{name}"])
-    cmd.extend(["--chdir", "/", "/probe", "prefill" if prefill else "inspect", profile.arch])
+    if extract and not prefill:
+        raise ValueError("extraction requires prefill")
+    mode = "extract" if extract else ("prefill" if prefill else "inspect")
+    cmd.extend(["--chdir", "/", "/probe", mode, profile.arch])
     return cmd + [f"/models/{name}" for name in profile.files]
 
 

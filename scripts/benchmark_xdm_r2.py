@@ -143,11 +143,12 @@ def probe(encoder: Encoder, train: Sequence[v2.Example], held: Sequence[v2.Examp
     return report
 
 
-def development_gate(reports: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+def development_gate(reports: dict[str, dict[str, Any]],
+                     candidates: Sequence[str] = tuple(PROFILES)) -> dict[str, list[str]]:
     """Return failed offline budget checks per encoder; no routing or model selection."""
     baseline = reports["linear_v2"]
     failures: dict[str, list[str]] = {}
-    for name in PROFILES:
+    for name in candidates:
         if name not in reports:
             continue
         counts, pairs = reports[name]["counts"], reports[name]["pairs"]

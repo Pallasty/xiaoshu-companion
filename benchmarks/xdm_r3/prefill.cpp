@@ -1,10 +1,12 @@
-// XDM-R3A: native llama.cpp audit. Fixed synthetic text, no sampling or state files.
+// XDM-R3: native llama.cpp audit and synthetic benchmark, no sampling or state files.
 #include <gguf.h>
 #include <llama.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <sys/resource.h>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -67,7 +69,7 @@ static double max_delta(const Row & a, const Row & b) {
     return delta;
 }
 
-static json prefill(const char * path, const std::string & arch) {
+static json prefill(const char * path, const std::string & arch, bool extract) {
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -87,7 +89,7 @@ static json prefill(const char * path, const std::string & arch) {
     auto cp = llama_context_default_params();
     cp.n_ctx = 512;
     cp.n_batch = cp.n_ubatch = 64;
-    cp.n_threads = cp.n_threads_batch = 4;
+    cp.n_threads = cp.n_threads_batch = extract ? 16 : 4;
     cp.embeddings = true;
     cp.pooling_type = LLAMA_POOLING_TYPE_NONE;
     cp.offload_kqv = cp.op_offload = false;
@@ -100,10 +102,13 @@ static json prefill(const char * path, const std::string & arch) {
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(ctx), llama_batch_ext_free);
     require(batch != nullptr, "batch allocation failed");
-    const std::string text = "小舒，三排椅子，每排四把，一共几把？";
     llama_token ids[64];
-    const int n = llama_tokenize(vocab, text.data(), text.size(), ids, 64, true, false);
-    require(n >= 4 && n <= 64, "unexpected token count");
+    auto tokenize = [&](const std::string & text) {
+        require(!text.empty() && text.size() <= 1024, "invalid text size");
+        const int n = llama_tokenize(vocab, text.data(), text.size(), ids, 64, true, false);
+        require(n > 0 && n <= 64, "unexpected token count");
+        return n;
+    };
     struct Outputs { Row last, middle, scores; };
     auto run = [&](int begin, int end) {
         llama_batch_ext_clear(batch.get());
@@ -121,8 +126,30 @@ static json prefill(const char * path, const std::string & arch) {
         require(mid != nullptr, "missing layer input");
         return Outputs{checked(llama_get_embeddings_ith(ctx, -1), output),
                        checked(mid + (end - begin - 1) * width, width),
-                       checked(llama_get_logits_ith(ctx, -1), logits)};
+                       extract ? Row{} : checked(llama_get_logits_ith(ctx, -1), logits)};
     };
+    if (extract) {
+        // One fresh sequence per question. Do not serialize logits or sequence memory.
+        using Clock = std::chrono::steady_clock;
+        const auto texts = json::parse(std::cin);
+        require(texts.is_array() && !texts.empty() && texts.size() <= 217, "unexpected corpus size");
+        json rows = json::array();
+        for (const auto & text : texts) {
+            const auto start = Clock::now();
+            llama_memory_clear(mem, true);
+            require(llama_memory_seq_pos_max(mem, 0) == -1, "stale sequence");
+            const int n = tokenize(text.get_ref<const std::string &>());
+            const auto result = run(0, n);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            rows.push_back({{"tokens", n}, {"ms", ms}, {"middle", result.middle}, {"final", result.last}});
+            if (rows.size() % 12 == 0) std::cerr << "extracted " << rows.size() << '/' << texts.size() << '\n';
+        }
+        rusage usage{};
+        require(getrusage(RUSAGE_SELF, &usage) == 0, "no RSS measurement");
+        return {{"tap_index", tap}, {"peak_rss_kib", usage.ru_maxrss}, {"rows", std::move(rows)}};
+    }
+    const int n = tokenize("小舒，三排椅子，每排四把，一共几把？");
+    require(n >= 4, "short audit prompt");
     const int split = n / 2;
     const auto prefix = run(0, split);
     const auto bytes = llama_state_seq_get_size(ctx, 0);
@@ -146,17 +173,20 @@ static json prefill(const char * path, const std::string & arch) {
 }
 
 int main(int argc, char ** argv) {
+    llama_log_set([](ggml_log_level level, const char * text, void *) {
+        if (level == GGML_LOG_LEVEL_ERROR) std::cerr << text;
+    }, nullptr);
     llama_backend_init();
     int status = 0;
     try {
         require(argc >= 4, "expected mode, architecture and GGUF files");
         const std::string mode = argv[1], arch = argv[2];
-        require(mode == "inspect" || mode == "prefill", "unknown mode");
+        require(mode == "inspect" || mode == "prefill" || mode == "extract", "unknown mode");
         require(arch == "qwen4exp" || arch == "muse-glimmer", "unsupported architecture");
         json report = {{"llama_version", llama_version()}, {"shards", json::array()}};
         for (int i = 3; i < argc; ++i) report["shards"].push_back(inspect(argv[i]));
         require(report["shards"][0].value("architecture", "") == arch, "unexpected GGUF architecture");
-        if (mode == "prefill") report["prefill"] = prefill(argv[3], arch);
+        if (mode != "inspect") report[mode] = prefill(argv[3], arch, mode == "extract");
         std::cout << report.dump() << std::endl;
     } catch (const std::exception & error) {
         std::cerr << error.what() << std::endl;
