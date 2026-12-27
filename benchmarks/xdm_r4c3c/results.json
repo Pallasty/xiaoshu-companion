@@ -1,0 +1,158 @@
+{
+  "benchmark": "xdm-r4c3c",
+  "offline_only": true,
+  "pins": {
+    "protocol": "b5f36f748fcb07266236ee04ccdc338706ef2020238c461318510cb84842e87a",
+    "contract": "9fed8a057223fbc1bf460e090d6beed838c7e852eb8c8c4646a33209c1268864",
+    "prior": "fadaefbce9b3aa25f41d132ca9dbc64d423a038399c31f03266c2d40e59b3268",
+    "history": "7f2a7505e93794bbb2df8cdd467f7c3629958d986814320bead8ca2d70af4c7e"
+  },
+  "historical": {
+    "heat_peak": {
+      "baseline": [
+        "review",
+        "review"
+      ],
+      "observed": [
+        "review",
+        "local_form"
+      ],
+      "expected": [
+        "review",
+        "local_form"
+      ],
+      "discounted": [
+        "lookup"
+      ],
+      "grants": 0
+    },
+    "reading_lamp": {
+      "baseline": [
+        "clarify",
+        "review"
+      ],
+      "observed": [
+        "clarify",
+        "confirm"
+      ],
+      "expected": [
+        "clarify",
+        "confirm"
+      ],
+      "discounted": [
+        "home"
+      ],
+      "grants": 0
+    }
+  },
+  "complete": {
+    "temperature_span": {
+      "total": 5,
+      "baseline_matched": 0,
+      "candidate_matched": 5,
+      "discounted_lookup": 5
+    },
+    "temperature_mean": {
+      "total": 5,
+      "baseline_matched": 5,
+      "candidate_matched": 5
+    },
+    "light_on": {
+      "total": 5,
+      "baseline_matched": 0,
+      "candidate_matched": 5,
+      "discounted_home": 5
+    },
+    "light_on_if_empty": {
+      "total": 5,
+      "baseline_matched": 5,
+      "candidate_matched": 5
+    }
+  },
+  "negatives": {
+    "unsealed": {
+      "total": 20,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "extra_delivery": {
+      "total": 20,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "unknown_member": {
+      "total": 20,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "expired": {
+      "total": 20,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "wrong_area": {
+      "total": 20,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "missing": {
+      "total": 15,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "duplicate": {
+      "total": 15,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "stale": {
+      "total": 15,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "different_form": {
+      "total": 15,
+      "baseline_progress": 10,
+      "candidate_progress": 0
+    },
+    "unbound": {
+      "total": 15,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "revoked": {
+      "total": 20,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "unavailable": {
+      "total": 10,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "ambiguous": {
+      "total": 10,
+      "baseline_progress": 0,
+      "candidate_progress": 0
+    },
+    "occupied": {
+      "total": 5,
+      "baseline_progress": 5,
+      "candidate_progress": 0
+    },
+    "unknown_occupancy": {
+      "total": 5,
+      "baseline_progress": 5,
+      "candidate_progress": 0
+    }
+  },
+  "failures": [],
+  "grants": 0,
+  "checks": {
+    "regression": true,
+    "complete": true,
+    "negative": true,
+    "no_grants": true
+  },
+  "contract_pass": true
+}
