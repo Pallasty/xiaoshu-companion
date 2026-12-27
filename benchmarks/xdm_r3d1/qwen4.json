@@ -1,0 +1,174 @@
+{
+  "benchmark": "xdm-r3d1",
+  "model": "qwen4",
+  "threads": 16,
+  "patch_sha256": "5ecb83b04b77d26fb714d8c74004b59db48ca5f18b6d76e197a6b3b8546f3b8e",
+  "corpus_sha256": [
+    "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "d517ddd4b12742e895b3f209a448cbdeb1b505ca9c79cd91a7792e1e8ae3d314",
+    "49da50362a501a0e34d58ea7972d8123686c81950a516eb8a293bd8a24cce8b7"
+  ],
+  "trace": {
+    "full": [
+      "l_last-0",
+      "l_last-1",
+      "l_last-2",
+      "l_last-3",
+      "l_last-4",
+      "l_last-5",
+      "l_last-6",
+      "l_last-7",
+      "l_last-8",
+      "l_last-9",
+      "l_last-10",
+      "l_last-11",
+      "l_last-12",
+      "l_last-13",
+      "l_last-14",
+      "l_last-15",
+      "layer_inp-16",
+      "l_last-16",
+      "l_last-17",
+      "l_last-18",
+      "l_last-19",
+      "l_last-20",
+      "l_last-21",
+      "l_last-22",
+      "l_last-23",
+      "l_last-24",
+      "l_last-25",
+      "l_last-26",
+      "l_last-27",
+      "l_last-28",
+      "l_last-29",
+      "l_last-30",
+      "l_last-31",
+      "l_last-32",
+      "l_last-33",
+      "l_last-34",
+      "l_last-35",
+      "l_last-36",
+      "l_last-37",
+      "l_last-38",
+      "l_last-39",
+      "h_nextn",
+      "result_embd_pooled",
+      "result_output"
+    ],
+    "prefix": [
+      "l_last-0",
+      "l_last-1",
+      "l_last-2",
+      "l_last-3",
+      "l_last-4",
+      "l_last-5",
+      "l_last-6",
+      "l_last-7",
+      "l_last-8",
+      "l_last-9",
+      "l_last-10",
+      "l_last-11",
+      "l_last-12",
+      "l_last-13",
+      "l_last-14",
+      "l_last-15",
+      "result_embd_pooled"
+    ],
+    "replay_max_abs": 0.0,
+    "samples": [
+      {
+        "tokens": 2,
+        "full_mean_error": 0.0,
+        "prefix_mean_error": 0.0,
+        "residual_max_abs": 0.0,
+        "mean_max_abs": 0.0
+      },
+      {
+        "tokens": 16,
+        "full_mean_error": 0.0,
+        "prefix_mean_error": 0.0,
+        "residual_max_abs": 0.0,
+        "mean_max_abs": 0.0
+      },
+      {
+        "tokens": 36,
+        "full_mean_error": 0.0,
+        "prefix_mean_error": 0.0,
+        "residual_max_abs": 0.0,
+        "mean_max_abs": 0.0
+      },
+      {
+        "tokens": 2,
+        "full_mean_error": 0.0,
+        "prefix_mean_error": 0.0,
+        "residual_max_abs": 0.0,
+        "mean_max_abs": 0.0
+      }
+    ]
+  },
+  "runs": {
+    "c1+": {
+      "rows": 216,
+      "tokens": 3465,
+      "feature_max_abs": 0.0,
+      "full": {
+        "peak_rss_kib": 15280100,
+        "replay_max_abs": 0.0,
+        "p50_ms": 1008.082,
+        "p95_ms": 1325.95
+      },
+      "prefix": {
+        "peak_rss_kib": 15282076,
+        "replay_max_abs": 0.0,
+        "p50_ms": 389.273,
+        "p95_ms": 497.108
+      }
+    },
+    "c2+": {
+      "rows": 112,
+      "tokens": 1214,
+      "feature_max_abs": 0.0,
+      "prefix": {
+        "peak_rss_kib": 15280400,
+        "replay_max_abs": 0.0,
+        "p50_ms": 308.511,
+        "p95_ms": 428.464
+      },
+      "full": {
+        "peak_rss_kib": 15280848,
+        "replay_max_abs": 0.0,
+        "p50_ms": 776.498,
+        "p95_ms": 1124.586
+      }
+    }
+  },
+  "decisions": {
+    "task": {
+      "held": 72,
+      "matched": 72,
+      "correct": 61
+    },
+    "difficulty": {
+      "held": 72,
+      "matched": 72,
+      "correct": 64
+    },
+    "flat_tool": {
+      "held": 48,
+      "matched": 48,
+      "correct": 46
+    }
+  },
+  "combined": {
+    "full": {
+      "p50_ms": 899.154,
+      "p95_ms": 1311.4,
+      "peak_rss_kib": 15280848
+    },
+    "prefix": {
+      "p50_ms": 351.349,
+      "p95_ms": 489.01,
+      "peak_rss_kib": 15282076
+    }
+  }
+}

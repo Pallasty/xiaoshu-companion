@@ -1,0 +1,14 @@
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -0,0 +1 @@
++#include <cstdlib>
+@@ -551,0 +553,9 @@
++        // XDM: decision-only graph, before this layer's optional PLE.
++        // Keep out_ids live: the batch input setter always writes those indices.
++        if (il == 16 && std::getenv("XDM_PREFIX_16") != nullptr) {
++            ggml_tensor * mean = hc_stream_mean(ctx0, res_hc);
++            res->t_embd = ggml_get_rows(ctx0, mean, inp_out_ids);
++            ggml_build_forward_expand(gf, res->t_embd);
++            return;
++        }
++
