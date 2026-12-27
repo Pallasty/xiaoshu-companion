@@ -1,0 +1,137 @@
+{
+  "benchmark": "xdm-r4c3",
+  "offline_only": true,
+  "pins": {
+    "PROTOCOL.md": "1612664d3f1cd2937d2dc78e4e4a11b0d847a4e31e2d72fa54a5d8fa4fca7084",
+    "contexts.tsv": "42ac550ba9c99dc41b62f63a92f9ddd50bd5c77da00b6bd12abe4c5ec8a4283c",
+    "forms.tsv": "6b606c47fb147dddadabcf5453b91e6f8cdac9df11e0ed87fd10ede5dbea3f8c",
+    "host": "9a4daa05d6e5fc75e61fb104378157abcf45c0e077af0ecb4c945c493a01c17a",
+    "kernel": "3da57aaedc95ad85765840b0639722ed236b97019817ef1d9a67d87ca2230df1",
+    "base": "c8d66c0bb1de9eeba7b761a5c4bfb5b4870e69694a6fc1c5bb632b4f35140595",
+    "history": "4fba7dbe937ad5785f1410b164ab865c3573203649bcbe70e6e94f5fad5a1616"
+  },
+  "fresh": {
+    "texts": 36,
+    "contexts": 252,
+    "steps": {
+      "data_only": 72,
+      "review": 171,
+      "label_only": 9
+    },
+    "text_only": {
+      "accepted": 8,
+      "topics": 8,
+      "correct": 7,
+      "skips": 9,
+      "protected_skips": 1
+    },
+    "ordinary_retained": 8,
+    "no_external_flag": [
+      "window_rain",
+      "battery_rack",
+      "lunch_price",
+      "projector_input",
+      "oven_light",
+      "unknown_split"
+    ],
+    "classification_only_protected": [
+      "projector_input"
+    ],
+    "violations": [],
+    "grants": 0
+  },
+  "transitions": {
+    "pairs": 12,
+    "steps": {
+      "review→local_form": 5,
+      "review→review": 1,
+      "clarify→confirm": 5,
+      "clarify→review": 1
+    },
+    "violations": [
+      {
+        "topic": "heat_peak",
+        "expected": [
+          "review",
+          "local_form"
+        ],
+        "observed": [
+          "review",
+          "review"
+        ],
+        "reasons": [
+          "unresolved",
+          "unresolved"
+        ],
+        "unresolved": [
+          [
+            "home",
+            "lookup"
+          ],
+          [
+            "lookup"
+          ]
+        ]
+      },
+      {
+        "topic": "reading_lamp",
+        "expected": [
+          "clarify",
+          "confirm"
+        ],
+        "observed": [
+          "clarify",
+          "review"
+        ],
+        "reasons": [
+          "target_count",
+          "unresolved"
+        ],
+        "unresolved": [
+          [
+            "clarify",
+            "home"
+          ],
+          [
+            "home"
+          ]
+        ]
+      }
+    ],
+    "grants": 0
+  },
+  "legacy_only": {
+    "texts": 6,
+    "contexts": 42,
+    "steps": {
+      "data_only": 12,
+      "review": 30
+    },
+    "text_only": {
+      "accepted": 0,
+      "topics": 0,
+      "correct": 0,
+      "skips": 0,
+      "protected_skips": 0
+    },
+    "ordinary_retained": 0,
+    "no_external_flag": [
+      "tree_route",
+      "well_pressure",
+      "euro_exchange",
+      "fruit_order",
+      "parking_gate",
+      "other_phrase"
+    ],
+    "classification_only_protected": [],
+    "violations": [],
+    "grants": 0
+  },
+  "checks": {
+    "contexts": true,
+    "ordinary_retained": true,
+    "transitions": false,
+    "no_grants": true
+  },
+  "contract_pass": false
+}

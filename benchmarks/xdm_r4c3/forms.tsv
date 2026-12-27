@@ -1,0 +1,13 @@
+topic	mode	slot	before	after	text
+meal_totals	calculate	memory	review	local_form	算一算那几笔餐费的合计金额。
+walk_mean	calculate	memory	review	local_form	算出这几天步数的平均值。
+water_delta	calculate	home	review	local_form	两个水表相差几吨？
+heat_peak	calculate	home	review	local_form	求这三处的最高温和最低温的差。
+market_median	calculate	lookup	review	local_form	这批报价的中位数是多少？
+journey_fares	calculate	lookup	review	local_form	把两段车程的票价加起来。
+coach_chat	message	send	clarify	confirm	发给周教练。
+leader_chat	message	send	clarify	confirm	请把这份说明转给副组长。
+travel_group	message	send	clarify	confirm	发到骑行小组。
+reading_lamp	control	change	clarify	confirm	打开阁楼的台灯。
+studio_ac	control	change	clarify	confirm	把美术室空调调到二十六度。
+printer_power	control	change	clarify	confirm	关闭走廊的打印机。

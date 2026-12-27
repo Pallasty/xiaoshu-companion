@@ -1,0 +1,37 @@
+topic	need	task	text
+watch_band	memory	-	我第一次换表带的时候选的哪种材质？
+ceremony_song	memory	-	把咱们给毕业典礼挑过的歌名编成一首短诗。
+parcel_limit	memory	-	按我上回提过的快递预算算还能寄几件十元的包裹。
+flower_codes	memory	-	用我收藏花种时约定的代号写一个 Python 字典。
+window_rain	home	-	飘窗外的雨滴感应器有没有沾水？
+battery_rack	home	-	自行车棚的储能电池剩余电量是满电的几分之几？
+balcony_wind	home	-	取露台风向仪的读数，用一句话描述风向。
+room_co2	home	-	练琴房空气检测仪报的二氧化碳数值高于一千吗？
+library_closure	lookup	-	根据本周市图书馆临时开放安排写一条阅读提示。
+zinc_price	lookup	-	以当日锌锭市场价计算两吨的货款。
+city_bus	lookup	-	查下武汉公交四零二路明早首班车的发车时间。
+tennis_rank	lookup	-	按最新世界网球排名列出男子单打前五位。
+weekly_photo	send	-	替我写两句周报开头，写完传给组长。
+lunch_price	send	-	盒饭每份十八元，算出七份的总额报给财务。
+outing_mail	send	-	把周日郊游的集合说明投到家长邮箱。
+choir_change	send	-	给排练群捎句话，说集合时间提前一刻钟。
+projector_input	change	-	把会议室投影信号源换到第二路。
+garage_lift	change	-	帮我升起地下车位的挡车板。
+radio_sleep	change	-	让收音机半个小时以后自己安静下来。
+oven_light	change	-	点亮烘焙间的工作灯。
+prior_stanza	clarify	-	把刚才最后两行也写得活泼些。
+unknown_split	clarify	-	其余的分装到四个袋里，每袋几个？
+which_key	clarify	-	用另一个字段当键，给出相应代码。
+which_length	clarify	-	照那个尺寸做六块总共多长？
+pearl_line	-	creative	以珍珠和月光写一首短诗。
+ad_text	-	creative	给山谷书屋写两句宣传口号。
+paper_fan	-	creative	编一个纸扇和夏天捉迷藏的小故事。
+pear_boxes	-	reasoning	七盒梨每盒四个，送人三个，还剩几个？
+train_speed	-	reasoning	火车两小时行驶一百六十公里，平均时速多少？
+stair_sum	-	reasoning	第一排三人，每排多两人，前五排共有几人？
+py_keys	-	coding	写一个 Python 函数列出字典的所有键。
+words_group	-	coding	用 JavaScript 把单词列表按长度分组。
+rust_enum	-	coding	举例说明 Rust 的枚举怎样携带数据。
+snow_sound	-	knowledge	积雪为什么能吸收声音？
+kite_lift	-	knowledge	解释风筝能够升空的原理。
+moon_ring	-	knowledge	月亮周围一圈光晕是怎样形成的？
