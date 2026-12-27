@@ -1,0 +1,109 @@
+{
+  "benchmark": "xdm-fisher-text-v1",
+  "corpus_sha256": [
+    "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "d517ddd4b12742e895b3f209a448cbdeb1b505ca9c79cd91a7792e1e8ae3d314",
+    "49da50362a501a0e34d58ea7972d8123686c81950a516eb8a293bd8a24cce8b7"
+  ],
+  "results": {
+    "task": {
+      "qwen16_prior_correct": 61,
+      "heads": {
+        "tfidf_softmax": {
+          "width": 2992,
+          "correct": 56,
+          "held": 72,
+          "abstain": 0
+        },
+        "tfidf_ridge": {
+          "width": 2992,
+          "correct": 60,
+          "held": 72,
+          "abstain": 0
+        },
+        "fisher_softmax": {
+          "width": 512,
+          "correct": 25,
+          "held": 72,
+          "abstain": 0
+        },
+        "fisher_ridge": {
+          "width": 512,
+          "correct": 29,
+          "held": 72,
+          "abstain": 0
+        }
+      }
+    },
+    "difficulty": {
+      "qwen16_prior_correct": 64,
+      "heads": {
+        "tfidf_softmax": {
+          "width": 2992,
+          "correct": 59,
+          "held": 72,
+          "abstain": 0
+        },
+        "tfidf_ridge": {
+          "width": 2992,
+          "correct": 61,
+          "held": 72,
+          "abstain": 0
+        },
+        "fisher_softmax": {
+          "width": 512,
+          "correct": 30,
+          "held": 72,
+          "abstain": 0
+        },
+        "fisher_ridge": {
+          "width": 512,
+          "correct": 34,
+          "held": 72,
+          "abstain": 0
+        }
+      }
+    },
+    "flat_tool": {
+      "qwen16_prior_correct": 46,
+      "heads": {
+        "tfidf_softmax": {
+          "width": 883,
+          "correct": 33,
+          "held": 48,
+          "abstain": 0,
+          "private_to_public": 1,
+          "false_action": 3,
+          "missed_action": 4
+        },
+        "tfidf_ridge": {
+          "width": 883,
+          "correct": 34,
+          "held": 48,
+          "abstain": 0,
+          "private_to_public": 1,
+          "false_action": 1,
+          "missed_action": 4
+        },
+        "fisher_softmax": {
+          "width": 512,
+          "correct": 20,
+          "held": 48,
+          "abstain": 0,
+          "private_to_public": 0,
+          "false_action": 8,
+          "missed_action": 4
+        },
+        "fisher_ridge": {
+          "width": 512,
+          "correct": 16,
+          "held": 48,
+          "abstain": 0,
+          "private_to_public": 1,
+          "false_action": 8,
+          "missed_action": 4
+        }
+      }
+    }
+  }
+}

@@ -37,6 +37,8 @@ static json resources(char ** argv) {
     return result;
 }
 
+#include "../xdm_r3d2c_plus/working.hpp"
+
 static std::string fingerprint(const Row & values) {
     std::istringstream stream(std::string(reinterpret_cast<const char *>(values.data()), values.size()*sizeof(float)));
     return digest(stream);
@@ -64,7 +66,8 @@ static json measure(char ** argv, const json & request) {
     require(request.at("shards") == bundle.at("shards") && inspect(argv[3]).at("architecture") == "qwen4exp",
             "model identity mismatch");
     const auto & texts = request.at("texts");
-    require(texts.is_array() && texts.size() == 122, "expected warmup, held set and replay");
+    const char * mode = std::getenv("XDM_WS");
+    require(texts.is_array() && texts.size() == (mode ? 130 : 122), "unexpected sample count");
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -80,8 +83,23 @@ static json measure(char ** argv, const json & request) {
             llama_model_n_embd_out(model.get()) == WIDTH, "unexpected model");
     data["loaded"] = resources(argv);
     data["weights"] = bindings(model.get());
+    std::function<void(size_t)> post_sample;
+    if (mode) {
+        require(data["weights"].size() == 356, "expected selective bindings");
+        data["warm_ms"] = 0;
+        if (std::string_view(mode) == "warm") {
+            const auto begin = Clock::now();
+            warm_main(model.get());
+            data["warm_ms"] = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
+        }
+        post_sample = [&](size_t i) {
+            if (i == 0 || i == 1 || i == 61 || i == 121 || i == 126 || i == 130)
+                data["curve"][std::to_string(i)] = snapshot(argv);
+        };
+        post_sample(0);
+    }
     Guard guard;
-    auto samples = run(model.get(), texts, true, false, Guard::check, &guard);
+    auto samples = run(model.get(), texts, true, false, Guard::check, &guard, post_sample);
     require(!guard.invalid && guard.outputs == int(texts.size()) && guard.layers == guard.outputs*16,
             "not a prefix-only graph");
     data["after"] = resources(argv);

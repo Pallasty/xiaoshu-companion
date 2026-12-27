@@ -1,0 +1,11 @@
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1652,0 +1653,2 @@
++#include "xdm-ple.hpp"
++
+@@ -1730 +1732,4 @@
+-        if (prefetch) {
++        if (std::getenv("XDM_WS")) {
++            GGML_ASSERT(prefetch);
++            xdm_ple(ple, idx, n_tokens);
++        } else if (prefetch) {

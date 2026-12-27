@@ -15,10 +15,16 @@ patched=cc06d3e32c0df5c5d217e0913b9829cd8894079806e5de1bf57342619c7de54f
 (cd "$out/src" && echo "$patched  src/models/qwen4exp.cpp" | sha256sum -c -)
 case ${3:-d1} in
     d1) ;;
-    d2c)
+    d2c|d2c-plus)
         extra="$here/../xdm_r3d2c"
         patch --batch --fuzz=0 -p1 -d "$out/src" < "$extra/load.patch"
-        (cd "$out/src" && sha256sum -c "$extra/patched.sha256") ;;
+        (cd "$out/src" && sha256sum -c "$extra/patched.sha256")
+        if [[ $3 == d2c-plus ]]; then
+            extra="${extra}_plus"
+            cp "$extra/xdm-ple.hpp" "$out/src/src/models/"
+            patch --batch --fuzz=0 -p1 -d "$out/src" < "$extra/working.patch"
+            (cd "$out/src" && sha256sum -c "$extra/patched.sha256")
+        fi ;;
     *) echo 'Unknown experimental build profile' >&2; exit 2 ;;
 esac
 # No access to the live runtime, GPU devices, credentials or network during compilation.

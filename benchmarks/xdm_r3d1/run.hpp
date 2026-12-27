@@ -3,6 +3,7 @@
 #include "../xdm_r3/probe.hpp"
 
 #include <cstdlib>
+#include <functional>
 #include <string_view>
 
 constexpr int WIDTH = 2048;
@@ -42,7 +43,8 @@ struct Sample {
 };
 
 static std::vector<Sample> run(llama_model * model, const json & texts, bool prefix, bool observe,
-                               ggml_backend_sched_eval_callback callback = nullptr, void * user = nullptr) {
+                               ggml_backend_sched_eval_callback callback = nullptr, void * user = nullptr,
+                               const std::function<void(size_t)> & post_sample = {}) {
     // The experiment switch stays fixed throughout a context's entire lifetime.
     require((prefix ? setenv("XDM_PREFIX_16", "1", 1) : unsetenv("XDM_PREFIX_16")) == 0, "switch failed");
     Trace trace;
@@ -96,6 +98,7 @@ static std::vector<Sample> run(llama_model * model, const json & texts, bool pre
         auto mean = observe ? checked(data, n*WIDTH) : checked(data + (n-1)*WIDTH, WIDTH);
         const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         results.push_back({std::move(trace), std::move(mean), ms});
+        if (post_sample) post_sample(results.size());
         if (results.size() % 24 == 0) std::cerr << (prefix ? "prefix " : "full ") << results.size() << '/' << texts.size() << '\n';
     }
     return results;
