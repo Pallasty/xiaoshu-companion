@@ -2,6 +2,8 @@
 
 [验收协议](PROTOCOL.md) · [汇总证据](qwen4.json) · [构图补丁](prefix.patch) · [原生对照](decision.cpp) · [评测入口](../../scripts/benchmark_xdm_r3d1.py)
 
+后续：[D2A 原生三头与 D2B 张量依赖审计](../xdm_r3d2/README.md)。
+
 ## 实测结论
 
 **前段图通过本轮离线等价验收，预填充更快，但未观察到峰值内存下降。** 这不是新的分类准确率实验，也不是从第 16 层续算的实现。

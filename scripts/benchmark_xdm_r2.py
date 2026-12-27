@@ -93,7 +93,7 @@ def unit(rows: Matrix) -> Matrix:
     return rows / norms
 
 
-def linear_head(train: Matrix, labels: Sequence[str], held: Matrix) -> list[str]:
+def fit_linear_head(train: Matrix, labels: Sequence[str]) -> tuple[list[str], Matrix]:
     """Match R1's balanced softmax loss, steps, regularization and tie abstention."""
     names, target, counts = np.unique(labels, return_inverse=True, return_counts=True)
     if len(names) < 2 or len(labels) != len(train):
@@ -106,6 +106,13 @@ def linear_head(train: Matrix, labels: Sequence[str], held: Matrix) -> list[str]
         exp = np.exp(scores - scores.max(axis=1, keepdims=True))
         residual = exp / exp.sum(axis=1, keepdims=True) - truth
         weights -= 6.0 * (train.T @ (residual / scale) + 0.002 * weights)
+    return names.tolist(), weights
+
+
+def linear_head(train: Matrix, labels: Sequence[str], held: Matrix) -> list[str]:
+    """Classify held features with the same train-only fit used by the D2 exporter."""
+    classes, weights = fit_linear_head(train, labels)
+    names = np.asarray(classes)
     scores = held @ weights
     gaps = np.diff(np.sort(scores, axis=1)[:, -2:], axis=1).ravel()
     return np.where(gaps > 1e-12, names[scores.argmax(axis=1)], "").tolist()

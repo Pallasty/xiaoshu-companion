@@ -1,0 +1,95 @@
+{
+  "benchmark": "xdm-r3d2",
+  "model": "qwen4",
+  "shards_sha256": [
+    "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033",
+    "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+  ],
+  "heads_sha256": "8b9c5afb7ef28432e9a46c7a1e98eec1188f1481be2c81c00388056cdbb268da",
+  "heads_bytes": 807590,
+  "corpus_sha256": [
+    "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "d517ddd4b12742e895b3f209a448cbdeb1b505ca9c79cd91a7792e1e8ae3d314",
+    "49da50362a501a0e34d58ea7972d8123686c81950a516eb8a293bd8a24cce8b7"
+  ],
+  "rejected": [
+    "corruption",
+    "layer",
+    "labels",
+    "width",
+    "shard"
+  ],
+  "decisions": {
+    "task": {
+      "matched": 120,
+      "scores": 720,
+      "max_abs": 6.217248937900877e-15,
+      "labeled": 72,
+      "correct": 61
+    },
+    "difficulty": {
+      "matched": 120,
+      "scores": 360,
+      "max_abs": 4.6629367034256575e-15,
+      "labeled": 72,
+      "correct": 64
+    },
+    "flat_tool": {
+      "matched": 120,
+      "scores": 840,
+      "max_abs": 5.773159728050814e-15,
+      "labeled": 48,
+      "correct": 46
+    }
+  },
+  "inventory": {
+    "groups": {
+      "embedding": {
+        "tensors": 1,
+        "bytes": 1017118720
+      },
+      "nextn": {
+        "tensors": 30,
+        "bytes": 486792192
+      },
+      "output": {
+        "tensors": 4,
+        "bytes": 425598976
+      },
+      "prefix": {
+        "tensors": 354,
+        "bytes": 4946842624
+      },
+      "shared_ple": {
+        "tensors": 1,
+        "bytes": 21760487424
+      },
+      "suffix": {
+        "tensors": 522,
+        "bytes": 8650554880
+      }
+    },
+    "shards": [
+      {
+        "shard": 1,
+        "file_bytes": 15537914144,
+        "payload_bytes": 15526907392,
+        "overhead_bytes": 11006752,
+        "keep_bytes": 5963961344
+      },
+      {
+        "shard": 2,
+        "file_bytes": 21760487616,
+        "payload_bytes": 21760487424,
+        "overhead_bytes": 192,
+        "keep_bytes": 21760487424
+      }
+    ],
+    "scheduled_sources": 356,
+    "total_tensors": 912,
+    "total_bytes": 37287394816,
+    "keep_bytes": 27724448768,
+    "candidate_excluded_bytes": 9562946048,
+    "source_names_sha256": "87ab7b1c885725381958b5809ffbd62d838d90a5c4ed543f29c64259f371b429"
+  }
+}

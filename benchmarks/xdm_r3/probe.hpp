@@ -63,7 +63,7 @@ static Row checked(const float * data, int size) {
     return row;
 }
 
-static double max_delta(const Row & a, const Row & b) {
+inline double max_delta(const Row & a, const Row & b) {
     require(a.size() == b.size(), "output size changed");
     double delta = 0;
     for (size_t i = 0; i < a.size(); ++i) delta = std::max(delta, std::abs(double(a[i]) - b[i]));

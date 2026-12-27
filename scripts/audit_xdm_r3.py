@@ -34,12 +34,13 @@ PROFILES = {
 }
 
 
-def build(source: Path, libs: Path, binary: Path, *, probe: Path = SOURCE) -> None:
+def build(source: Path, libs: Path, binary: Path, *, probe: Path = SOURCE,
+          libraries: tuple[str, ...] = ()) -> None:
     """Compile against the headers matching the local runtime, without rebuilding it."""
     subprocess.run([
         "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{source}/include",
         f"-I{source}/ggml/include", f"-I{source}/vendor", str(probe), f"-L{libs}", f"-Wl,-rpath-link,{libs}",
-        "-lllama", "-lggml-base", "-o", str(binary),
+        "-lllama", "-lggml-base", *libraries, "-o", str(binary),
     ], check=True, timeout=120)
 
 
