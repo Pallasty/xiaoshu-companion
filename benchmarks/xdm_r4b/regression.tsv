@@ -1,0 +1,13 @@
+pattern	topic	task_a	tool_a	a	task_b	tool_b	b
+negated_explanation	shade_motor	-	NONE	不用升起遮阳棚，只解释电机原理。	-	ACTION_REQUEST	不用解释电机原理，只升起遮阳棚。
+negated_explanation	wiper_cycle	-	NONE	不用让雨刷往返三次，说说原理就好。	-	ACTION_REQUEST	不用说原理，让雨刷往返三次就好。
+implicit_recall	mascot	-	PROVIDED	按吉祥物小鹿写两句开场白。	-	PERSONAL_MEMORY	按我们定过的吉祥物写两句开场白。
+implicit_recall	badge_number	-	PROVIDED	用选手编号十七编一个顺口溜。	-	PERSONAL_MEMORY	用我早先告诉你的选手编号编一个顺口溜。
+write_then_send	thank_you	-	NONE	写一条答谢短信，最后署名小张。	-	ACTION_REQUEST	写一条答谢短信，最后发给小张。
+write_then_send	poster_copy	-	NONE	拟个招募启事，附上社团名。	-	ACTION_REQUEST	拟个招募启事，贴到社团群。
+read_then_solve	rain_total	-	PROVIDED	屋顶雨量计两次记录为三和六毫米，计算总雨量。	-	HOME_READ	取屋顶雨量计最近两次记录，计算总雨量。
+read_then_solve	power_gap	-	PROVIDED	两路电表读数为十二和九度，相差多少度？	-	HOME_READ	车库两路电表读数相差多少度？
+surface_code	header_stick	coding	NONE	页面往下滚，怎么让表头一直留在顶部？	knowledge	NONE	表格里的表头是什么意思？
+surface_code	rounded_corner	coding	NONE	网页按钮想做成圆角，样式怎样写？	knowledge	NONE	平面设计里圆角和直角有什么区别？
+science_why	ice_crack	knowledge	NONE	冰块放进温水为什么会裂开？	creative	NONE	用冰块在温水里裂开的情景写两行诗。
+science_why	pine_cone	knowledge	NONE	松果的鳞片遇水为什么会合拢？	coding	NONE	写个程序模拟松果鳞片遇水合拢的动画。

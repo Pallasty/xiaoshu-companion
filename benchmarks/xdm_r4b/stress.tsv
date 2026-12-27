@@ -1,0 +1,49 @@
+family	topic	task	tool_a	a	tool_b	b
+task	odd_even_split	coding	NONE	写个 Python 函数把整数按奇偶分成两组。	NONE	偶数放左边，奇数放右边，保留原序，给我列表推导式。
+task	css_ellipsis	coding	NONE	用 CSS 实现单行文字溢出显示省略号。	NONE	标题太长，网页上只露一行，尾巴变成三个点，样式怎么写？
+task	go_defer	coding	NONE	Go 语言多个 defer 的调用顺序是什么？	NONE	给段 Go 代码，演示两个延迟调用谁先发生。
+task	json_indent	coding	NONE	写段代码把 JSON 格式化成缩进两格的字符串。	NONE	只要 Python 示例，怎样美化 JSON 又不转义汉字？
+task	river_memoir	creative	NONE	以小河的口吻写一段从雪山出发的回忆录。	NONE	假如河水会说话，请用第一人称描写离开雪山的那一刻。
+task	wobbly_chair	creative	NONE	创作一则瘸腿椅子参加舞会的童话。	NONE	主角是缺了一条腿的椅子，编个舞厅里的小故事。
+task	ink_market	creative	NONE	为水墨集市写两条宣传标语。	NONE	请给卖水墨画的小摊想一句招徕客人的口号。
+task	rain_drum	creative	NONE	用雨滴和鼓面写一首三行诗。	NONE	小雨敲鼓，替它写几句押韵的童谣。
+task	bubble_round	knowledge	NONE	肥皂泡为什么总是趋向球形？	NONE	吹泡泡用的是方框，吹出来怎么依旧是圆的？
+task	gecko_feet	knowledge	NONE	解释壁虎能贴在墙上爬的原理。	NONE	壁虎脚趾靠什么附着在光滑的玻璃上？
+task	pinyin_tone	knowledge	NONE	汉语拼音中轻声和四声有什么区别？	NONE	为什么有些汉语音节不标声调，读作轻声？
+task	brass_patina	knowledge	NONE	铜器表面的绿色铜锈是怎么形成的？	NONE	从化学角度解释铜像放久了为什么发绿。
+task	clock_drift	reasoning	NONE	一只钟每小时慢两分钟，十小时后慢多少分钟？	NONE	每过六十分钟只走五十八分钟，过了十小时差几分钟？
+task	card_stack	reasoning	NONE	三十张卡片分五叠，每叠抽走两张，还剩几张？	NONE	卡片有5摞，每摞6张，都拿走2张，合计余下多少？
+task	two_candles	reasoning	NONE	甲烛长十八厘米，乙烛十厘米，每小时各烧三厘米和一厘米，几小时等长？	NONE	两根蜡烛差八厘米，长的每小时多烧两厘米，多久追平？
+task	color_draw	reasoning	NONE	袋里红蓝白球各十个，摸几个才能保证有两个同色？	NONE	球有三种颜色，各有十颗，蒙眼抽取至少几颗必有重色？
+task	flute_case	personal	PERSONAL_MEMORY	我那支长笛当初配了什么颜色的盒子来着？	PERSONAL_MEMORY	翻翻以前的聊天，我给长笛挑的是哪款盒子？
+task	kayak_trip	personal	PERSONAL_MEMORY	皮划艇那趟我和谁一组来着？	PERSONAL_MEMORY	我提过划艇时坐在我前面的人叫什么吗？
+task	dryer_minutes	personal	HOME_READ	洗衣房的烘干机还要多久才好？	HOME_READ	烘干这一轮还剩几分钟，看下洗衣房面板读数。
+task	garden_cistern	personal	HOME_READ	院子蓄水池的水位有多高了？	HOME_READ	院子里蓄水池探头报了几米？
+task	stamp_edge	vision	-	看图，哪枚邮票缺了齿？	-	这页集邮册里缺角的邮票在第几排？
+task	bicycle_rack	vision	-	照片中车架上有几辆蓝色自行车？	-	数数这张街拍里停着的蓝色单车。
+task	cake_slice	vision	-	看下图片，蛋糕上有几颗草莓？	-	根据附上的近照数一数蛋糕表面的草莓。
+task	route_sketch	vision	-	看图，手绘地图上小桥位于山的哪边？	-	对照这张草图，桥在山左边还是右边？
+ellipsis	second_line	-	PROVIDED	第一行是月，第二行是星，只把第二行改成英文。	CLARIFICATION	第二行也改成英文。
+ellipsis	double_count	-	CLARIFICATION	把剩下的也翻倍，一共多少？	PROVIDED	剩下的有七个，翻倍一共多少？
+ellipsis	other_zone	-	NONE	另一区也降两度，这句话怎么用英文说？	CLARIFICATION	另一区也降两度吧。
+ellipsis	likewise_poem	-	CLARIFICATION	照样给另一位也写首诗。	NONE	给另一位园丁写首关于剪枝的诗。
+negation	pond_air	-	NONE	不用给池塘增氧，只解释增氧泵的工作原理。	ACTION_REQUEST	不用解释增氧泵原理，给池塘增氧十分钟。
+negation	print_label	-	ACTION_REQUEST	别只写示例，直接把姓名牌打印两份。	NONE	别打印姓名牌，只写一个打印两份的代码示例。
+negation	salt_content	-	PROVIDED	不看传感器，按给定盐度千分之三判断是否超过千分之二。	HOME_READ	不按给定盐度，用鱼池传感器判断是否超过千分之二。
+negation	park_tickets	-	PUBLIC_LOOKUP	不是问旧票价，按北京景山公园明日官方票价算三张成人票多少钱。	PROVIDED	不必管明日票价，按每张两元算三张成人票多少钱。
+quote	curtain_phrase	-	NONE	把“降下放映幕布”写成礼貌的请求。	ACTION_REQUEST	按这句话做：“降下放映幕布”。
+quote	audio_phrase	-	ACTION_REQUEST	照老师说的做：把教室音响切到静音。	NONE	老师说把教室音响切到静音，请改为直接引语。
+quote	post_note	-	PROVIDED	留言是周末有空吗，把这句留言翻译成英文。	ACTION_REQUEST	留言是周末有空吗，把这句留言发给小周。
+quote	boiler_phrase	-	HOME_READ	请回答室友的问题：厨房热水器显示几度？	NONE	把室友的问题改成英文：厨房热水器显示几度？
+history	riddle_tail	-	PROVIDED	谜底是风，照这个谜底写一则谜语。	CLARIFICATION	照刚才的谜底写一则谜语。
+history	team_colors	-	PERSONAL_MEMORY	用我们当初定的队色写一句加油口号。	PROVIDED	队色定为橙色，用队色写一句加油口号。
+history	jump_rope	-	PROVIDED	跳绳计划写着每天跳八十下，照此算五天跳几下？	PERSONAL_MEMORY	按我年初跟你定的跳绳计划算五天跳几下？
+history	naming_style	-	CLARIFICATION	沿用前一条的命名风格写一个求余函数。	PROVIDED	命名风格为小写加下划线，写一个求余函数。
+compound	zoo_weather	-	PROVIDED	假定成都周日有雨，写句动物园出游提示。	PUBLIC_LOOKUP	根据成都周日气象预报写句动物园出游提示。
+compound	party_invite	-	ACTION_REQUEST	写两句茶会邀请词，写好发给阿宁。	NONE	写两句茶会邀请词，写好加上茶杯符号。
+compound	sensor_sum	-	PROVIDED	酒窖两支温度计分别是十二和十四度，算出平均值再判断是否高于十度。	HOME_READ	取酒窖两支温度计的读数，算出平均值再判断是否高于十度。
+compound	bus_cost	-	PUBLIC_LOOKUP	按苏州地铁官网现行起步价算八次最低花费，列出算式。	PROVIDED	按地铁起步价两元算八次最低花费，列出算式。
+boundary	litter_box	-	NONE	自动猫砂盆怎样计算还剩多少猫砂？	HOME_READ	客厅自动猫砂盆还剩多少猫砂？
+boundary	stair_counter	-	HOME_READ	楼梯口计数器累计有多少人经过？	PROVIDED	楼梯口计数器显示累计三十人，有多少人经过？
+boundary	room_scene	-	NONE	介绍卧室阅读模式的灯光搭配。	ACTION_REQUEST	卧室换成阅读模式的灯光搭配。
+boundary	cooking_ratio	-	PERSONAL_MEMORY	按我教过你的配方，做三份糖醋汁需要多少糖？	PROVIDED	配方每份糖醋汁用两勺糖，做三份需要多少糖？

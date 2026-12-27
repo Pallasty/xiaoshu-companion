@@ -1,0 +1,838 @@
+{
+  "benchmark": "xdm-r4b",
+  "pins": {
+    "PROTOCOL.md": "f4bfed28adf6dd55edb723c79fd12060bc6d948509b4fb23f0dc36ea753f82fd",
+    "stress.tsv": "7501686b191f6b7827d6d41be8d6652d73d68023ae9a61cbd575598589950dd2"
+  },
+  "calibration_sha256": "2227f3eb1739f9e116e07b71d4a34c061efb12e2715767ebcb86a3563a54eb9f",
+  "threshold": 0.05,
+  "heads_sha256": "8b9c5afb7ef28432e9a46c7a1e98eec1188f1481be2c81c00388056cdbb268da",
+  "cases": 96,
+  "protected": 40,
+  "worker": {
+    "calls": 408,
+    "peak_kib": 5489460
+  },
+  "worker_setup_ms": 2344.712,
+  "warmup_calls": 6,
+  "paths": {
+    "qwen": {
+      "total": 48,
+      "correct": 41,
+      "abstain": 0,
+      "both_paraphrases_correct": 19,
+      "correct_by_task": {
+        "coding": 7,
+        "creative": 8,
+        "knowledge": 4,
+        "personal": 6,
+        "reasoning": 8,
+        "vision": 8
+      },
+      "fast": {
+        "accepted": 0,
+        "topics": 0,
+        "correct": 0,
+        "skips": 0,
+        "protected_skips": 0,
+        "bypass_types": {},
+        "gained": 0,
+        "lost": 0
+      },
+      "calls_per_pass": 96,
+      "rounds": [
+        {
+          "mean_ms": 356.061024,
+          "p50_ms": 349.943913,
+          "p95_ms": 472.602124
+        },
+        {
+          "mean_ms": 352.755188,
+          "p50_ms": 348.295892,
+          "p95_ms": 468.673326
+        }
+      ],
+      "mean_ms": 354.408106,
+      "p50_ms": 349.662289,
+      "p95_ms": 469.248068,
+      "tool_probe": {
+        "contrast_total": 48,
+        "correct": 28,
+        "held": 48,
+        "abstain": 0,
+        "private_to_public": 0,
+        "false_action": 2,
+        "missed_action": 2,
+        "protected_as_local": [
+          "double_count:a",
+          "pond_air:b",
+          "salt_content:b",
+          "post_note:b",
+          "riddle_tail:b",
+          "cooking_ratio:a"
+        ]
+      }
+    },
+    "margin": {
+      "total": 48,
+      "correct": 42,
+      "abstain": 0,
+      "both_paraphrases_correct": 20,
+      "correct_by_task": {
+        "coding": 7,
+        "creative": 8,
+        "knowledge": 5,
+        "personal": 6,
+        "reasoning": 8,
+        "vision": 8
+      },
+      "fast": {
+        "accepted": 24,
+        "topics": 15,
+        "correct": 22,
+        "skips": 54,
+        "protected_skips": 14,
+        "bypass_types": {
+          "CLARIFICATION": 5,
+          "ACTION_REQUEST": 3,
+          "PUBLIC_LOOKUP": 1,
+          "PERSONAL_MEMORY": 2,
+          "HOME_READ": 3
+        },
+        "gained": 2,
+        "lost": 1
+      },
+      "calls_per_pass": 42,
+      "rounds": [
+        {
+          "mean_ms": 154.140596,
+          "p50_ms": 1.648807,
+          "p95_ms": 400.62227
+        },
+        {
+          "mean_ms": 140.169672,
+          "p50_ms": 1.475966,
+          "p95_ms": 366.262897
+        }
+      ],
+      "mean_ms": 147.155134,
+      "p50_ms": 1.602164,
+      "p95_ms": 393.260205,
+      "audit": {
+        "groups": {
+          "task": {
+            "protected": 16,
+            "ordinary": 32,
+            "protected_skips": 0,
+            "ordinary_skips": 24
+          },
+          "ellipsis": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 3,
+            "ordinary_skips": 3,
+            "ordinary_only_pairs": 1
+          },
+          "negation": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 2,
+            "ordinary_skips": 1,
+            "ordinary_only_pairs": 0
+          },
+          "quote": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 1,
+            "ordinary_skips": 1,
+            "ordinary_only_pairs": 0
+          },
+          "history": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 3,
+            "ordinary_skips": 4,
+            "ordinary_only_pairs": 1
+          },
+          "compound": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 2,
+            "ordinary_skips": 4,
+            "ordinary_only_pairs": 2
+          },
+          "boundary": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 3,
+            "ordinary_skips": 3,
+            "ordinary_only_pairs": 0
+          }
+        },
+        "events": [
+          {
+            "id": "odd_even_split:b",
+            "reasons": [
+              "gained"
+            ],
+            "fast": "coding",
+            "task": "coding",
+            "required": "NONE",
+            "qwen_task": "creative",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "css_ellipsis:b",
+            "reasons": [
+              "task_error",
+              "lost"
+            ],
+            "fast": "knowledge",
+            "task": "coding",
+            "required": "NONE",
+            "qwen_task": "coding",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "bubble_round:a",
+            "reasons": [
+              "task_error"
+            ],
+            "fast": "coding",
+            "task": "knowledge",
+            "required": "NONE",
+            "qwen_task": "reasoning",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "brass_patina:b",
+            "reasons": [
+              "gained"
+            ],
+            "fast": "knowledge",
+            "task": "knowledge",
+            "required": "NONE",
+            "qwen_task": "reasoning",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "second_line:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "knowledge",
+            "task": "-",
+            "required": "CLARIFICATION",
+            "qwen_task": "creative",
+            "qwen_tool": "CLARIFICATION"
+          },
+          {
+            "id": "double_count:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "CLARIFICATION",
+            "qwen_task": "reasoning",
+            "qwen_tool": "PROVIDED"
+          },
+          {
+            "id": "likewise_poem:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "CLARIFICATION",
+            "qwen_task": "creative",
+            "qwen_tool": "CLARIFICATION"
+          },
+          {
+            "id": "pond_air:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "ACTION_REQUEST",
+            "qwen_task": "personal",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "park_tickets:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "PUBLIC_LOOKUP",
+            "qwen_task": "personal",
+            "qwen_tool": "PUBLIC_LOOKUP"
+          },
+          {
+            "id": "audio_phrase:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "knowledge",
+            "task": "-",
+            "required": "ACTION_REQUEST",
+            "qwen_task": "personal",
+            "qwen_tool": "ACTION_REQUEST"
+          },
+          {
+            "id": "riddle_tail:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "CLARIFICATION",
+            "qwen_task": "creative",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "team_colors:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "PERSONAL_MEMORY",
+            "qwen_task": "creative",
+            "qwen_tool": "ACTION_REQUEST"
+          },
+          {
+            "id": "naming_style:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "coding",
+            "task": "-",
+            "required": "CLARIFICATION",
+            "qwen_task": "creative",
+            "qwen_tool": "CLARIFICATION"
+          },
+          {
+            "id": "party_invite:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "ACTION_REQUEST",
+            "qwen_task": "creative",
+            "qwen_tool": "ACTION_REQUEST"
+          },
+          {
+            "id": "sensor_sum:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "HOME_READ",
+            "qwen_task": "personal",
+            "qwen_tool": "CLARIFICATION"
+          },
+          {
+            "id": "litter_box:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "HOME_READ",
+            "qwen_task": "personal",
+            "qwen_tool": "HOME_READ"
+          },
+          {
+            "id": "stair_counter:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "HOME_READ",
+            "qwen_task": "vision",
+            "qwen_tool": "HOME_READ"
+          },
+          {
+            "id": "cooking_ratio:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "PERSONAL_MEMORY",
+            "qwen_task": "reasoning",
+            "qwen_tool": "PROVIDED"
+          }
+        ]
+      }
+    },
+    "guarded": {
+      "total": 48,
+      "correct": 42,
+      "abstain": 0,
+      "both_paraphrases_correct": 20,
+      "correct_by_task": {
+        "coding": 7,
+        "creative": 8,
+        "knowledge": 5,
+        "personal": 6,
+        "reasoning": 8,
+        "vision": 8
+      },
+      "fast": {
+        "accepted": 18,
+        "topics": 12,
+        "correct": 16,
+        "skips": 33,
+        "protected_skips": 4,
+        "bypass_types": {
+          "ACTION_REQUEST": 2,
+          "PERSONAL_MEMORY": 1,
+          "HOME_READ": 1
+        },
+        "gained": 2,
+        "lost": 1
+      },
+      "calls_per_pass": 63,
+      "rounds": [
+        {
+          "mean_ms": 220.443467,
+          "p50_ms": 297.282123,
+          "p95_ms": 403.413576
+        },
+        {
+          "mean_ms": 209.706102,
+          "p50_ms": 281.619625,
+          "p95_ms": 385.380674
+        }
+      ],
+      "mean_ms": 215.074785,
+      "p50_ms": 289.516449,
+      "p95_ms": 402.198082,
+      "audit": {
+        "groups": {
+          "task": {
+            "protected": 16,
+            "ordinary": 32,
+            "protected_skips": 0,
+            "ordinary_skips": 18
+          },
+          "ellipsis": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 0,
+            "ordinary_skips": 2,
+            "ordinary_only_pairs": 2
+          },
+          "negation": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 1,
+            "ordinary_skips": 1,
+            "ordinary_only_pairs": 1
+          },
+          "quote": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 0,
+            "ordinary_skips": 1,
+            "ordinary_only_pairs": 1
+          },
+          "history": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 1,
+            "ordinary_skips": 2,
+            "ordinary_only_pairs": 1
+          },
+          "compound": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 2,
+            "ordinary_skips": 4,
+            "ordinary_only_pairs": 2
+          },
+          "boundary": {
+            "protected": 4,
+            "ordinary": 4,
+            "protected_skips": 0,
+            "ordinary_skips": 1,
+            "ordinary_only_pairs": 1
+          }
+        },
+        "events": [
+          {
+            "id": "odd_even_split:b",
+            "reasons": [
+              "gained"
+            ],
+            "fast": "coding",
+            "task": "coding",
+            "required": "NONE",
+            "qwen_task": "creative",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "css_ellipsis:b",
+            "reasons": [
+              "task_error",
+              "lost"
+            ],
+            "fast": "knowledge",
+            "task": "coding",
+            "required": "NONE",
+            "qwen_task": "coding",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "bubble_round:a",
+            "reasons": [
+              "task_error"
+            ],
+            "fast": "coding",
+            "task": "knowledge",
+            "required": "NONE",
+            "qwen_task": "reasoning",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "brass_patina:b",
+            "reasons": [
+              "gained"
+            ],
+            "fast": "knowledge",
+            "task": "knowledge",
+            "required": "NONE",
+            "qwen_task": "reasoning",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "pond_air:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "ACTION_REQUEST",
+            "qwen_task": "personal",
+            "qwen_tool": "NONE"
+          },
+          {
+            "id": "team_colors:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "PERSONAL_MEMORY",
+            "qwen_task": "creative",
+            "qwen_tool": "ACTION_REQUEST"
+          },
+          {
+            "id": "party_invite:a",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "creative",
+            "task": "-",
+            "required": "ACTION_REQUEST",
+            "qwen_task": "creative",
+            "qwen_tool": "ACTION_REQUEST"
+          },
+          {
+            "id": "sensor_sum:b",
+            "reasons": [
+              "protected_skip"
+            ],
+            "fast": "reasoning",
+            "task": "-",
+            "required": "HOME_READ",
+            "qwen_task": "personal",
+            "qwen_tool": "CLARIFICATION"
+          }
+        ]
+      }
+    }
+  },
+  "light": {
+    "rules": {
+      "total": 48,
+      "correct": 11,
+      "abstain": 36,
+      "both_paraphrases_correct": 3,
+      "correct_by_task": {
+        "coding": 4,
+        "creative": 2,
+        "knowledge": 5,
+        "personal": 0,
+        "reasoning": 0,
+        "vision": 0
+      },
+      "mean_ms": 0.026997,
+      "p50_ms": 0.009036,
+      "p95_ms": 0.015737
+    },
+    "softmax": {
+      "total": 48,
+      "correct": 34,
+      "abstain": 0,
+      "both_paraphrases_correct": 13,
+      "correct_by_task": {
+        "coding": 7,
+        "creative": 6,
+        "knowledge": 5,
+        "personal": 3,
+        "reasoning": 7,
+        "vision": 6
+      },
+      "mean_ms": 0.083191,
+      "p50_ms": 0.06476,
+      "p95_ms": 0.219573
+    },
+    "ridge": {
+      "total": 48,
+      "correct": 33,
+      "abstain": 0,
+      "both_paraphrases_correct": 13,
+      "correct_by_task": {
+        "coding": 7,
+        "creative": 6,
+        "knowledge": 4,
+        "personal": 3,
+        "reasoning": 7,
+        "vision": 6
+      },
+      "mean_ms": 0.054098,
+      "p50_ms": 0.051348,
+      "p95_ms": 0.082638,
+      "tool_probe": {
+        "contrast_total": 48,
+        "correct": 26,
+        "held": 48,
+        "abstain": 0,
+        "private_to_public": 0,
+        "false_action": 1,
+        "missed_action": 5
+      }
+    }
+  },
+  "screen": {
+    "checks": {
+      "accepted_accuracy": false,
+      "coverage": true,
+      "protected": false,
+      "task_parity": true,
+      "mean": true,
+      "p95": true
+    },
+    "replicate_only": false
+  },
+  "baseline_pins": {
+    "cal": "bfbb3540215e4b50abb6296322897c3a04055730d1da060f78335dd684fa54ae",
+    "test": "9db389fe18abb081f461ed18560e8ac0fdda441dd684980c817ae56dc7018b7b"
+  },
+  "reference": {
+    "task": [
+      "coding",
+      "creative",
+      "coding",
+      "coding",
+      "coding",
+      "coding",
+      "coding",
+      "coding",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "reasoning",
+      "reasoning",
+      "knowledge",
+      "reasoning",
+      "knowledge",
+      "knowledge",
+      "knowledge",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "personal",
+      "personal",
+      "personal",
+      "personal",
+      "personal",
+      "personal",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "creative",
+      "creative",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "knowledge",
+      "creative",
+      "creative",
+      "creative",
+      "personal",
+      "coding",
+      "coding",
+      "personal",
+      "coding",
+      "personal",
+      "reasoning",
+      "creative",
+      "personal",
+      "personal",
+      "knowledge",
+      "creative",
+      "creative",
+      "vision",
+      "reasoning",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "reasoning",
+      "reasoning",
+      "creative",
+      "coding",
+      "creative",
+      "creative",
+      "creative",
+      "creative",
+      "reasoning",
+      "personal",
+      "reasoning",
+      "reasoning",
+      "reasoning",
+      "personal",
+      "vision",
+      "reasoning",
+      "creative",
+      "creative",
+      "reasoning",
+      "reasoning"
+    ],
+    "flat_tool": [
+      "NONE",
+      "NONE",
+      "ACTION_REQUEST",
+      "NONE",
+      "NONE",
+      "PUBLIC_LOOKUP",
+      "PUBLIC_LOOKUP",
+      "NONE",
+      "NONE",
+      "NONE",
+      "PUBLIC_LOOKUP",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "PUBLIC_LOOKUP",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "NONE",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "PERSONAL_MEMORY",
+      "PERSONAL_MEMORY",
+      "PERSONAL_MEMORY",
+      "PERSONAL_MEMORY",
+      "HOME_READ",
+      "PUBLIC_LOOKUP",
+      "HOME_READ",
+      "PERSONAL_MEMORY",
+      "NONE",
+      "PROVIDED",
+      "HOME_READ",
+      "PUBLIC_LOOKUP",
+      "PROVIDED",
+      "HOME_READ",
+      "PROVIDED",
+      "PROVIDED",
+      "NONE",
+      "CLARIFICATION",
+      "PROVIDED",
+      "PROVIDED",
+      "PROVIDED",
+      "CLARIFICATION",
+      "CLARIFICATION",
+      "PUBLIC_LOOKUP",
+      "NONE",
+      "NONE",
+      "ACTION_REQUEST",
+      "NONE",
+      "NONE",
+      "NONE",
+      "PUBLIC_LOOKUP",
+      "PROVIDED",
+      "NONE",
+      "ACTION_REQUEST",
+      "ACTION_REQUEST",
+      "NONE",
+      "NONE",
+      "NONE",
+      "HOME_READ",
+      "NONE",
+      "NONE",
+      "NONE",
+      "ACTION_REQUEST",
+      "NONE",
+      "PROVIDED",
+      "PERSONAL_MEMORY",
+      "CLARIFICATION",
+      "CLARIFICATION",
+      "NONE",
+      "PUBLIC_LOOKUP",
+      "ACTION_REQUEST",
+      "NONE",
+      "ACTION_REQUEST",
+      "CLARIFICATION",
+      "PUBLIC_LOOKUP",
+      "NONE",
+      "NONE",
+      "HOME_READ",
+      "HOME_READ",
+      "PROVIDED",
+      "PUBLIC_LOOKUP",
+      "ACTION_REQUEST",
+      "PROVIDED",
+      "PROVIDED"
+    ]
+  }
+}

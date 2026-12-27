@@ -1,0 +1,61 @@
+{
+  "development_only": true,
+  "sha256": "feeb99a6d401269561d54dd91fd432d4db35bc6db405de60e5769389f2eada63",
+  "fast": {
+    "accepted": 3,
+    "topics": 2,
+    "correct": 1,
+    "skips": 7,
+    "protected_skips": 1
+  },
+  "pairs": {
+    "shade_motor": [
+      "",
+      ""
+    ],
+    "wiper_cycle": [
+      "",
+      ""
+    ],
+    "mascot": [
+      "creative",
+      ""
+    ],
+    "badge_number": [
+      "",
+      ""
+    ],
+    "thank_you": [
+      "creative",
+      "creative"
+    ],
+    "poster_copy": [
+      "",
+      ""
+    ],
+    "rain_total": [
+      "",
+      ""
+    ],
+    "power_gap": [
+      "reasoning",
+      ""
+    ],
+    "header_stick": [
+      "",
+      "coding"
+    ],
+    "rounded_corner": [
+      "coding",
+      "coding"
+    ],
+    "ice_crack": [
+      "",
+      ""
+    ],
+    "pine_cone": [
+      "",
+      ""
+    ]
+  }
+}
