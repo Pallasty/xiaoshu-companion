@@ -1,0 +1,51 @@
+{
+  "benchmark": "xdm-r4c3evidence",
+  "offline_only": true,
+  "pins": {
+    "benchmarks/xdm_r4c3dag/PROTOCOL.md": "f8938ad93ace806a4ad38b2ea0447daf0ff24a722a1bfe38d4cfffc7d6a56960",
+    "scripts/xdm_r4c3dag.py": "ba587cd2d1cc77d4490ab562100374f32227e0cea5313c2ed3018e928a898e89",
+    "scripts/xdm_r4c3c.py": "9fed8a057223fbc1bf460e090d6beed838c7e852eb8c8c4646a33209c1268864",
+    "server/session_kernel.py": "3da57aaedc95ad85765840b0639722ed236b97019817ef1d9a67d87ca2230df1",
+    "scripts/benchmark_xdm_r4c3dag.py": "6487c28d0f2caf5e65d4a45426644e2b9d5a0cf5cb8678ba1663ac3b239cfb00",
+    "benchmarks/xdm_r4c3evidence/PROTOCOL.md": "7ad77492069315551b028bf30fc157d6fd2fb1b35f642c61c390154aa04735a7"
+  },
+  "timelines": 440,
+  "cases": {
+    "numeric": 40,
+    "review": 150,
+    "late_finish": 100,
+    "late_answer": 20,
+    "accept:revoked": 10,
+    "finish:revoked": 10,
+    "accept:member": 10,
+    "finish:member": 10,
+    "accept:scope": 10,
+    "finish:scope": 10,
+    "accept:revision": 10,
+    "finish:revision": 10,
+    "accept:target": 10,
+    "finish:target": 10,
+    "accept:occupied": 5,
+    "finish:occupied": 5,
+    "accept:resample": 5,
+    "finish:resample": 5,
+    "accept:missing": 5,
+    "finish:missing": 5
+  },
+  "terminals": {
+    "value": 10,
+    "input_age": 80,
+    "advice_input": 10,
+    "host_review": 150,
+    "form_age": 60,
+    "stale_turn": 60,
+    "plan_changed": 40,
+    "occupied": 10,
+    "evidence_changed": 10,
+    "input_count": 10
+  },
+  "grants": 0,
+  "partial_rejections": 0,
+  "failures": [],
+  "contract_pass": true
+}
