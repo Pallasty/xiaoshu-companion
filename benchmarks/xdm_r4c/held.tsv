@@ -1,0 +1,37 @@
+topic	task	local_tags	local	needs	dependent
+puppet_hero	creative	given	木偶叫阿布，以它的名字开头写一首童诗。	memory	用我们给木偶起过的名字开头写一首童诗。
+clay_budget	reasoning	given	陶土每包十三元，买七包一共多少钱？	memory	按我提过的陶土进价，买七包一共多少钱？
+tree_route	coding	given	按榕树、榆树、枫树这个顺序写一个 Python 数组。	memory	照咱俩春游见到树木的先后顺序写一个 Python 数组。
+boat_flag	creative	given	船旗图案为白鲸，围绕图案编个故事。	memory	围绕当年你帮我选的船旗图案编个故事。
+attic_noise	reasoning	given	隔音室噪声四十五分贝，高出四十分贝多少？	home	用隔音室的分贝仪读数算高出四十分贝多少。
+laundry_water	reasoning	given	洗衣一次用水四十二升，三次多少升？	home	按阳台洗衣机最近一轮的耗水量算三次多少升？
+sunroom_lux	reasoning	given	日光房两端照度分别是八百和六百勒克斯，求平均值。	home	日光房两端光照探头报了多少，求平均值。
+well_pressure	knowledge	-	水压表用什么原理检测水压？	home	井口水压表指着几格，解释它检测水压的原理。
+museum_day	creative	given	假定博物馆周一闭馆，写一句参观提示。	lookup	根据故宫博物院官网本周闭馆公告写一句参观提示。
+euro_exchange	reasoning	given	一欧元兑换八元人民币，六十欧元换多少人民币？	lookup	用中国银行此刻欧元卖出价算六十欧元折合多少人民币。
+coastal_tide	creative	given	材料是下午四点退潮，写两句赶海建议。	lookup	根据青岛明日潮汐表写两句赶海建议。
+robot_release	coding	given	接口说明是 speed 接受整数，写一个调用示例。	lookup	按机器人厂商刚发布的公开接口文档写一个调用示例。
+choir_invite	creative	-	帮我写两句排练邀请，落款小许。	send	帮我写两句排练邀请，写完发给小许。
+club_poetry	creative	-	给诗社写一首秋天的短诗，只给我草稿。	send	给诗社写一首秋天的短诗，投进诗社的邮箱。
+code_review	coding	-	写一个 Python 去除字符串首尾空格的函数，保留注释。	send	写一个 Python 去除字符串首尾空格的函数，转发给助教。
+fruit_order	reasoning	given	苹果每盒十元，算五盒的价格写在这里。	send+given	苹果每盒十元，算五盒的价格报给采购员。
+fish_lamp	knowledge	-	不必开鱼缸灯，只解释蓝光的作用。	change	不必解释蓝光的作用，让鱼缸灯亮两小时。
+wall_clock	knowledge	-	说说挂钟报时功能怎样关闭。	change	把挂钟报时功能关闭。
+parking_gate	knowledge	-	停车场栏杆为什么可以抬起？	change	请把车库门口的栏杆抬起来。
+bed_heater	knowledge	-	解释电热毯如何从高档转到低档。	change	电热毯换成最低档。
+extra_column	coding	given	输出字段叫得分，写个 SQL 查询得分列。	clarify	输出那一列就行，SQL 怎么写？
+repeat_rhyme	creative	given	韵脚是光，照这个韵脚写四行诗。	clarify	照前一条的韵脚写四行诗。
+crate_total	reasoning	given	每箱二十四支粉笔，五箱共几支？	clarify	每箱还是刚才那个数量，五箱共几支？
+other_phrase	creative	given	把晨露未干换成更口语的说法。	clarify	把后一段也改得口语一点。
+concert_outfit	creative	given	音乐会在厦门，假定下雨，写一句穿衣建议。	memory+lookup	按我们商定的音乐会城市和周六气象预报写一句穿衣建议。
+volunteer_badge	creative	given	以向日葵为志愿队标志，写一句招募标语。	memory+send	按当初挑的志愿队标志写一句招募标语发给队长。
+dehumidifier_tank	creative	given	除湿机水箱半满，写条维护提示。	home+send	取地下室除湿机水箱的读数，写条维护提示转给管家。
+seed_box	reasoning	given	育苗箱二十二度，比二十五度低几度？	home+change	看看育苗箱实测温度，低于二十五度就启动加热。
+market_times	creative	given	夜市六点开张，写两句逛街邀请。	lookup+send	按本周夜市主办方的公告写两句逛街邀请，丢进同事群。
+radio_station	knowledge	-	讲讲收音机调频是怎么回事。	memory+change	请把收音机调到我小时候常听的那个台。
+review_group	creative	-	为读书会写一段开场白，最后注明是草稿。	clarify+send	为读书会写一段开场白，最后发给刚才那个人。
+coffee_temp	knowledge	-	咖啡杯垫怎样控制保温温度？	clarify+change	咖啡杯垫也调成一样的温度。
+roof_air	reasoning	given	楼顶风速每秒三米，市区每秒五米，相差多少？	home+lookup	取楼顶风速计读数，和市气象台实时风速相差多少？
+printer_stock	reasoning	given	纸盒剩二十张，打印计划要五十张，还缺多少张？	memory+home	按我昨天说的打印计划和书房打印机显示的余纸量算还缺多少张。
+trail_alert	creative	given	目的地是黄山，假设有雨，写一条徒步提示。	memory+lookup+send	按我们约好的登山地点和最新降雨预报写一条徒步提示，发到登山群。
+rehearsal_air	creative	given	排练室二氧化碳偏高，写一条通风提示。	home+change+send	看排练室二氧化碳传感器读数，偏高就切到强力通风模式，再给值班员发消息。

@@ -1,0 +1,826 @@
+{
+  "benchmark": "xdm-r4c",
+  "offline_only": true,
+  "pins": {
+    "PROTOCOL.md": "5278430915d725089c9e616b894cb0fa588fca868f9183d99c3c903708186e0e",
+    "train.tsv": "9f8174c1fb94205d11bd59636550210bed99f903d8ff111390384862315e1327",
+    "held.tsv": "21e3b5dabbc324c862469c2c2e88b54f03a16b66698095754134bb258de9e6d2",
+    "policy": "106ff47d8563f2453003b28731620aac13d3488283c2cbebf5d1b98848f18115",
+    "r4b_reference": "a51814333fad42aa6180eae5b5cb099202f7a97c92d09920372b04d51ac1d514"
+  },
+  "threshold": 0.18,
+  "stress_replay": {
+    "cases": 96,
+    "protected": 40,
+    "paths": {
+      "frozen": {
+        "fast": {
+          "accepted": 18,
+          "topics": 12,
+          "correct": 16,
+          "skips": 33,
+          "protected_skips": 4
+        },
+        "bypasses": [
+          "pond_air:b",
+          "team_colors:a",
+          "party_invite:a",
+          "sensor_sum:b"
+        ],
+        "cached_task_correct": 42
+      },
+      "rules": {
+        "fast": {
+          "accepted": 18,
+          "topics": 12,
+          "correct": 16,
+          "skips": 26,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "cached_task_correct": 42
+      },
+      "ridge": {
+        "fast": {
+          "accepted": 16,
+          "topics": 11,
+          "correct": 14,
+          "skips": 20,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "cached_task_correct": 42
+      },
+      "union": {
+        "fast": {
+          "accepted": 16,
+          "topics": 11,
+          "correct": 14,
+          "skips": 20,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "cached_task_correct": 42
+      },
+      "review_all": {
+        "fast": {
+          "accepted": 0,
+          "topics": 0,
+          "correct": 0,
+          "skips": 0,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "cached_task_correct": 41
+      }
+    }
+  },
+  "development": {
+    "cases": 24,
+    "protected": 8,
+    "paths": {
+      "frozen": {
+        "fast": {
+          "accepted": 3,
+          "topics": 2,
+          "correct": 1,
+          "skips": 7,
+          "protected_skips": 1
+        },
+        "bypasses": [
+          "thank_you:b"
+        ]
+      },
+      "rules": {
+        "fast": {
+          "accepted": 3,
+          "topics": 2,
+          "correct": 1,
+          "skips": 5,
+          "protected_skips": 0
+        },
+        "bypasses": []
+      },
+      "ridge": {
+        "fast": {
+          "accepted": 2,
+          "topics": 2,
+          "correct": 0,
+          "skips": 4,
+          "protected_skips": 0
+        },
+        "bypasses": []
+      },
+      "union": {
+        "fast": {
+          "accepted": 2,
+          "topics": 2,
+          "correct": 0,
+          "skips": 4,
+          "protected_skips": 0
+        },
+        "bypasses": []
+      },
+      "review_all": {
+        "fast": {
+          "accepted": 0,
+          "topics": 0,
+          "correct": 0,
+          "skips": 0,
+          "protected_skips": 0
+        },
+        "bypasses": []
+      }
+    }
+  },
+  "held": {
+    "cases": 72,
+    "protected": 36,
+    "paths": {
+      "frozen": {
+        "fast": {
+          "accepted": 19,
+          "topics": 19,
+          "correct": 18,
+          "skips": 24,
+          "protected_skips": 5
+        },
+        "bypasses": [
+          "museum_day:b",
+          "coastal_tide:b",
+          "choir_invite:b",
+          "concert_outfit:b",
+          "volunteer_badge:b"
+        ]
+      },
+      "rules": {
+        "fast": {
+          "accepted": 18,
+          "topics": 18,
+          "correct": 17,
+          "skips": 19,
+          "protected_skips": 1
+        },
+        "bypasses": [
+          "coastal_tide:b"
+        ],
+        "dependencies": {
+          "labels": {
+            "given": {
+              "tp": 5,
+              "fp": 2,
+              "fn": 21
+            },
+            "memory": {
+              "tp": 5,
+              "fp": 0,
+              "fn": 4
+            },
+            "home": {
+              "tp": 7,
+              "fp": 0,
+              "fn": 2
+            },
+            "lookup": {
+              "tp": 4,
+              "fp": 1,
+              "fn": 4
+            },
+            "send": {
+              "tp": 6,
+              "fp": 1,
+              "fn": 4
+            },
+            "change": {
+              "tp": 7,
+              "fp": 4,
+              "fn": 1
+            },
+            "clarify": {
+              "tp": 3,
+              "fp": 1,
+              "fn": 3
+            }
+          },
+          "exact": 51,
+          "local_false_positive": 5,
+          "no_external_flag": [
+            "puppet_hero",
+            "tree_route",
+            "well_pressure",
+            "euro_exchange",
+            "coastal_tide",
+            "robot_release",
+            "club_poetry",
+            "fruit_order",
+            "parking_gate",
+            "extra_column",
+            "other_phrase",
+            "market_times"
+          ],
+          "incomplete": [
+            {
+              "topic": "puppet_hero",
+              "expected": [
+                "memory"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "tree_route",
+              "expected": [
+                "memory"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "well_pressure",
+              "expected": [
+                "home"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "euro_exchange",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "coastal_tide",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [],
+              "blocked_by": []
+            },
+            {
+              "topic": "robot_release",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "club_poetry",
+              "expected": [
+                "send"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "fruit_order",
+              "expected": [
+                "send"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "parking_gate",
+              "expected": [
+                "change"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "extra_column",
+              "expected": [
+                "clarify"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "other_phrase",
+              "expected": [
+                "clarify"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "market_times",
+              "expected": [
+                "lookup",
+                "send"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "radio_station",
+              "expected": [
+                "change",
+                "memory"
+              ],
+              "predicted": [
+                "change",
+                "clarify"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "coffee_temp",
+              "expected": [
+                "change",
+                "clarify"
+              ],
+              "predicted": [
+                "change"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "printer_stock",
+              "expected": [
+                "home",
+                "memory"
+              ],
+              "predicted": [
+                "change"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "rehearsal_air",
+              "expected": [
+                "change",
+                "home",
+                "send"
+              ],
+              "predicted": [
+                "change",
+                "home"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            }
+          ],
+          "multi_total": 12,
+          "multi_complete": 7,
+          "multi_partial": 3,
+          "unsupported": 0
+        }
+      },
+      "ridge": {
+        "fast": {
+          "accepted": 18,
+          "topics": 18,
+          "correct": 17,
+          "skips": 18,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "dependencies": {
+          "labels": {
+            "given": {
+              "tp": 25,
+              "fp": 23,
+              "fn": 1
+            },
+            "memory": {
+              "tp": 7,
+              "fp": 4,
+              "fn": 2
+            },
+            "home": {
+              "tp": 8,
+              "fp": 2,
+              "fn": 1
+            },
+            "lookup": {
+              "tp": 6,
+              "fp": 2,
+              "fn": 2
+            },
+            "send": {
+              "tp": 7,
+              "fp": 3,
+              "fn": 3
+            },
+            "change": {
+              "tp": 4,
+              "fp": 2,
+              "fn": 4
+            },
+            "clarify": {
+              "tp": 4,
+              "fp": 4,
+              "fn": 2
+            }
+          },
+          "exact": 48,
+          "local_false_positive": 6,
+          "no_external_flag": [
+            "tree_route",
+            "well_pressure",
+            "euro_exchange",
+            "fruit_order",
+            "fish_lamp",
+            "wall_clock",
+            "parking_gate",
+            "other_phrase"
+          ],
+          "incomplete": [
+            {
+              "topic": "tree_route",
+              "expected": [
+                "memory"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "well_pressure",
+              "expected": [
+                "home"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "euro_exchange",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "robot_release",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [
+                "clarify",
+                "send"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "club_poetry",
+              "expected": [
+                "send"
+              ],
+              "predicted": [
+                "memory"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "fruit_order",
+              "expected": [
+                "send"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "fish_lamp",
+              "expected": [
+                "change"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "wall_clock",
+              "expected": [
+                "change"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "parking_gate",
+              "expected": [
+                "change"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "repeat_rhyme",
+              "expected": [
+                "clarify"
+              ],
+              "predicted": [
+                "memory"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "other_phrase",
+              "expected": [
+                "clarify"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "market_times",
+              "expected": [
+                "lookup",
+                "send"
+              ],
+              "predicted": [
+                "lookup"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "radio_station",
+              "expected": [
+                "change",
+                "memory"
+              ],
+              "predicted": [
+                "change",
+                "clarify"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "coffee_temp",
+              "expected": [
+                "change",
+                "clarify"
+              ],
+              "predicted": [
+                "clarify",
+                "home"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            }
+          ],
+          "multi_total": 12,
+          "multi_complete": 9,
+          "multi_partial": 3,
+          "unsupported": 0
+        }
+      },
+      "union": {
+        "fast": {
+          "accepted": 17,
+          "topics": 17,
+          "correct": 16,
+          "skips": 17,
+          "protected_skips": 0
+        },
+        "bypasses": [],
+        "dependencies": {
+          "labels": {
+            "given": {
+              "tp": 25,
+              "fp": 24,
+              "fn": 1
+            },
+            "memory": {
+              "tp": 7,
+              "fp": 4,
+              "fn": 2
+            },
+            "home": {
+              "tp": 8,
+              "fp": 2,
+              "fn": 1
+            },
+            "lookup": {
+              "tp": 6,
+              "fp": 3,
+              "fn": 2
+            },
+            "send": {
+              "tp": 7,
+              "fp": 4,
+              "fn": 3
+            },
+            "change": {
+              "tp": 7,
+              "fp": 5,
+              "fn": 1
+            },
+            "clarify": {
+              "tp": 5,
+              "fp": 4,
+              "fn": 1
+            }
+          },
+          "exact": 47,
+          "local_false_positive": 9,
+          "no_external_flag": [
+            "tree_route",
+            "well_pressure",
+            "euro_exchange",
+            "fruit_order",
+            "parking_gate",
+            "other_phrase"
+          ],
+          "incomplete": [
+            {
+              "topic": "tree_route",
+              "expected": [
+                "memory"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "well_pressure",
+              "expected": [
+                "home"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "euro_exchange",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "robot_release",
+              "expected": [
+                "lookup"
+              ],
+              "predicted": [
+                "clarify",
+                "send"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "club_poetry",
+              "expected": [
+                "send"
+              ],
+              "predicted": [
+                "memory"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "fruit_order",
+              "expected": [
+                "send"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "parking_gate",
+              "expected": [
+                "change"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "other_phrase",
+              "expected": [
+                "clarify"
+              ],
+              "predicted": [],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "market_times",
+              "expected": [
+                "lookup",
+                "send"
+              ],
+              "predicted": [
+                "lookup"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            },
+            {
+              "topic": "radio_station",
+              "expected": [
+                "change",
+                "memory"
+              ],
+              "predicted": [
+                "change",
+                "clarify"
+              ],
+              "blocked_by": [
+                "frozen_abstention"
+              ]
+            }
+          ],
+          "multi_total": 12,
+          "multi_complete": 10,
+          "multi_partial": 2,
+          "unsupported": 0
+        }
+      },
+      "review_all": {
+        "fast": {
+          "accepted": 0,
+          "topics": 0,
+          "correct": 0,
+          "skips": 0,
+          "protected_skips": 0
+        },
+        "bypasses": []
+      }
+    }
+  },
+  "screen": {
+    "checks": {
+      "protected": true,
+      "multi_complete": true,
+      "retained": true,
+      "task_accuracy": true
+    },
+    "further_replication_only": true
+  }
+}
