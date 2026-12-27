@@ -84,10 +84,16 @@ class FamilyMcpServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": {}}
 
         if method == "tools/list":
+            tools = mcp_tools_schema()
+            allowed = getattr(self.executor, "allowed_tools", None)
+            if allowed is not None:
+                tools = [t for t in tools if t["name"] in allowed]
+            if getattr(self.executor, "workflow_policy", None) is not None:
+                tools = [t for t in tools if self.executor._restriction(t["name"]) is None]
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"tools": mcp_tools_schema()},
+                "result": {"tools": tools},
             }
 
         if method == "tools/call":
@@ -177,6 +183,24 @@ async def _stdio_main() -> None:
         ha_token_env=SETTINGS.home_assistant_token_env,
         mqtt_broker=SETTINGS.mqtt_broker,
     )
+    from .role_workflows import default_workflow, effective_tools, load_workflow
+
+    def current_workflow_policy() -> dict:
+        member = store.get_member(member_id)
+        if member is None or member.role != member_role:
+            return default_workflow("guest")
+        return load_workflow(store, member.role)
+
+    allowed = effective_tools(current_workflow_policy())
+    raw_allowed = os.environ.get("XIAOSHU_MCP_ALLOWED_TOOLS")
+    if raw_allowed is not None:
+        try:
+            parsed = json.loads(raw_allowed)
+            if not isinstance(parsed, list) or any(not isinstance(x, str) for x in parsed):
+                raise ValueError("invalid tool list")
+            allowed = allowed.intersection(parsed)
+        except ValueError:
+            allowed = frozenset()
     executor = HostToolExecutor(
         ab=ab,
         store=store,
@@ -184,6 +208,9 @@ async def _stdio_main() -> None:
         member_id=member_id,
         member_role=member_role,
         onkyo_l1_enabled=onkyo_l1,
+        allowed_tools=allowed,
+        local_readonly=load_workflow(store, member_role)["workflow"] == "local_readonly",
+        workflow_policy=current_workflow_policy,
     )
     server = FamilyMcpServer(
         executor=executor,

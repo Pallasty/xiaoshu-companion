@@ -530,6 +530,15 @@ CLOUD_AGENT_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+ASSISTANT_STATUS_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "assistant_status",
+        "description": "只读查询小舒自身的本地模型、记忆服务和家庭日常模式运行状态。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
 PARENT_NODE_TASKS_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -594,6 +603,35 @@ CN_WEB_VIDEO_SEARCH_TOOL: dict[str, Any] = {
 }
 
 
+_HOME_STATUS_PRIVATE_KEYS = frozenset({
+    "host", "hostname", "port", "mac", "mac_address", "broker", "endpoint", "url",
+    "base_url", "ip", "ip_address", "address", "token", "access_token", "password",
+    "secret", "authorization", "api_key", "credentials", "recent_audit", "audit_log",
+    "bound_member_id", "session_id",
+})
+_HOME_STATUS_PRIVATE_TEXT = re.compile(
+    r"(?:https?|mqtts?|wss?)://[^\s，。；、）)]+"
+    r"|(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+    r"|(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]+)?(?![0-9])"
+    r"|(?i:bearer)\s+[^\s,;]+",
+)
+
+
+def _redact_home_status(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: _redact_home_status(v)
+            for k, v in value.items()
+            if str(k).lower() not in _HOME_STATUS_PRIVATE_KEYS
+            and not str(k).lower().endswith(("_token", "_password", "_secret"))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_home_status(v) for v in value]
+    if isinstance(value, str):
+        return _HOME_STATUS_PRIVATE_TEXT.sub("[已隐藏]", value)
+    return value
+
+
 class HostToolExecutor:
     """Executes whitelisted cloud-agent tools locally under member & safety constraints."""
 
@@ -613,7 +651,17 @@ class HostToolExecutor:
         ai_prefs: dict[str, Any] | None = None,
         turn: TurnScope | None = None,
         owns_turn: Callable[[TurnScope], bool] | None = None,
+        allowed_tools: frozenset[str] | None = None,
+        local_readonly: bool = False,
+        terminals_provider: Callable[[], list[dict[str, Any]]] | None = None,
+        assistant_status_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        workflow_policy: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self.workflow_policy = workflow_policy
+        self.allowed_tools = allowed_tools
+        self.local_readonly = local_readonly
+        self.terminals_provider = terminals_provider
+        self.assistant_status_provider = assistant_status_provider
         self.turn = turn
         self._owns_turn = owns_turn
         self.ab = ab
@@ -640,7 +688,46 @@ class HostToolExecutor:
                 tools.append(PARENT_FS_READ_TOOL)
             if self.agent_policy.get("write_paths"):
                 tools.append(PARENT_FS_WRITE_TOOL)
+        if self.assistant_status_provider is not None:
+            tools.append(ASSISTANT_STATUS_TOOL)
+        tools = [t for t in tools if self._restriction(t["function"]["name"]) is None]
+        if self.local_readonly or (self.workflow_policy is not None
+                                  and self.workflow_policy()["workflow"] == "local_readonly"):
+            restricted = []
+            for t in tools:
+                if t["function"]["name"] == "story_bookmark":
+                    t = {
+                        "type": "function",
+                        "function": {
+                            "name": "story_bookmark",
+                            "description": "只读获取当前成员的故事书签。",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {"action": {"type": "string", "enum": ["get"]}},
+                                "required": ["action"],
+                            },
+                        },
+                    }
+                restricted.append(t)
+            tools = restricted
         return tools
+
+    def _restriction(self, name: str, args: dict[str, Any] | None = None) -> str | None:
+        from .role_workflows import LOCAL_READ_TOOLS, effective_tools
+        if self.allowed_tools is not None and name not in self.allowed_tools:
+            return "当前角色工作流未开放此工具。"
+        readonly = self.local_readonly
+        if self.workflow_policy is not None:
+            current = self.workflow_policy()
+            if name not in effective_tools(current):
+                return "当前角色工作流未开放此工具。"
+            readonly = readonly or current["workflow"] == "local_readonly"
+        if readonly:
+            if name not in LOCAL_READ_TOOLS:
+                return "本轮仅允许本地只读查询。"
+            if name == "story_bookmark" and args is not None and args.get("action") != "get":
+                return "本轮只能读取故事书签。"
+        return None
 
     def require_current_turn(self) -> None:
         """Do not let an expired request trigger more tool rounds or fallbacks."""
@@ -689,8 +776,16 @@ class HostToolExecutor:
                 args = {}
 
         args_summary = json.dumps(args, ensure_ascii=False)[:240]
+        restriction = self._restriction(name, args)
 
-        if name == "ab_memory_search":
+        if restriction:
+            result, status = {"ok": False, "error": restriction}, "rejected"
+        elif name == "assistant_status":
+            if self.assistant_status_provider is None:
+                result, status = {"ok": False, "error": "助手状态查询不可用"}, "error"
+            else:
+                result, status = await self.assistant_status_provider(), "ok"
+        elif name == "ab_memory_search":
             result, status = await self._tool_ab_memory_search(args)
         elif name == "github_read":
             result, status = await self._tool_github_read(args)
@@ -822,7 +917,16 @@ class HostToolExecutor:
         if self.home_gateway is None:
             return {"ok": False, "error": "家庭网关未初始化"}, "error"
         status = await self.home_gateway.list_devices_l0(onkyo_l1_enabled=self.onkyo_l1_enabled)
-        return {"ok": True, "tier": "L0", "devices": status}, "ok"
+        if not isinstance(status, dict):
+            return {"ok": False, "error": "家庭网关返回的数据格式无效，暂时无法确认设备状态。"}, "error"
+        result: dict[str, Any] = {"ok": True, "tier": "L0", "devices": status}
+        if self.local_readonly or (self.workflow_policy is not None
+                                  and self.workflow_policy()["workflow"] == "local_readonly"):
+            # Daily inventory excludes control audit history and network connection details.
+            result["devices"] = _redact_home_status(status)
+        if self.terminals_provider is not None:
+            result["terminals"] = self.terminals_provider()
+        return result, "ok"
 
     async def _tool_weather_forecast(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         from .weather import fetch_weather_forecast

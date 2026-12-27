@@ -567,6 +567,59 @@
               </div>
               <div id="experienceStudioRoot"></div>
             </div>
+            <div class="advanced-section" id="roleWorkflowSection">
+              <div class="ai-prefs-header">
+                <strong>按角色配置 Agent 与工作流</strong>
+                <span class="meta-line">单独保存过后端的成员继续使用自己的后端；角色工作流限制该角色可用的工具。</span>
+              </div>
+              <div class="cli-params-grid">
+                <label class="cli-param-field">
+                  <span>角色</span>
+                  <select id="roleWorkflowRole">
+                    <option value="parent">家长</option>
+                    <option value="child">儿童</option>
+                    <option value="guest">访客</option>
+                  </select>
+                </label>
+                <label class="cli-param-field">
+                  <span>工作流</span>
+                  <select id="roleWorkflowType"></select>
+                </label>
+                <label class="cli-param-field">
+                  <span>角色默认 Agent</span>
+                  <select id="roleWorkflowBackend">
+                    <option value="inherit">沿用系统默认路由</option>
+                    <option value="auto">跟随全局设置</option>
+                    <option value="local_qwen4">本地 Qwen4</option>
+                    <option value="codex_exec">Codex Exec Agent</option>
+                    <option value="cursor_cli">Cursor CLI Agent</option>
+                    <option value="freehand_cli">Freehand CLI（仅文本）</option>
+                    <option value="kilo_autofree">云端 Kilo Free</option>
+                    <option value="grok_http">云端 Grok</option>
+                  </select>
+                </label>
+              </div>
+              <p class="meta-line" id="roleWorkflowDescription"></p>
+              <div class="drawer-row" id="roleWorkflowTools" style="display:flex;flex-wrap:wrap;gap:8px 16px;"></div>
+              <label class="cli-param-field" style="display:block;margin-top:10px;">
+                <span>补充说明（可选，最多 500 字）</span>
+                <textarea id="roleWorkflowInstructions" maxlength="500" rows="2" style="width:100%;box-sizing:border-box;"></textarea>
+              </label>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+                <button type="button" class="mini-btn" id="roleWorkflowSave">保存角色工作流</button>
+                <button type="button" class="mini-btn" id="roleWorkflowReset">恢复默认</button>
+                <span class="meta-line" id="roleWorkflowStatus" role="status" aria-live="polite"></span>
+              </div>
+              <div style="margin-top:12px;">
+                <span class="meta-line" id="roleWorkflowTerminalStatus" role="status"></span>
+                <button type="button" class="mini-btn hidden" id="roleWorkflowTerminalReset">将当前浏览器改为个人终端</button>
+              </div>
+              <details style="margin-top:12px;">
+                <summary>最近的会话锁定记录</summary>
+                <button type="button" class="mini-btn" id="roleWorkflowRefreshEvents">刷新记录</button>
+                <ul id="roleWorkflowLockEvents" style="padding-left:20px;line-height:1.7;overflow-wrap:anywhere;"></ul>
+              </details>
+            </div>
             <div class="advanced-section advanced-member-scope-bar">
               <div class="ai-prefs-header">
                 <strong>🎯 按成员独立配置高级策略（每位家人互不影响）</strong>
@@ -584,6 +637,7 @@
                 <label class="cli-param-field">
                   <span>专属深脑推理后端 <em class="param-desc">（儿童/非管理员后端锁定无法走桌面 CLI）</em></span>
                   <select id="advMemberBackendSelect">
+                    <option value="inherit">跟随角色默认设置</option>
                     <option value="auto">跟随全局设置</option>
                     <option value="local_qwen4">本地 Qwen4-35B（MI50 离线零费用）</option>
                     <option value="kilo_autofree">云端 Kilo Free（轻快云端）</option>
@@ -922,6 +976,7 @@
   </div>
 
   <script src="/static/experience-ui.js"></script>
+  <script src="/static/role-workflows.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -170,7 +170,7 @@ def test_deep_turn_commit_boundaries(monkeypatch: pytest.MonkeyPatch, revoke_at:
     ws.send_json = send
     monkeypatch.setattr(runtime.controls, "family_daily_mode", True)
     monkeypatch.setattr(runtime.controls, "onkyo_l1_enabled", False)
-    monkeypatch.setattr(runtime.store, "get_member", Mock(return_value=None))
+    monkeypatch.setattr(runtime.store, "get_member", Mock(return_value=MemberProfile("child", "child", "child", "", "")))
     monkeypatch.setattr(runtime.store, "record_routing_log", Mock(return_value=1))
     monkeypatch.setattr(runtime.store, "create_proposal", proposal)
     monkeypatch.setattr(runtime.router, "slow_reason", model)

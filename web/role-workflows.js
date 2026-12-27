@@ -1,0 +1,238 @@
+(() => {
+  "use strict";
+  const root = document.getElementById("roleWorkflowSection");
+  if (!root) return;
+  const $ = (id) => document.getElementById(id);
+  const roleSelect = $("roleWorkflowRole");
+  const workflowSelect = $("roleWorkflowType");
+  const backendSelect = $("roleWorkflowBackend");
+  const toolsBox = $("roleWorkflowTools");
+  const instructions = $("roleWorkflowInstructions");
+  const status = $("roleWorkflowStatus");
+  const description = $("roleWorkflowDescription");
+  const saveButton = $("roleWorkflowSave");
+  const resetButton = $("roleWorkflowReset");
+  const eventsBox = $("roleWorkflowLockEvents");
+  const terminalStatus = $("roleWorkflowTerminalStatus");
+  const terminalReset = $("roleWorkflowTerminalReset");
+  let data = null;
+  let request = null;
+  let generation = 0;
+  let busy = false;
+
+  const reasons = {
+    "voiceprint:audio_too_short": "语音过短，无法识别声纹",
+    "voiceprint:low_confidence": "声纹识别置信度低",
+    "voiceprint:ambiguous": "声纹识别存在歧义",
+    "voiceprint:unavailable": "声纹识别不可用",
+    "voiceprint:different_member": "识别到另一位成员",
+    "member_switch": "切换成员",
+    "websocket_disconnected": "连接断开",
+    "grant_expired": "解锁已过期",
+    "manual_lock": "手动结束个人对话",
+    "reauthenticate": "重新验证个人身份",
+    "member_role_changed": "成员角色已更改",
+    "member_deleted": "成员已删除",
+    "passcode_changed": "密码已更改",
+    "face_identity_conflict": "人脸与当前成员不一致",
+    "identity:conflict": "人脸与声纹不一致",
+    "identity:stale_or_unknown": "人脸识别结果已过期或无法确认",
+    "identity:group": "检测到多人",
+    "identity:unavailable": "身份识别不可用",
+    "public_terminal": "公共终端",
+    "advanced_lock:manual": "手动锁定高级配置",
+    "advanced_lock:websocket_disconnected": "连接断开，撤销高级解锁",
+    "advanced_lock:member_switch": "切换成员，撤销高级解锁",
+    "advanced_lock:identity_lock": "身份检查，撤销高级解锁",
+    "advanced_lock:non_admin_member": "当前成员不是管理员",
+    "advanced_lock:expired": "高级解锁已过期",
+    "advanced_lock:manual_or_unspecified": "撤销高级解锁",
+  };
+
+  function setBusy(value) {
+    busy = value;
+    root.querySelectorAll("select, input, textarea, button").forEach((el) => {
+      el.disabled = value || !data;
+    });
+    if (!value && data) applyRoleLimits();
+  }
+
+  function applyRoleLimits() {
+    const guest = roleSelect.value === "guest";
+    backendSelect.disabled = busy || guest;
+    const workflow = workflowSelect.value;
+    toolsBox.querySelectorAll("input").forEach((el) => {
+      const local = ["home_status", "assistant_status", "ab_memory_search", "story_bookmark"].includes(el.value);
+      el.disabled = busy || guest || workflow === "conversation" ||
+        (workflow === "local_readonly" && !local);
+    });
+    description.textContent = data?.workflows[workflow]?.description || "";
+  }
+
+  function render() {
+    if (!data) return;
+    const cfg = data.roles[roleSelect.value];
+    workflowSelect.replaceChildren();
+    cfg.available_workflows.forEach((key) => {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = data.workflows[key].label;
+      workflowSelect.appendChild(option);
+    });
+    workflowSelect.value = cfg.workflow;
+    backendSelect.value = cfg.backend;
+    instructions.value = cfg.instructions || "";
+    toolsBox.replaceChildren();
+    if (!cfg.available_tools.length) {
+      const empty = document.createElement("small");
+      empty.textContent = "访客不使用家庭工具。";
+      toolsBox.appendChild(empty);
+    }
+    cfg.available_tools.forEach((name) => {
+      const label = document.createElement("label");
+      label.className = "mode-check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = name;
+      input.checked = cfg.tools.includes(name);
+      label.append(input, document.createTextNode(" " + (data.tool_labels[name] || name)));
+      toolsBox.appendChild(label);
+    });
+    setBusy(busy);
+  }
+
+  async function loadEvents(gen) {
+    try {
+      const resp = await request("/api/parent/advanced/lock_events");
+      if (gen !== generation || !resp.ok) return;
+      const result = await resp.json();
+      if (gen !== generation) return;
+      eventsBox.replaceChildren();
+      const events = result.events || [];
+      if (!events.length) {
+        const li = document.createElement("li");
+        li.textContent = "本次服务启动后暂无锁定记录。";
+        eventsBox.appendChild(li);
+      }
+      events.slice(0, 20).forEach((event) => {
+        const li = document.createElement("li");
+        const time = new Date(event.ts * 1000).toLocaleTimeString();
+        const action = event.action === "restricted_turn" ? "保留解锁，仅限制本轮" : "已锁定";
+        li.textContent = `${time} · ${reasons[event.reason] || event.reason} · ${action}`;
+        eventsBox.appendChild(li);
+      });
+    } catch (_) {}
+  }
+
+  async function loadTerminal(gen, reset = false) {
+    if (!terminalStatus || !terminalReset || !request) return;
+    try {
+      const options = reset ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reset_shared: true }),
+      } : {};
+      const resp = await request("/api/parent/advanced/terminal_access", options);
+      const result = await resp.json();
+      if (gen !== generation) return;
+      if (!resp.ok) {
+        terminalStatus.textContent = resp.status === 403 ? "" : (result.error || "无法读取当前终端状态。");
+        terminalReset.classList.add("hidden");
+        return;
+      }
+      if (!result.connected) terminalStatus.textContent = "";
+      else if (result.personal) terminalStatus.textContent = "当前浏览器是个人终端：声纹不确定时保留解锁，并限制当轮操作。";
+      else terminalStatus.textContent = "当前浏览器按共享终端处理：声纹不确定时会锁定。";
+      terminalReset.classList.toggle("hidden", !result.can_reset);
+    } catch (_) {}
+  }
+
+  async function load(fetcher) {
+    if (fetcher) request = fetcher;
+    if (!request) return;
+    const gen = ++generation;
+    busy = false;
+    try {
+      const resp = await request("/api/parent/advanced/role_workflows");
+      if (gen !== generation) return;
+      if (!resp.ok) throw new Error("无法读取角色工作流，请重新解锁高级配置。");
+      const result = await resp.json();
+      if (gen !== generation) return;
+      data = result;
+      status.textContent = "";
+      render();
+      await loadEvents(gen);
+      await loadTerminal(gen);
+    } catch (err) {
+      if (gen === generation) status.textContent = err.message || "无法读取角色工作流。";
+    }
+  }
+
+  function clear() {
+    generation++;
+    data = null;
+    request = null;
+    busy = false;
+    instructions.value = "";
+    toolsBox.replaceChildren();
+    eventsBox.replaceChildren();
+    if (terminalStatus) terminalStatus.textContent = "";
+    if (terminalReset) terminalReset.classList.add("hidden");
+    status.textContent = "";
+    description.textContent = "";
+    setBusy(false);
+  }
+
+  async function save(reset = false) {
+    if (!data || !request || busy) return;
+    const gen = generation;
+    const role = roleSelect.value;
+    const body = reset ? { reset: true } : {
+      workflow: workflowSelect.value,
+      backend: backendSelect.value,
+      tools: Array.from(toolsBox.querySelectorAll("input:checked")).map((el) => el.value),
+      instructions: instructions.value,
+    };
+    setBusy(true);
+    status.textContent = "正在保存…";
+    try {
+      const resp = await request(`/api/parent/advanced/role_workflows/${encodeURIComponent(role)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await resp.json();
+      if (gen !== generation) return;
+      if (!resp.ok || !result.ok) {
+        throw new Error(resp.status === 403 ? "高级解锁已失效，请重新解锁。" : (result.error || "保存失败。"));
+      }
+      data = result;
+      status.textContent = reset ? "已恢复默认工作流。" : "已保存，从下一轮对话开始生效。";
+      window.dispatchEvent(new CustomEvent("xiaoshu-role-workflows-saved"));
+    } catch (err) {
+      if (gen === generation) status.textContent = err.message || "保存失败。";
+    } finally {
+      if (gen === generation) {
+        busy = false;
+        if (reset || status.textContent.startsWith("已保存") || status.textContent.startsWith("已恢复")) render();
+        else setBusy(false);
+      }
+    }
+  }
+
+  if (terminalReset) terminalReset.addEventListener("click", () => {
+    if (data && request) loadTerminal(generation, true);
+  });
+  roleSelect.addEventListener("change", () => {
+    status.textContent = "";
+    render();
+  });
+  workflowSelect.addEventListener("change", applyRoleLimits);
+  saveButton.addEventListener("click", () => save(false));
+  resetButton.addEventListener("click", () => save(true));
+  $("roleWorkflowRefreshEvents").addEventListener("click", () => {
+    if (request) loadEvents(generation);
+  });
+  setBusy(false);
+  window.xiaoshuRoleWorkflows = { load, clear };
+})();

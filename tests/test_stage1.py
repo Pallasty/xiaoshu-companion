@@ -698,8 +698,10 @@ def test_voiceprint_consent_gate_and_ws_fallback():
             assert any(e.get("type") == "speaker_uncertain" and e.get("reason") == "low_confidence" for e in evs2)
             assert not any(e.get("type") == "member_updated" for e in evs2)
 
-    # 4. Revoke voiceprints cleanly
-    r_del = client.delete("/api/household/voiceprints").json()
+    # 4. Identity lock revokes the old grant; reauthenticate to delete voiceprints.
+    denied = client.delete("/api/household/voiceprints")
+    assert denied.status_code == 403
+    r_del = client.delete("/api/household/voiceprints", headers=parent_headers()).json()
     assert r_del["ok"] is True and r_del["deleted"] == 1
     RUNTIME.controls.voiceprint_enabled = False
 

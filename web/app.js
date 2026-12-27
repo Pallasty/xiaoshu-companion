@@ -2701,7 +2701,8 @@
     }
   }
 
-  function lockAdvancedConfig(notifyServer = false) {
+  function lockAdvancedConfig(notifyServer = false, reason = "manual_or_unspecified") {
+    window.xiaoshuRoleWorkflows?.clear();
     skillSummary.textContent = "";
     if (pedagogySummary) pedagogySummary.textContent = "";
     skillCatalog.textContent = "";
@@ -2721,7 +2722,7 @@
       privateFetch("/api/parent/advanced/lock", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Advanced-Token": prevTok },
-        body: JSON.stringify({ advanced_token: prevTok }),
+        body: JSON.stringify({ advanced_token: prevTok, reason }),
       }).catch(() => {});
     }
   }
@@ -2744,7 +2745,12 @@
     }
     if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
     loadMemberAdvancedPolicies();
+    window.xiaoshuRoleWorkflows?.load(privateFetch);
   }
+
+  window.addEventListener("xiaoshu-role-workflows-saved", () => {
+    if (advancedUnlockToken) loadMemberAdvancedPolicies();
+  });
 
   function selectAdvTargetMember(memberId) {
     if (!memberId) return;
@@ -2806,7 +2812,9 @@
         }
       });
       const hasOpt = Array.from(advMemberBackendSelect.options).some((o) => o.value === p.cloud_backend && !o.disabled);
-      advMemberBackendSelect.value = hasOpt ? p.cloud_backend : (canDesktop ? "auto" : "local_qwen4");
+      advMemberBackendSelect.value = p.cloud_backend_override === false
+        ? "inherit"
+        : (hasOpt ? p.cloud_backend : (canDesktop ? "auto" : "local_qwen4"));
     }
     if (advMemberTtsSelect) {
       const hasTts = Array.from(advMemberTtsSelect.options).some((o) => o.value === p.tts_engine_mode);
@@ -2923,7 +2931,7 @@
       }
     }
     if (!isAdmin) {
-      lockAdvancedConfig(Boolean(advancedUnlockToken));
+      lockAdvancedConfig(Boolean(advancedUnlockToken), "non_admin_member");
       if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
     }
   }
@@ -3260,7 +3268,7 @@
     };
 
     ws.onclose = () => {
-      lockAdvancedConfig(true);
+      lockAdvancedConfig(true, "websocket_disconnected");
       clearPersonalAccess();
       connDot.className = "dot err";
       connText.textContent = "连接断开，重连中…";
@@ -3301,7 +3309,7 @@
           break;
         case "personal_access": {
           if (!msg.enabled) {
-            lockAdvancedConfig(true);
+            lockAdvancedConfig(true, msg.identity_lock ? "identity_lock" : "manual_or_unspecified");
             stopPlayback();
           }
           clearPersonalAccess();
@@ -3416,7 +3424,7 @@
           break;
         }
         case "member_updated": {
-          lockAdvancedConfig(true);
+          lockAdvancedConfig(true, "member_switch");
           stopPlayback();
           clearPersonalAccess();
           applyMembers(msg.members, msg.active_member);
@@ -3443,8 +3451,14 @@
           break;
         }
         case "speaker_uncertain": {
+          if (msg.retained_unlock) {
+            metaLine.textContent = "这一句未能确认说话人，本轮仅提供日常对话和本地只读查询；原有解锁已保留。";
+            break;
+          }
           if (memberPill) memberPill.classList.add("needs-confirm");
-          metaLine.textContent = "无法确认当前说话人，已切回公开模式。";
+          metaLine.textContent = familyDailyModeEnabled && ["parent", "child"].includes(getActiveMemberObj()?.role)
+            ? "无法确认当前说话人，已回到家庭日常模式。"
+            : "无法确认当前说话人，已切回公开模式。";
           break;
         }
         case "controls_updated": {
@@ -4378,7 +4392,7 @@
     memberSelect.addEventListener("change", () => {
       const nextId = memberSelect.value;
       if (!nextId) return;
-      lockAdvancedConfig(true);
+      lockAdvancedConfig(true, "member_switch");
       clearPersonalAccess();
       activeMemberId = nextId;
       selectedVoiceprintMemberId = nextId;
@@ -5012,7 +5026,7 @@
   }
   if (advancedLockNowBtn) {
     advancedLockNowBtn.addEventListener("click", () => {
-      lockAdvancedConfig(true);
+      lockAdvancedConfig(true, "manual");
       if (metaLine) metaLine.textContent = "高级配置已立即锁定";
     });
   }
