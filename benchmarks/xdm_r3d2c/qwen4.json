@@ -1,0 +1,143 @@
+{
+  "benchmark": "xdm-r3d2c",
+  "shards_sha256": [
+    "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033",
+    "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+  ],
+  "heads_sha256": "8b9c5afb7ef28432e9a46c7a1e98eec1188f1481be2c81c00388056cdbb268da",
+  "corpus_sha256": [
+    "85845b51799b7ebeaa3d787af8f79e485a87aedcc2181277a3ddf09033ecf0d1",
+    "d517ddd4b12742e895b3f209a448cbdeb1b505ca9c79cd91a7792e1e8ae3d314",
+    "49da50362a501a0e34d58ea7972d8123686c81950a516eb8a293bd8a24cce8b7"
+  ],
+  "held": 120,
+  "predictions_per_arm": 360,
+  "scores_per_arm": 1920,
+  "audit_tokens": [
+    2,
+    16,
+    36,
+    2
+  ],
+  "audit_widths": {
+    "model.input_embed": 2048,
+    "ple_embd": 2048,
+    "l_last-15": 8192,
+    "result_embd_pooled": 2048
+  },
+  "paired_sha256": "f8f93075fda10958f9175fe2c91b47445149fafbfba6886d84f829dae00f5031",
+  "correct": {
+    "task": 61,
+    "difficulty": 64,
+    "flat_tool": 46
+  },
+  "arms": {
+    "default": {
+      "bindings": 882,
+      "bound_bytes": 36800602624,
+      "load_ms": 3035.712,
+      "first_prefill_ms": 397.76,
+      "p50_ms": 391.912,
+      "p95_ms": 500.848,
+      "peak_kib": 16535908,
+      "minor_faults": [
+        255936,
+        67367
+      ],
+      "major_faults": [
+        0,
+        0
+      ],
+      "main_kib": [
+        14687620,
+        14687620
+      ],
+      "ple_kib": [
+        0,
+        1634880
+      ]
+    },
+    "select_demand": {
+      "bindings": 356,
+      "bound_bytes": 27724448768,
+      "load_ms": 1657.623,
+      "first_prefill_ms": 470.346,
+      "p50_ms": 398.397,
+      "p95_ms": 530.726,
+      "peak_kib": 6172928,
+      "minor_faults": [
+        18775,
+        213301
+      ],
+      "major_faults": [
+        0,
+        0
+      ],
+      "main_kib": [
+        0,
+        4341908
+      ],
+      "ple_kib": [
+        0,
+        1634880
+      ]
+    },
+    "demand": {
+      "bindings": 882,
+      "bound_bytes": 36800602624,
+      "load_ms": 1639.267,
+      "first_prefill_ms": 466.212,
+      "p50_ms": 399.502,
+      "p95_ms": 516.339,
+      "peak_kib": 6184132,
+      "minor_faults": [
+        18847,
+        215767
+      ],
+      "major_faults": [
+        0,
+        0
+      ],
+      "main_kib": [
+        0,
+        4341952
+      ],
+      "ple_kib": [
+        0,
+        1634880
+      ]
+    },
+    "select": {
+      "bindings": 356,
+      "bound_bytes": 27724448768,
+      "load_ms": 3604.826,
+      "first_prefill_ms": 406.233,
+      "p50_ms": 393.606,
+      "p95_ms": 512.796,
+      "peak_kib": 15286616,
+      "minor_faults": [
+        255866,
+        64349
+      ],
+      "major_faults": [
+        0,
+        0
+      ],
+      "main_kib": [
+        5824188,
+        5824188
+      ],
+      "ple_kib": [
+        0,
+        1634880
+      ]
+    }
+  },
+  "rejected_d2a": [
+    "corruption",
+    "layer",
+    "labels",
+    "width",
+    "shard"
+  ]
+}

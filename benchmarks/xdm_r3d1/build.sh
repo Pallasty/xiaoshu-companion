@@ -13,6 +13,14 @@ patch --batch --fuzz=0 -p1 -d "$out/src" < "$here/prefix.patch"
 # Pin the insertion point as well as the revision: this minimal patch has no upstream context lines.
 patched=cc06d3e32c0df5c5d217e0913b9829cd8894079806e5de1bf57342619c7de54f
 (cd "$out/src" && echo "$patched  src/models/qwen4exp.cpp" | sha256sum -c -)
+case ${3:-d1} in
+    d1) ;;
+    d2c)
+        extra="$here/../xdm_r3d2c"
+        patch --batch --fuzz=0 -p1 -d "$out/src" < "$extra/load.patch"
+        (cd "$out/src" && sha256sum -c "$extra/patched.sha256") ;;
+    *) echo 'Unknown experimental build profile' >&2; exit 2 ;;
+esac
 # No access to the live runtime, GPU devices, credentials or network during compilation.
 box=(bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib /lib
      --symlink usr/lib64 /lib64 --symlink usr/bin /bin --ro-bind /etc/ld.so.cache /etc/ld.so.cache

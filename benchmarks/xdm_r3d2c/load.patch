@@ -1,0 +1,23 @@
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -200 +200,6 @@
+-    const int trunk_flags = nf.trunk;
++    // Only the isolated D2C decision context may omit weights.
++    const bool prefix_only = std::getenv("XDM_D2C_SKIP") != nullptr;
++    if (prefix_only && (!std::getenv("XDM_PREFIX_16") || ml.load_mtp || n_layer != 40 || nf.trunk)) {
++        throw std::runtime_error("D2C requires a Qwen4 decision-only trunk");
++    }
++    const int trunk_flags = nf.trunk | (prefix_only ? TENSOR_SKIP : 0);
+@@ -211 +216,3 @@
+-    if (has_lm_head()) {
++    if (prefix_only) {
++        create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_SKIP);
++    } else if (has_lm_head()) {
+@@ -338 +345 @@
+-        load_block(il, trunk_flags);
++        load_block(il, il < 16 ? nf.trunk : trunk_flags);
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2057,0 +2058,2 @@
++    // Independent control: do not populate the whole first shard at mmap time.
++    if (getenv("XDM_D2C_DEMAND")) prefetch = false;
