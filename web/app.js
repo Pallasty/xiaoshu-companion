@@ -3190,6 +3190,55 @@
     renderParentWorkspacePanel();
   }
 
+
+  const SATELLITE_KINDS = new Set(["pad", "phone", "desktop"]);
+
+  function detectSatelliteKind() {
+    const params = new URLSearchParams(location.search);
+    const forced = String(params.get("kind") || "").trim().toLowerCase();
+    if (SATELLITE_KINDS.has(forced)) return forced;
+    const ua = navigator.userAgent || "";
+    const shortSide = Math.min(screen.width || 0, screen.height || 0);
+    const androidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
+    const namedPad = /iPad|Tablet|Pad|ROD-W09|HNROD/i.test(ua);
+    const mobile = /Android|iPhone|iPad|Mobile|Tablet/i.test(ua);
+    if (namedPad || androidTablet || (mobile && shortSide >= 600)) return "pad";
+    if (mobile) return "phone";
+    return "desktop";
+  }
+
+  function loadSatelliteBodyId(kind) {
+    const key = "xiaoshu_body_id";
+    const prefix = `${kind}-`;
+    try {
+      const existing = String(localStorage.getItem(key) || "").trim();
+      if (/^[a-z0-9._-]{4,64}$/i.test(existing) && existing.toLowerCase().startsWith(prefix)) return existing;
+      const generated = `${kind}-${Math.random().toString(16).slice(2, 10)}`;
+      localStorage.setItem(key, generated);
+      return generated;
+    } catch (_) {
+      return `${kind}-local`;
+    }
+  }
+
+  function loadSatelliteRoom(kind) {
+    const params = new URLSearchParams(location.search);
+    const forced = String(params.get("room") || "").trim().slice(0, 40);
+    if (forced) {
+      try { localStorage.setItem("xiaoshu_room", forced); } catch (_) {}
+      return forced;
+    }
+    try {
+      const saved = String(localStorage.getItem("xiaoshu_room") || "").trim().slice(0, 40);
+      if (saved) return saved;
+    } catch (_) {}
+    return kind === "desktop" ? "study" : "living_room";
+  }
+
+  const satelliteKind = detectSatelliteKind();
+  const satelliteBodyId = loadSatelliteBodyId(satelliteKind);
+  const satelliteRoom = loadSatelliteRoom(satelliteKind);
+
   function connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws/companion`;
@@ -3203,6 +3252,10 @@
         device_name: navigator.userAgent.slice(0, 38),
         member_id: activeMemberId,
         playback_receipts: 1,
+        body_id: satelliteBodyId,
+        satellite_kind: satelliteKind,
+        kind: satelliteKind,
+        room: satelliteRoom,
       }));
     };
 
@@ -3226,6 +3279,11 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "satellite_registered":
+          if (msg.satellite && msg.satellite.kind) {
+            connText.textContent = `已连接小树 · ${msg.satellite.kind}`;
+          }
+          break;
         case "identity_result":
           if (msg.member_id === activeMemberId) {
             if (idDialog.open) idResult.textContent = msg.text;

@@ -613,3 +613,15 @@ def test_web_app_js_playback_receipts_and_mouth_rig_contract() -> None:
     assert '"playback_aborted"' in app_js
     assert 'case "playback_stop":' in app_js
 
+
+
+def test_web_app_js_satellite_hello_contract() -> None:
+    app_js = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(encoding="utf-8")
+    assert "satellite_kind: satelliteKind" in app_js
+    assert "body_id: satelliteBodyId" in app_js
+    assert "room: satelliteRoom" in app_js
+    assert 'case "satellite_registered":' in app_js
+    assert "detectSatelliteKind" in app_js
+    assert "existing.toLowerCase().startsWith(prefix)" in app_js
+    # Client declares body identity, not privilege.
+    assert "trust_tier:" not in app_js.split("function connectWs()", 1)[1].split("ws.onclose", 1)[0]
