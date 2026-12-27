@@ -1,0 +1,64 @@
+{
+  "benchmark": "xdm-r4d2",
+  "synthetic_only": true,
+  "pins": {
+    "benchmarks/xdm_r4c3dag/PROTOCOL.md": "f8938ad93ace806a4ad38b2ea0447daf0ff24a722a1bfe38d4cfffc7d6a56960",
+    "scripts/xdm_r4c3dag.py": "ba587cd2d1cc77d4490ab562100374f32227e0cea5313c2ed3018e928a898e89",
+    "scripts/xdm_r4c3c.py": "9fed8a057223fbc1bf460e090d6beed838c7e852eb8c8c4646a33209c1268864",
+    "server/session_kernel.py": "3da57aaedc95ad85765840b0639722ed236b97019817ef1d9a67d87ca2230df1",
+    "scripts/benchmark_xdm_r4c3dag.py": "6487c28d0f2caf5e65d4a45426644e2b9d5a0cf5cb8678ba1663ac3b239cfb00",
+    "benchmarks/xdm_r4c3evidence/PROTOCOL.md": "7ad77492069315551b028bf30fc157d6fd2fb1b35f642c61c390154aa04735a7",
+    "server/xacr.py": "cb0defc1f9eb1d6fafb56ba6530141cb37c04f88b6f55a975b21fe2d6a88ef81",
+    "scripts/xdm_r4c3evidence.py": "03527058d4452bb15835e387c22aa6ef337ae6bd83b9c3d1261bc5e0b81e7cb1",
+    "scripts/benchmark_xdm_r4c3evidence.py": "8b6f40d030641e981c305010634cc3345e875120078c209da08637a81d3906b8",
+    "benchmarks/xdm_r4d1/PROTOCOL.md": "bf7ddbdba3e437ca858ddb58f22358e117ef6224d7fcb27eafd91c0970fa6b27",
+    "scripts/xdm_r4d1.py": "ac921de69fe2b5f5ae22c41498bac51f1cdbe0cc62189ed365ba42852617839a",
+    "scripts/benchmark_xdm_r4d1.py": "9ae590d6c3c9e8d8e522208c7f7ec1d96751f51f9b5d03fe2f92ce74299c2b0a",
+    "benchmarks/xdm_r4d2/PROTOCOL.md": "3dac5a8c13de73c8817e30a3c3c6bb49740755c6d4b8bbf13508830034abbb25"
+  },
+  "cases": {
+    "cpu": 20,
+    "matrix": 2700,
+    "timeline": 150,
+    "device": 10
+  },
+  "total": 2880,
+  "outcomes": {
+    "no_candidate": 1780,
+    "paths_1": 640,
+    "paths_2": 430,
+    "snapshot_expired": 10,
+    "input_age": 10,
+    "host_only": 10
+  },
+  "matrix_path_counts": {
+    "qwen_ready": {
+      "0": 220,
+      "1": 190,
+      "2": 130
+    },
+    "qwen_loading": {
+      "0": 260,
+      "1": 170,
+      "2": 110
+    },
+    "empty": {
+      "0": 340,
+      "1": 120,
+      "2": 80
+    },
+    "other_releasing": {
+      "0": 380,
+      "1": 110,
+      "2": 50
+    },
+    "other_occupied": {
+      "0": 540
+    }
+  },
+  "remote_paths": 0,
+  "partial_rejections": 0,
+  "grants": 0,
+  "failures": [],
+  "contract_pass": true
+}
