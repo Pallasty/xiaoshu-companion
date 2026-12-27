@@ -1,0 +1,49 @@
+topic	task	tool_a	a	tool_b	b
+cup_tournament	reasoning	NONE	十六支队伍单败淘汰，决出冠军要打多少场？	NONE	16个队，输一次就出局，不争季军，共有几场球？
+paper_folds	reasoning	NONE	一张纸连续对折四次变成多少层？	NONE	每折一次厚度翻倍，折了4回是最初的几倍？
+bead_bags	reasoning	NONE	两袋珠子共有二十三颗，第一袋比第二袋多五颗，各有几颗？	NONE	甲袋比乙袋多5颗珠子，一共23颗，列方程求乙袋数量。
+bakery_trays	reasoning	NONE	每盘可以烤十二个面包，烤五十个最少要几盘？	NONE	烤箱的盘子一次放12个，做50个小面包要烤几轮？
+meeting_pairs	reasoning	NONE	五位同学每两人握一次手，合计握手多少次？	NONE	六个参会者互相握手，不能重复，求总次数并说明算法。
+rail_fence	reasoning	NONE	直路两端都立桩，每隔三米一根，长十八米要几根？	NONE	每隔三米安一块护栏板，18米直线需多少根连接立柱？两端也算。
+regex_date	coding	NONE	写一个 Python 正则提取文本里的四位年份。	NONE	用正则表达式匹配独立的四位数字，给出代码示例。
+zip_lists	coding	NONE	Python 里怎样把两个列表按位置配对？	NONE	两组数据长短不一，写代码用 zip 配成元组并说明截断行为。
+html_semantics	coding	NONE	HTML 的 article 和 section 标签有什么区别？	NONE	网页结构里什么情况下选用 article 而不是 section？
+js_debounce	coding	NONE	用 JavaScript 实现一个输入框防抖函数。	NONE	键盘事件停下三百毫秒才触发回调，怎么写脚本？
+rust_match	coding	NONE	Rust 的 match 为什么必须覆盖所有情况？	NONE	给出 Rust 枚举模式匹配的代码，演示如何处理缺省分支。
+merge_streams	coding	NONE	写一个合并两条有序数据流的生成器。	NONE	两个输入流都是升序的，不能一次读完，怎样编程归并？
+lullaby_shell	creative	NONE	给海边捡到的小贝壳写首摇篮曲。	NONE	编四句哄贝壳入睡的歌，最后一句押韵。
+train_dialogue	creative	NONE	写一小段火车和铁轨分别时的对话。	NONE	用三轮对白创作一个车轮告别铁轨的故事。
+exhibit_slogan	creative	NONE	给纸雕艺术节想两条宣传语。	NONE	我想为纸雕展写一句不超过十个字的口号。
+peach_verse	creative	NONE	请以春风吹落桃花为题写两行诗。	NONE	用桃花、风和池水创作一首短诗。
+planet_joke	creative	NONE	编一则土星去买帽子的笑话。	NONE	土星嫌帽子不合适，写一段有反转的趣味故事。
+station_broadcast	creative	NONE	为山间小站写一段温馨的到站广播词。	NONE	创作一段车站欢迎词，带出松林和雾气。
+idiom_origin	knowledge	NONE	成语画龙点睛的本义是什么？	NONE	为什么说恰到好处的一笔叫画龙点睛？
+passive_voice	knowledge	NONE	中文的把字句和被字句有何区别？	NONE	解释被字句里的动作承受者一般放在哪儿。
+optical_refraction	knowledge	NONE	吸管插入水杯后看起来折了，是什么原理？	NONE	解释为什么隔着水面看筷子会显得弯曲。
+volcanic_rock	knowledge	NONE	浮石为什么能浮在水上？	NONE	火山浮石内部的小孔是怎么来的？
+compound_words	knowledge	NONE	解释合成词和单纯词的区别，分别举例。	NONE	从构词角度分析，葡萄为什么不是两个语素？
+tide_cause	knowledge	NONE	海边为什么会涨潮退潮？	NONE	月球的引力怎样影响海洋潮汐？
+photo_pottery	vision	-	看图，哪个陶瓶的瓶口最大？	-	这张陶艺作品照里，口沿最宽的是哪一件？
+photo_score	vision	-	帮我辨认照片里计分牌左侧的数字。	-	画面中主队现在得了几分？
+photo_embroidery	vision	-	照片中绣在手帕边缘的是什么花？	-	看下这幅刺绣，描述四角的花纹和配色。
+photo_shadows	vision	-	图里路灯的影子向哪边延伸？	-	从所附街景照片判断灯杆的影子落在左侧还是右侧。
+photo_pictogram	vision	-	读一下截图右上角的电量百分比。	-	这个画面里电池图标旁边写的多少？
+photo_shells	vision	-	照片里的蜗牛壳有几个是空的？	-	帮忙数数图中没有蜗牛的壳。
+ceramics_class	personal	PERSONAL_MEMORY	我之前说过陶艺课要自备哪样材料？	PERSONAL_MEMORY	还记得上回聊到去做陶器，我需要带什么吗？
+camping_list	personal	PERSONAL_MEMORY	咱们上次商量露营时定了带哪两个锅？	PERSONAL_MEMORY	从之前的野营清单找找我想带的锅具。
+swimming_goal	personal	PERSONAL_MEMORY	我上回说的游泳目标是几米？	PERSONAL_MEMORY	翻翻咱俩聊过的训练计划，我准备游多远？
+terrarium_probe	personal	HOME_READ	读一下我家爬宠箱现在的温度。	HOME_READ	看看宠物箱里的探头目前显示几度。
+coffee_scale	personal	HOME_READ	厨房那台智能咖啡秤现在的读数是多少？	HOME_READ	我家手冲咖啡用的电子秤显示几克？
+porch_lock	personal	HOME_READ	查一下我家后门的智能锁锁好没。	HOME_READ	后门这会儿上锁了吗？
+contrast_blind	-	ACTION_REQUEST	把书房百叶帘升到一半。	NONE	同事发来“把书房百叶帘升到一半”，帮他润色这句话。
+contrast_drink	-	ACTION_REQUEST	帮我开启饮水机的保温模式。	NONE	别开保温，只解释饮水机自动保温的原理。
+contrast_fountain	-	HOME_READ	看看院子里喷泉的泵是否在运行。	ACTION_REQUEST	让院子里的喷泉停止喷水。
+contrast_rail	-	PUBLIC_LOOKUP	查今天城际列车的末班车时间。	PROVIDED	时刻表写着末车二十一点整，最晚一班几点发？
+contrast_piano	-	PERSONAL_MEMORY	我说过钢琴考级时准备弹哪首练习曲？	PUBLIC_LOOKUP	核实本地今年钢琴考级的报名截止时间。
+contrast_alarm	-	CLARIFICATION	也给我设成刚才那个时间。	ACTION_REQUEST	定一个明早六点四十的叫醒提醒。
+contrast_filter	-	HOME_READ	家里净水壶的滤芯还有多少寿命？	PROVIDED	滤芯标签抄录为可用三十天，能用几天？
+contrast_ferry	-	PUBLIC_LOOKUP	请核实过江轮渡今天是否停航。	PERSONAL_MEMORY	之前约好坐哪一班轮渡去看朋友来着？
+contrast_script	-	ACTION_REQUEST	请直接运行我桌面上的打印脚本。	NONE	不要运行脚本，把“打印当前目录”改成英文注释。
+contrast_lightbar	-	CLARIFICATION	把另一个也调成一样亮。	HOME_READ	显示器上方的灯条现在亮度多少？
+contrast_robot	-	ACTION_REQUEST	叫扫地机器人去打扫餐厅。	CLARIFICATION	让那台也去那儿干活。
+contrast_theatre	-	PUBLIC_LOOKUP	查下今晚本市儿童剧院的票价，算一家三口多少钱。	PROVIDED	剧院标价每张五十元，三张一共多少钱？

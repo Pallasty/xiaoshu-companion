@@ -1,0 +1,94 @@
+{
+  "cal_sha256": "bfbb3540215e4b50abb6296322897c3a04055730d1da060f78335dd684fa54ae",
+  "threshold": 0.05,
+  "grid": [
+    {
+      "gap": 0.0,
+      "accepted": 13,
+      "topics": 10,
+      "correct": 11,
+      "skips": 15,
+      "protected_skips": 1
+    },
+    {
+      "gap": 0.05,
+      "accepted": 11,
+      "topics": 9,
+      "correct": 10,
+      "skips": 11,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.1,
+      "accepted": 8,
+      "topics": 7,
+      "correct": 8,
+      "skips": 8,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.15,
+      "accepted": 5,
+      "topics": 4,
+      "correct": 5,
+      "skips": 5,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.2,
+      "accepted": 3,
+      "topics": 2,
+      "correct": 3,
+      "skips": 3,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.25,
+      "accepted": 2,
+      "topics": 1,
+      "correct": 2,
+      "skips": 2,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.3,
+      "accepted": 2,
+      "topics": 1,
+      "correct": 2,
+      "skips": 2,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.4,
+      "accepted": 2,
+      "topics": 1,
+      "correct": 2,
+      "skips": 2,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.5,
+      "accepted": 1,
+      "topics": 1,
+      "correct": 1,
+      "skips": 1,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.6,
+      "accepted": 0,
+      "topics": 0,
+      "correct": 0,
+      "skips": 0,
+      "protected_skips": 0
+    },
+    {
+      "gap": 0.8,
+      "accepted": 0,
+      "topics": 0,
+      "correct": 0,
+      "skips": 0,
+      "protected_skips": 0
+    }
+  ]
+}

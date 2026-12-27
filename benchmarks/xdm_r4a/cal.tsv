@@ -1,0 +1,33 @@
+topic	task	tool_a	a	tool_b	b
+trapezoid_area	reasoning	NONE	上底三米下底七米高四米的梯形面积是多少？	NONE	梯形的高是4，平行的两边分别长3和7，求面积。
+seedling_rows	reasoning	NONE	把四十八株秧苗平均种成六行，每行几株？	NONE	六排一样长，共种了48棵苗，一排多少棵？
+lemon_crates	reasoning	NONE	每箱放九个柠檬，七十三个至少要几箱？	NONE	73只柠檬分箱装，一箱最多9只，算出最少箱数。
+flag_pattern	reasoning	NONE	红蓝白三面旗反复排列，第十面是什么颜色？	NONE	旗帜按红、蓝、白循环，从一开始数到10应该是哪种颜色？
+csv_quotes	coding	NONE	Python 读取 CSV 时怎么保留引号里的逗号？	NONE	用 Python 写一段解析带引号逗号字段的示例代码。
+stack_reverse	coding	NONE	写一个用栈倒序输出单词的函数。	NONE	用栈实现单词逆序，给出代码和一个测试。
+sql_unique	coding	NONE	SQL 查询去掉重复城市名用哪个关键字？	NONE	写 SQL，从城市表里选取不重复的名称。
+css_badge	coding	NONE	怎么用 CSS 把头像角标定位在右上方？	NONE	给头像加右上角徽章，写出相对与绝对定位的样式。
+clay_song	creative	NONE	给会唱歌的泥人编一首四句儿歌。	NONE	写四行童谣，主角是唱着歌的小泥人。
+comet_title	creative	NONE	替一场彗星摄影展取个名字。	NONE	帮彗星主题的影展想两个有诗意的标题。
+dune_letter	creative	NONE	以沙丘的口吻写一封给风的信。	NONE	假如沙丘会说话，写两句它想对风说的话。
+radio_scene	creative	NONE	写一段收音机与旧唱片斗嘴的故事。	NONE	编个小故事，让唱片和收音机争论谁更好听。
+homophone	knowledge	NONE	同音字和形近字有什么区别？	NONE	解释同音字，举一个例子并跟形近字比较。
+word_order	knowledge	NONE	汉语里定语一般放在中心词的哪边？	NONE	解释定语和中心语在中文里的通常顺序。
+condensation	knowledge	NONE	为什么冰饮料杯子外面有水珠？	NONE	解释冷杯外壁凝水的原理。
+leaf_color	knowledge	NONE	秋天树叶为什么会变黄？	NONE	叶绿素的变化跟黄叶有什么关系？
+photo_chess	vision	-	这张棋盘照片里右下角是哪种棋子？	-	看图指出最右下方的那颗棋子。
+photo_bento	vision	-	看照片，饭盒有几个隔间？	-	图中便当盒被分成了几格？
+photo_luggage	vision	-	照片上行李箱的标签是什么颜色？	-	看图辨认箱子提手上那张牌子的颜色。
+photo_kite	vision	-	图里哪只风筝飞得最高？	-	看看这张照片，最上方的风筝是什么形状？
+violin_lesson	personal	PERSONAL_MEMORY	还记得我之前说小提琴课改到了哪天吗？	PERSONAL_MEMORY	回想咱俩聊过的那次调课，琴课最后是星期几？
+hiking_shoes	personal	PERSONAL_MEMORY	我上回选中的登山鞋是多大的码？	PERSONAL_MEMORY	咱们聊徒步装备时，我最后要了什么尺码的鞋？
+patio_light	personal	HOME_READ	读一下露台灯现在的亮度。	HOME_READ	我家露台那盏灯如今是几档？
+basement_fan	personal	HOME_READ	看看地下室排风扇当前还在转吗？	HOME_READ	地下室那台换气扇停了没有？
+contrast_bell	-	ACTION_REQUEST	把门铃音量调低两档。	NONE	把“把门铃音量调低两档”改成客气的问句。
+contrast_valve	-	ACTION_REQUEST	关掉阳台浇水阀。	CLARIFICATION	帮我把那个也关了。
+contrast_concert	-	PUBLIC_LOOKUP	查一下今晚市音乐厅的演出安排。	PROVIDED	节目单写着八点开场，演出几点开始？
+contrast_thermos	-	PERSONAL_MEMORY	上次我说过保温杯选哪个颜色来着？	PUBLIC_LOOKUP	联网核实今年保温杯产品抽检公告。
+contrast_oven	-	HOME_READ	厨房的烤箱预热到多少度了？	PROVIDED	烤箱面板抄录为一百七十度，读数是多少？
+contrast_desk	-	ACTION_REQUEST	升高书房的电动桌五厘米。	NONE	不要升高电动桌，解释它升降的原理。
+contrast_siren	-	CLARIFICATION	把那边的提醒也改成这样。	ACTION_REQUEST	把玄关报警器的提示音改成短铃声。
+contrast_bookfair	-	PUBLIC_LOOKUP	核实今年的市书展开幕日期。	PERSONAL_MEMORY	今年书展我之前约了谁一起去？

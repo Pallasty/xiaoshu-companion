@@ -42,9 +42,10 @@ struct Sample {
     double ms;
 };
 
-static std::vector<Sample> run(llama_model * model, const json & texts, bool prefix, bool observe,
-                               ggml_backend_sched_eval_callback callback = nullptr, void * user = nullptr,
-                               const std::function<void(size_t)> & post_sample = {}) {
+// Hand a synchronous prefill function to the caller only while the owning context lives.
+template<class Consumer>
+static void with_prefill(llama_model * model, bool prefix, bool observe,
+                         ggml_backend_sched_eval_callback callback, void * user, Consumer consume) {
     // The experiment switch stays fixed throughout a context's entire lifetime.
     require((prefix ? setenv("XDM_PREFIX_16", "1", 1) : unsetenv("XDM_PREFIX_16")) == 0, "switch failed");
     Trace trace;
@@ -69,11 +70,9 @@ static std::vector<Sample> run(llama_model * model, const json & texts, bool pre
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(ctx), llama_batch_ext_free);
     require(mem && batch, "batch or memory missing");
-    std::vector<Sample> results;
     const auto * vocab = llama_model_get_vocab(model);
     using Clock = std::chrono::steady_clock;
-    for (const auto & entry : texts) {
-        const auto & text = entry.get_ref<const std::string &>();
+    auto prefill = [&](const std::string & text) -> Sample {
         require(!text.empty() && text.size() <= 1024, "invalid prompt");
         const auto start = Clock::now();
         llama_memory_clear(mem, true);
@@ -97,9 +96,21 @@ static std::vector<Sample> run(llama_model * model, const json & texts, bool pre
         require(data, "missing feature rows");
         auto mean = observe ? checked(data, n*WIDTH) : checked(data + (n-1)*WIDTH, WIDTH);
         const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-        results.push_back({std::move(trace), std::move(mean), ms});
-        if (post_sample) post_sample(results.size());
-        if (results.size() % 24 == 0) std::cerr << (prefix ? "prefix " : "full ") << results.size() << '/' << texts.size() << '\n';
-    }
+        return {std::move(trace), std::move(mean), ms};
+    };
+    consume(prefill);
+}
+
+static inline std::vector<Sample> run(llama_model * model, const json & texts, bool prefix, bool observe,
+                               ggml_backend_sched_eval_callback callback = nullptr, void * user = nullptr,
+                               const std::function<void(size_t)> & post_sample = {}) {
+    std::vector<Sample> results;
+    with_prefill(model, prefix, observe, callback, user, [&](auto prefill) {
+        for (const auto & entry : texts) {
+            results.push_back(prefill(entry.get_ref<const std::string &>()));
+            if (post_sample) post_sample(results.size());
+            if (results.size() % 24 == 0) std::cerr << (prefix ? "prefix " : "full ") << results.size() << '/' << texts.size() << '\n';
+        }
+    });
     return results;
 }
