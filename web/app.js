@@ -527,35 +527,108 @@
     avatarBlinkGroup.innerHTML = mkEye(rig.lx, rig.ly, rig.lrx, rig.lry) + mkEye(rig.rx, rig.ry, rig.rrx, rig.rry);
   }
 
-  // Per-avatar mouth rig overrides for avatars without blink rig or with custom mouth placement
-  const AVATAR_MOUTH_OVERRIDES = {
-    feiya:  { mx: 50.0, my: 53.5, rx: 3.1, ry: 2.3, fill: "#4a2333", tongue: "#f48fb1" },
-    chayun: { mx: 50.0, my: 54.0, rx: 2.9, ry: 2.1, fill: "#4e2a1e", tongue: "#f59e8b" },
-    xinghe: { mx: 50.2, my: 36.4, rx: 2.2, ry: 1.7, fill: "#0e3038", tongue: "#5eead4" },
+  // Per-avatar mouth rigs calibrated to the painted mouth on each 512px sprite.
+  // Coordinates are SVG viewBox 0..100. Happy/curious sprites move the mouth, so each
+  // speaking expression keeps its own center. Hair-covered faces have no painted mouth;
+  // those rigs sit on the facial midline below the eyes.
+  const AVATAR_MOUTH_RIGS = {
+    linglian: {
+      idle:    { mx: 56.0, my: 53.2, rx: 2.2, ry: 1.2, fill: "#4a2c59", tongue: "#7a5088" },
+      happy:   { mx: 49.2, my: 53.6, rx: 2.2, ry: 1.2, fill: "#4a2c59", tongue: "#7a5088" },
+      curious: { mx: 51.6, my: 53.0, rx: 2.2, ry: 1.2, fill: "#4a2c59", tongue: "#7a5088" },
+    },
+    dengdou: {
+      idle:    { mx: 52.3, my: 54.4, rx: 5.5, ry: 6.3, fill: "#952604", tongue: "#fa8e6d" },
+      happy:   { mx: 58.8, my: 54.6, rx: 5.1, ry: 5.7, fill: "#982802", tongue: "#f78463" },
+      curious: { mx: 57.7, my: 54.9, rx: 1.8, ry: 2.2, fill: "#a73a0d", tongue: "#f2835c" },
+    },
+    paotuan: {
+      idle:    { mx: 53.4, my: 54.9, rx: 3.4, ry: 4.7, fill: "#b13417", tongue: "#fa8a7b" },
+      happy:   { mx: 56.1, my: 52.5, rx: 5.5, ry: 5.1, fill: "#a2321b", tongue: "#f67d6c" },
+      curious: { mx: 56.5, my: 53.4, rx: 1.8, ry: 2.3, fill: "#983113", tongue: "#f07c6a" },
+    },
+    feiya: {
+      idle:    { mx: 44.9, my: 58.2, rx: 4.7, ry: 6.1, fill: "#b52e0b", tongue: "#fb9b81" },
+      happy:   { mx: 41.0, my: 59.3, rx: 5.5, ry: 6.4, fill: "#a02b0d", tongue: "#f88f75" },
+      curious: { mx: 41.2, my: 58.4, rx: 1.6, ry: 2.0, fill: "#9f320c", tongue: "#f38367" },
+    },
+    mianer: {
+      idle:    { mx: 58.1, my: 52.2, rx: 5.0, ry: 5.1, fill: "#a72e20", tongue: "#fb8b78" },
+      happy:   { mx: 56.6, my: 49.5, rx: 5.1, ry: 5.0, fill: "#a52c1d", tongue: "#f88474" },
+      curious: { mx: 55.6, my: 47.5, rx: 1.3, ry: 1.6, fill: "#a73d29", tongue: "#eb7e6c" },
+    },
+    lurong: {
+      idle:    { mx: 51.2, my: 52.8, rx: 4.8, ry: 5.2, fill: "#932a22", tongue: "#fa8577" },
+      happy:   { mx: 52.5, my: 54.8, rx: 4.9, ry: 5.2, fill: "#912720", tongue: "#f97e72" },
+      curious: { mx: 55.3, my: 54.3, rx: 1.8, ry: 2.4, fill: "#7b281b", tongue: "#e98173" },
+    },
+    taoqiu: {
+      idle:    { mx: 50.8, my: 53.8, rx: 5.1, ry: 5.6, fill: "#a32c20", tongue: "#fb8272" },
+      happy:   { mx: 57.6, my: 52.2, rx: 5.7, ry: 5.3, fill: "#8b281b", tongue: "#f07b68" },
+      curious: { mx: 59.7, my: 54.8, rx: 2.1, ry: 3.2, fill: "#882517", tongue: "#e97763" },
+    },
+    helv: {
+      idle:    { mx: 53.4, my: 54.0, rx: 2.2, ry: 1.2, fill: "#2c4635", tongue: "#5d8a70" },
+      happy:   { mx: 53.0, my: 52.1, rx: 3.0, ry: 1.1, fill: "#3d220b", tongue: "#8a5a32" },
+      curious: { mx: 53.8, my: 53.8, rx: 2.2, ry: 1.2, fill: "#2c4635", tongue: "#5d8a70" },
+    },
+    yesui: {
+      idle:    { mx: 50.7, my: 53.4, rx: 2.2, ry: 1.2, fill: "#241d4a", tongue: "#4a4580" },
+      happy:   { mx: 51.0, my: 52.8, rx: 2.2, ry: 1.2, fill: "#241d4a", tongue: "#4a4580" },
+      curious: { mx: 49.4, my: 53.2, rx: 2.2, ry: 1.2, fill: "#241d4a", tongue: "#4a4580" },
+    },
+    yunshu: {
+      idle:    { mx: 58.6, my: 42.9, rx: 2.4, ry: 1.0, fill: "#633106", tongue: "#c6810f" },
+      happy:   { mx: 58.6, my: 44.0, rx: 2.7, ry: 2.0, fill: "#451503", tongue: "#c27641" },
+      curious: { mx: 57.5, my: 42.9, rx: 2.2, ry: 1.1, fill: "#2a0700", tongue: "#c27d0b" },
+    },
+    xinghang: {
+      idle:    { mx: 42.8, my: 45.7, rx: 1.7, ry: 1.3, fill: "#6e3024", tongue: "#e69d83" },
+      happy:   { mx: 43.3, my: 45.5, rx: 1.9, ry: 1.4, fill: "#6e3024", tongue: "#e89f82" },
+      curious: { mx: 42.6, my: 44.6, rx: 0.9, ry: 0.9, fill: "#96462f", tongue: "#d7856a" },
+    },
+    qinyun: {
+      idle:    { mx: 46.2, my: 42.4, rx: 1.3, ry: 0.6, fill: "#8a5a3a", tongue: "#e8c8a8" },
+      happy:   { mx: 46.8, my: 42.3, rx: 1.7, ry: 1.1, fill: "#975931", tongue: "#eacbb0" },
+      curious: { mx: 46.5, my: 42.4, rx: 0.7, ry: 0.6, fill: "#906443", tongue: "#e2996d" },
+    },
+    jixin: {
+      idle:    { mx: 56.5, my: 48.7, rx: 2.0, ry: 0.6, fill: "#2a1d0c", tongue: "#c5bf61" },
+      happy:   { mx: 58.0, my: 47.4, rx: 2.0, ry: 1.4, fill: "#6a2502", tongue: "#ddb740" },
+      curious: { mx: 58.5, my: 45.7, rx: 0.9, ry: 0.6, fill: "#1a1408", tongue: "#8a7a40" },
+    },
+    yuya: {
+      idle:    { mx: 50.1, my: 57.0, rx: 2.6, ry: 0.7, fill: "#7a4038", tongue: "#f0c8b8" },
+      happy:   { mx: 51.3, my: 57.5, rx: 2.3, ry: 1.5, fill: "#953625", tongue: "#ee917a" },
+      curious: { mx: 53.2, my: 57.2, rx: 0.8, ry: 0.8, fill: "#76200e", tongue: "#ee987d" },
+    },
+    xinghe: {
+      idle:    { mx: 50.4, my: 34.3, rx: 1.6, ry: 0.6, fill: "#2a4a40", tongue: "#6d9a88" },
+      happy:   { mx: 50.3, my: 34.4, rx: 1.7, ry: 0.7, fill: "#642a1a", tongue: "#a5c19e" },
+      curious: { mx: 50.6, my: 33.6, rx: 1.6, ry: 0.5, fill: "#2a4038", tongue: "#6d9a88" },
+    },
+    longya: {
+      idle:    { mx: 54.6, my: 43.7, rx: 7.2, ry: 3.5, fill: "#1c0301", tongue: "#c78756" },
+      happy:   { mx: 54.6, my: 40.1, rx: 7.5, ry: 4.4, fill: "#130201", tongue: "#c46739" },
+      curious: { mx: 54.6, my: 42.6, rx: 5.8, ry: 2.0, fill: "#310c03", tongue: "#bc6a38" },
+    },
+    chayun: {
+      idle:    { mx: 49.3, my: 45.7, rx: 2.3, ry: 0.7, fill: "#6b3a1e", tongue: "#f3d2a8" },
+      happy:   { mx: 49.5, my: 44.5, rx: 2.4, ry: 1.8, fill: "#b55125", tongue: "#f3966b" },
+      curious: { mx: 52.3, my: 44.3, rx: 0.8, ry: 0.8, fill: "#4e1c00", tongue: "#db8550" },
+    },
   };
 
-  function renderAvatarMouthRig(avatarId) {
+  function renderAvatarMouthRig(avatarId, exprKey) {
     if (!avatarMouthGroup) return;
-    let m = AVATAR_MOUTH_OVERRIDES[avatarId];
-    if (!m) {
-      const rig = AVATAR_EYE_RIGS[avatarId];
-      if (!rig) {
-        avatarMouthGroup.innerHTML = "";
-        return;
-      }
-      const eyeMidX = (rig.lx + rig.rx) * 0.5;
-      const eyeMidY = (rig.ly + rig.ry) * 0.5;
-      const avgRy = (rig.lry + rig.rry) * 0.5;
-      const eyeSpan = Math.abs(rig.rx - rig.lx);
-      m = {
-        mx: eyeMidX,
-        my: eyeMidY + Math.max(avgRy * 1.45, eyeSpan * 0.34),
-        rx: Math.min(3.8, Math.max(2.0, eyeSpan * 0.16)),
-        ry: Math.min(2.8, Math.max(1.5, avgRy * 0.52)),
-        fill: rig.lash || "#3b1f2b",
-        tongue: "#f48fb1",
-      };
+    const spriteId = avatarId === "xiaoshu" ? "linglian" : avatarId;
+    const pack = AVATAR_MOUTH_RIGS[spriteId];
+    if (!pack) {
+      avatarMouthGroup.innerHTML = "";
+      return;
     }
+    const key = (exprKey === "happy" || exprKey === "curious") ? exprKey : "idle";
+    const m = pack[key] || pack.idle;
     const mx = m.mx.toFixed(1);
     const my = m.my.toFixed(1);
     const rx = m.rx.toFixed(1);
@@ -878,6 +951,7 @@
     if (!preset || !preset.image_url) {
       currentExprKey = "idle";
       if (avatarBlinkGroup) avatarBlinkGroup.style.display = "";
+      renderAvatarMouthRig(currentAvatarId, "idle");
       return;
     }
     const exprs = preset.expressions || {};
@@ -898,6 +972,7 @@
     if (avatarBlinkGroup) {
       avatarBlinkGroup.style.display = (effectiveKey === "idle") ? "" : "none";
     }
+    renderAvatarMouthRig(currentAvatarId, effectiveKey);
   }
 
   function setVisualState(state, emotion = "happy", opts = null) {
@@ -2267,7 +2342,7 @@
       });
     }
     renderAvatarBlinkRig(known);
-    renderAvatarMouthRig(known);
+    renderAvatarMouthRig(known, currentExprKey);
     renderAvatarSignatureFx(known);
     preloadAvatarExpressions(preset);
     syncAvatarExpressionSprite(document.body.dataset.state || "idle", document.body.dataset.emotion || "happy");
