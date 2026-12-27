@@ -1,0 +1,166 @@
+{
+  "benchmark": "xdm-r4c3dag",
+  "offline_only": true,
+  "pins": {
+    "benchmarks/xdm_r4c3dag/PROTOCOL.md": "f8938ad93ace806a4ad38b2ea0447daf0ff24a722a1bfe38d4cfffc7d6a56960",
+    "scripts/xdm_r4c3dag.py": "ba587cd2d1cc77d4490ab562100374f32227e0cea5313c2ed3018e928a898e89",
+    "scripts/xdm_r4c3c.py": "9fed8a057223fbc1bf460e090d6beed838c7e852eb8c8c4646a33209c1268864",
+    "server/session_kernel.py": "3da57aaedc95ad85765840b0639722ed236b97019817ef1d9a67d87ca2230df1"
+  },
+  "plans": [
+    {
+      "operation": "temperature_span",
+      "goal": "value",
+      "layers": [
+        [
+          "a",
+          "b",
+          "c"
+        ],
+        [
+          "aggregate"
+        ]
+      ],
+      "model_calls": 0,
+      "effects": []
+    },
+    {
+      "operation": "temperature_span",
+      "goal": "advice",
+      "layers": [
+        [
+          "a",
+          "b",
+          "c"
+        ],
+        [
+          "aggregate"
+        ],
+        [
+          "advice"
+        ]
+      ],
+      "model_calls": 1,
+      "effects": []
+    },
+    {
+      "operation": "temperature_mean",
+      "goal": "value",
+      "layers": [
+        [
+          "a",
+          "b",
+          "c"
+        ],
+        [
+          "aggregate"
+        ]
+      ],
+      "model_calls": 0,
+      "effects": []
+    },
+    {
+      "operation": "temperature_mean",
+      "goal": "advice",
+      "layers": [
+        [
+          "a",
+          "b",
+          "c"
+        ],
+        [
+          "aggregate"
+        ],
+        [
+          "advice"
+        ]
+      ],
+      "model_calls": 1,
+      "effects": []
+    },
+    {
+      "operation": "light_on",
+      "goal": "device",
+      "layers": [
+        [
+          "confirm"
+        ],
+        [
+          "write"
+        ]
+      ],
+      "model_calls": 0,
+      "effects": [
+        "change"
+      ]
+    },
+    {
+      "operation": "light_on_if_empty",
+      "goal": "device",
+      "layers": [
+        [
+          "sensor"
+        ],
+        [
+          "empty"
+        ],
+        [
+          "confirm"
+        ],
+        [
+          "write"
+        ]
+      ],
+      "model_calls": 0,
+      "effects": [
+        "change"
+      ]
+    }
+  ],
+  "valid": 30,
+  "order_invariant": 30,
+  "negative": {
+    "delete": 95,
+    "duplicate": 95,
+    "dangling": 95,
+    "rewire": 315,
+    "cycle": 30,
+    "duplicate_node": 30,
+    "cross_form": 30,
+    "node_budget": 30,
+    "capability": 45,
+    "hidden_write": 20,
+    "orphan": 20,
+    "source_origin": 25,
+    "source_data_type": 25,
+    "source_unit": 25,
+    "source_form": 25,
+    "revoked": 30,
+    "model_budget": 10,
+    "split_guard": 5
+  },
+  "reasons": {
+    "port_set": 95,
+    "duplicate_port": 95,
+    "invalid_edge": 95,
+    "wrong_producer": 175,
+    "cycle": 170,
+    "node_id": 30,
+    "graph_binding": 30,
+    "graph_size": 30,
+    "missing_capability": 45,
+    "operation_out_of_scope": 20,
+    "unused_node": 20,
+    "source_origin": 25,
+    "source_type": 25,
+    "source_unit": 25,
+    "source_binding": 25,
+    "stale_turn": 30,
+    "model_budget": 10,
+    "guard_mismatch": 5
+  },
+  "negative_total": 950,
+  "grants": 0,
+  "failures": [],
+  "contract_pass": true
+}
