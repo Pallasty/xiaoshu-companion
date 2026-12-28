@@ -1,0 +1,76 @@
+{
+  "contracts": {
+    "action": {
+      "min_binary_bits": 3,
+      "min_states": 5,
+      "three_bit_decodable": 1
+    },
+    "action_pending": {
+      "min_binary_bits": 3,
+      "min_states": 7,
+      "three_bit_decodable": 0
+    },
+    "facts": {
+      "min_binary_bits": 4,
+      "min_states": 16,
+      "three_bit_decodable": 0
+    }
+  },
+  "expanded": {
+    "column": null,
+    "conflicts": {},
+    "edges": 96,
+    "first_action_error": null,
+    "pairs": 16,
+    "states": 16
+  },
+  "fixed_core": {
+    "column": [
+      0,
+      0,
+      0
+    ],
+    "conflicts": {
+      "action": [
+        "S",
+        "SU"
+      ],
+      "action_pending": [
+        "",
+        "U"
+      ],
+      "facts": [
+        "",
+        "U"
+      ]
+    },
+    "edges": 96,
+    "first_action_error": "SU",
+    "pairs": 16,
+    "states": 8
+  },
+  "same_budget": [
+    {
+      "column": [
+        1,
+        1,
+        0
+      ],
+      "conflicts": {
+        "action_pending": [
+          "U",
+          "SH"
+        ],
+        "facts": [
+          "U",
+          "SH"
+        ]
+      },
+      "edges": 96,
+      "first_action_error": null,
+      "pairs": 16,
+      "states": 8
+    }
+  ],
+  "tested_columns": 27
+}
