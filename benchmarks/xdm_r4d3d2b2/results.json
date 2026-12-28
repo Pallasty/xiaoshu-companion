@@ -1,0 +1,778 @@
+{
+  "all": {
+    "all_attempts": {
+      "off": {
+        "attempted": 64,
+        "completed": 63,
+        "completion_tokens": {
+          "median": 12.0,
+          "n": 64,
+          "sum": 3615
+        },
+        "correct": 23,
+        "latency_ms": {
+          "median": 2734.5,
+          "n": 64,
+          "sum": 306857
+        },
+        "outcomes": {
+          "final": 57,
+          "invalid_json": 6,
+          "truncated": 1
+        },
+        "prompt_tokens": {
+          "median": 99.0,
+          "n": 64,
+          "sum": 7855
+        }
+      },
+      "on": {
+        "attempted": 64,
+        "completed": 62,
+        "completion_tokens": {
+          "median": 131.5,
+          "n": 64,
+          "sum": 15055
+        },
+        "correct": 59,
+        "latency_ms": {
+          "median": 7066.0,
+          "n": 64,
+          "sum": 696320
+        },
+        "outcomes": {
+          "final": 62,
+          "truncated": 2
+        },
+        "prompt_tokens": {
+          "median": 98.0,
+          "n": 64,
+          "sum": 7791
+        }
+      }
+    },
+    "baselines": {
+      "always_off": {
+        "completion_tokens": 2473,
+        "correct": 23,
+        "gains_vs_off": 0,
+        "latency_ms": 258863,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 0,
+        "requests": 62,
+        "token_records": 62
+      },
+      "always_on": {
+        "completion_tokens": 13007,
+        "correct": 59,
+        "gains_vs_off": 36,
+        "latency_ms": 614993,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 62,
+        "requests": 62,
+        "token_records": 62
+      },
+      "budget": {
+        "completion_tokens": 3656,
+        "correct": 39,
+        "gains_vs_off": 16,
+        "latency_ms": 294881,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 16,
+        "requests": 62,
+        "token_records": 62
+      },
+      "contract_first": {
+        "completion_tokens": 7493,
+        "correct": 43,
+        "gains_vs_off": 20,
+        "latency_ms": 495329,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 23,
+        "requests": 85,
+        "token_records": 85
+      },
+      "family": {
+        "completion_tokens": 5043,
+        "correct": 47,
+        "gains_vs_off": 24,
+        "latency_ms": 334248,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 24,
+        "requests": 62,
+        "token_records": 62
+      },
+      "oracle": {
+        "completion_tokens": 7817,
+        "correct": 59,
+        "gains_vs_off": 36,
+        "latency_ms": 426683,
+        "losses_vs_off": 0,
+        "n": 62,
+        "on": 36,
+        "requests": 62,
+        "token_records": 62
+      }
+    },
+    "by_family": {
+      "condition": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 8,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "dag": {
+        "both_correct": 5,
+        "both_wrong": 0,
+        "gain": 2,
+        "regression": 0,
+        "unavailable": 1
+      },
+      "evidence": {
+        "both_correct": 5,
+        "both_wrong": 0,
+        "gain": 3,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "extraction": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 8,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "math": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 8,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "plan": {
+        "both_correct": 5,
+        "both_wrong": 0,
+        "gain": 3,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "structure": {
+        "both_correct": 8,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "tool": {
+        "both_correct": 0,
+        "both_wrong": 3,
+        "gain": 4,
+        "regression": 0,
+        "unavailable": 1
+      }
+    },
+    "by_first": {
+      "off": {
+        "both_correct": 14,
+        "both_wrong": 1,
+        "gain": 17,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "on": {
+        "both_correct": 9,
+        "both_wrong": 2,
+        "gain": 19,
+        "regression": 0,
+        "unavailable": 2
+      }
+    },
+    "cells": {
+      "both_correct": 23,
+      "both_wrong": 3,
+      "gain": 36,
+      "regression": 0,
+      "unavailable": 2
+    },
+    "errors": {
+      "off": {
+        "action_only": 4,
+        "boolean_error": 2,
+        "dependency_error": 4,
+        "evidence_error": 3,
+        "invalid_json": 6,
+        "schema_error": 2,
+        "set_mismatch": 8,
+        "wrapped_match": 5,
+        "wrapped_mismatch": 6
+      },
+      "on": {
+        "action_only": 3
+      }
+    },
+    "gains_by_off_error": {
+      "action_only": 2,
+      "boolean_error": 2,
+      "dependency_error": 3,
+      "evidence_error": 3,
+      "invalid_json": 5,
+      "schema_error": 2,
+      "set_mismatch": 8,
+      "wrapped_match": 5,
+      "wrapped_mismatch": 6
+    },
+    "losses_by_on_error": {},
+    "paired": {
+      "correct": {
+        "off": 23,
+        "on": 59
+      },
+      "delta_completion_tokens": {
+        "median": 120.0,
+        "n": 62,
+        "positive": 61,
+        "sum": 10534
+      },
+      "delta_latency_ms": {
+        "median": 4132.5,
+        "n": 62,
+        "positive": 60,
+        "sum": 356130
+      },
+      "extra_ms_by_cell": {
+        "both_correct": 159450,
+        "both_wrong": 28860,
+        "gain": 167820
+      },
+      "n": 62,
+      "unavailable": 2
+    },
+    "pairs": 64,
+    "review_flags": [
+      "invalid_json",
+      "truncated"
+    ]
+  },
+  "build": "qwen4-35b-a3b-gsq-rco-iq3xxs-6a72ead-32f281fe8dda",
+  "mode": "development_only",
+  "new": {
+    "all_attempts": {
+      "off": {
+        "attempted": 56,
+        "completed": 55,
+        "completion_tokens": {
+          "median": 12.0,
+          "n": 56,
+          "sum": 3459
+        },
+        "correct": 19,
+        "latency_ms": {
+          "median": 2699.0,
+          "n": 56,
+          "sum": 282137
+        },
+        "outcomes": {
+          "final": 49,
+          "invalid_json": 6,
+          "truncated": 1
+        },
+        "prompt_tokens": {
+          "median": 99.0,
+          "n": 56,
+          "sum": 6871
+        }
+      },
+      "on": {
+        "attempted": 56,
+        "completed": 54,
+        "completion_tokens": {
+          "median": 131.5,
+          "n": 56,
+          "sum": 13469
+        },
+        "correct": 52,
+        "latency_ms": {
+          "median": 7066.0,
+          "n": 56,
+          "sum": 620836
+        },
+        "outcomes": {
+          "final": 54,
+          "truncated": 2
+        },
+        "prompt_tokens": {
+          "median": 98.0,
+          "n": 56,
+          "sum": 6815
+        }
+      }
+    },
+    "baselines": {
+      "always_off": {
+        "completion_tokens": 2317,
+        "correct": 19,
+        "gains_vs_off": 0,
+        "latency_ms": 234143,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 0,
+        "requests": 54,
+        "token_records": 54
+      },
+      "always_on": {
+        "completion_tokens": 11421,
+        "correct": 52,
+        "gains_vs_off": 33,
+        "latency_ms": 539509,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 54,
+        "requests": 54,
+        "token_records": 54
+      },
+      "budget": {
+        "completion_tokens": 3305,
+        "correct": 33,
+        "gains_vs_off": 14,
+        "latency_ms": 263301,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 14,
+        "requests": 54,
+        "token_records": 54
+      },
+      "contract_first": {
+        "completion_tokens": 6561,
+        "correct": 37,
+        "gains_vs_off": 18,
+        "latency_ms": 435752,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 20,
+        "requests": 74,
+        "token_records": 74
+      },
+      "family": {
+        "completion_tokens": 4532,
+        "correct": 40,
+        "gains_vs_off": 21,
+        "latency_ms": 296960,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 21,
+        "requests": 54,
+        "token_records": 54
+      },
+      "oracle": {
+        "completion_tokens": 7306,
+        "correct": 52,
+        "gains_vs_off": 33,
+        "latency_ms": 389395,
+        "losses_vs_off": 0,
+        "n": 54,
+        "on": 33,
+        "requests": 54,
+        "token_records": 54
+      }
+    },
+    "by_family": {
+      "condition": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 7,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "dag": {
+        "both_correct": 4,
+        "both_wrong": 0,
+        "gain": 2,
+        "regression": 0,
+        "unavailable": 1
+      },
+      "evidence": {
+        "both_correct": 4,
+        "both_wrong": 0,
+        "gain": 3,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "extraction": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 7,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "math": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 7,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "plan": {
+        "both_correct": 4,
+        "both_wrong": 0,
+        "gain": 3,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "structure": {
+        "both_correct": 7,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "tool": {
+        "both_correct": 0,
+        "both_wrong": 2,
+        "gain": 4,
+        "regression": 0,
+        "unavailable": 1
+      }
+    },
+    "by_first": {
+      "off": {
+        "both_correct": 10,
+        "both_wrong": 0,
+        "gain": 14,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "on": {
+        "both_correct": 9,
+        "both_wrong": 2,
+        "gain": 19,
+        "regression": 0,
+        "unavailable": 2
+      }
+    },
+    "cells": {
+      "both_correct": 19,
+      "both_wrong": 2,
+      "gain": 33,
+      "regression": 0,
+      "unavailable": 2
+    },
+    "errors": {
+      "off": {
+        "action_only": 3,
+        "boolean_error": 2,
+        "dependency_error": 4,
+        "evidence_error": 3,
+        "invalid_json": 6,
+        "schema_error": 2,
+        "set_mismatch": 7,
+        "wrapped_match": 4,
+        "wrapped_mismatch": 5
+      },
+      "on": {
+        "action_only": 2
+      }
+    },
+    "gains_by_off_error": {
+      "action_only": 2,
+      "boolean_error": 2,
+      "dependency_error": 3,
+      "evidence_error": 3,
+      "invalid_json": 5,
+      "schema_error": 2,
+      "set_mismatch": 7,
+      "wrapped_match": 4,
+      "wrapped_mismatch": 5
+    },
+    "losses_by_on_error": {},
+    "paired": {
+      "correct": {
+        "off": 19,
+        "on": 52
+      },
+      "delta_completion_tokens": {
+        "median": 120.0,
+        "n": 54,
+        "positive": 53,
+        "sum": 9104
+      },
+      "delta_latency_ms": {
+        "median": 4132.5,
+        "n": 54,
+        "positive": 52,
+        "sum": 305366
+      },
+      "extra_ms_by_cell": {
+        "both_correct": 137638,
+        "both_wrong": 12476,
+        "gain": 155252
+      },
+      "n": 54,
+      "unavailable": 2
+    },
+    "pairs": 56,
+    "review_flags": [
+      "invalid_json",
+      "truncated"
+    ]
+  },
+  "pins": {
+    "benchmarks/xdm_r4d3d2b2/PROTOCOL.md": "3dcc047ff3def0b25e212c21891ec29a155c9288af027fe27ea0558655109dfc",
+    "scripts/benchmark_xdm_r4d3d2b1.py": "115aef2f07bf91e23991aff614b1846affdb9043452e0f4a5af154806e12fcc0"
+  },
+  "plan": {
+    "calls": 128,
+    "order_sha256": "d6751733e0b3ca2b29bfd8be71aee54e0e5661926f8f42d113e4264e00d0b7c9",
+    "partition": "development",
+    "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+    "schema": "xdm-d3d2a-v1"
+  },
+  "repeat": {
+    "all_attempts": {
+      "off": {
+        "attempted": 8,
+        "completed": 8,
+        "completion_tokens": {
+          "median": 12.5,
+          "n": 8,
+          "sum": 156
+        },
+        "correct": 4,
+        "latency_ms": {
+          "median": 2792.5,
+          "n": 8,
+          "sum": 24720
+        },
+        "outcomes": {
+          "final": 8
+        },
+        "prompt_tokens": {
+          "median": 99.5,
+          "n": 8,
+          "sum": 984
+        }
+      },
+      "on": {
+        "attempted": 8,
+        "completed": 8,
+        "completion_tokens": {
+          "median": 139.0,
+          "n": 8,
+          "sum": 1586
+        },
+        "correct": 7,
+        "latency_ms": {
+          "median": 7132.5,
+          "n": 8,
+          "sum": 75484
+        },
+        "outcomes": {
+          "final": 8
+        },
+        "prompt_tokens": {
+          "median": 98.5,
+          "n": 8,
+          "sum": 976
+        }
+      }
+    },
+    "baselines": {
+      "always_off": {
+        "completion_tokens": 156,
+        "correct": 4,
+        "gains_vs_off": 0,
+        "latency_ms": 24720,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 0,
+        "requests": 8,
+        "token_records": 8
+      },
+      "always_on": {
+        "completion_tokens": 1586,
+        "correct": 7,
+        "gains_vs_off": 3,
+        "latency_ms": 75484,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 8,
+        "requests": 8,
+        "token_records": 8
+      },
+      "budget": {
+        "completion_tokens": 351,
+        "correct": 6,
+        "gains_vs_off": 2,
+        "latency_ms": 31580,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 2,
+        "requests": 8,
+        "token_records": 8
+      },
+      "contract_first": {
+        "completion_tokens": 932,
+        "correct": 6,
+        "gains_vs_off": 2,
+        "latency_ms": 59577,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 3,
+        "requests": 11,
+        "token_records": 11
+      },
+      "family": {
+        "completion_tokens": 511,
+        "correct": 7,
+        "gains_vs_off": 3,
+        "latency_ms": 37288,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 3,
+        "requests": 8,
+        "token_records": 8
+      },
+      "oracle": {
+        "completion_tokens": 511,
+        "correct": 7,
+        "gains_vs_off": 3,
+        "latency_ms": 37288,
+        "losses_vs_off": 0,
+        "n": 8,
+        "on": 3,
+        "requests": 8,
+        "token_records": 8
+      }
+    },
+    "by_family": {
+      "condition": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 1,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "dag": {
+        "both_correct": 1,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "evidence": {
+        "both_correct": 1,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "extraction": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 1,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "math": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 1,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "plan": {
+        "both_correct": 1,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "structure": {
+        "both_correct": 1,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "tool": {
+        "both_correct": 0,
+        "both_wrong": 1,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "by_first": {
+      "off": {
+        "both_correct": 4,
+        "both_wrong": 1,
+        "gain": 3,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "on": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "cells": {
+      "both_correct": 4,
+      "both_wrong": 1,
+      "gain": 3,
+      "regression": 0,
+      "unavailable": 0
+    },
+    "errors": {
+      "off": {
+        "action_only": 1,
+        "set_mismatch": 1,
+        "wrapped_match": 1,
+        "wrapped_mismatch": 1
+      },
+      "on": {
+        "action_only": 1
+      }
+    },
+    "gains_by_off_error": {
+      "set_mismatch": 1,
+      "wrapped_match": 1,
+      "wrapped_mismatch": 1
+    },
+    "losses_by_on_error": {},
+    "paired": {
+      "correct": {
+        "off": 4,
+        "on": 7
+      },
+      "delta_completion_tokens": {
+        "median": 125.5,
+        "n": 8,
+        "positive": 8,
+        "sum": 1430
+      },
+      "delta_latency_ms": {
+        "median": 4340.0,
+        "n": 8,
+        "positive": 8,
+        "sum": 50764
+      },
+      "extra_ms_by_cell": {
+        "both_correct": 21812,
+        "both_wrong": 16384,
+        "gain": 12568
+      },
+      "n": 8,
+      "unavailable": 0
+    },
+    "pairs": 8,
+    "review_flags": []
+  }
+}
