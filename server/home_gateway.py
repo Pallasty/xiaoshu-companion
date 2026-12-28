@@ -196,6 +196,16 @@ class HomeAssistantThinAdapter:
             )
 
 
+async def _read_adapter(name: str, read, **kwargs) -> dict[str, Any]:
+    """An unavailable source is not evidence against another device or proof of an outage."""
+    try:
+        result = await read(**kwargs)
+        return result if isinstance(result, dict) else result.to_dict()
+    except Exception as exc:
+        logger.warning("L0 read failed: %s (%s)", name, type(exc).__name__)
+        return {"adapter": name, "reachable": None, "read_error": True}
+
+
 class HomeControlGateway:
     """Single policy gateway governing all local home adapters (Onkyo eISCP, HA/MQTT, future nodes)."""
 
@@ -246,11 +256,12 @@ class HomeControlGateway:
         home_l1_enabled: bool = False,
     ) -> dict[str, Any]:
         """L0 read-only inventory of all local home adapters."""
-        onkyo_snap, ha_summary, ha_mcp, router = await asyncio.gather(
-            self.onkyo.get_status(l1_enabled=onkyo_l1_enabled), self.ha.get_summary(),
-            self.ha_mcp.get_status(), self.internet_router.status(),
+        onkyo, ha_summary, ha_mcp_status, router = await asyncio.gather(
+            _read_adapter("onkyo", self.onkyo.get_status, l1_enabled=onkyo_l1_enabled),
+            _read_adapter("home_assistant", self.ha.get_summary),
+            _read_adapter("home_assistant_mcp", self.ha_mcp.get_status),
+            _read_adapter("internet_router", self.internet_router.status),
         )
-        ha_mcp_status = ha_mcp.to_dict()
         mqtt_summary = {
             "adapter": "mqtt",
             "configured": bool(self.mqtt_broker),
@@ -269,7 +280,7 @@ class HomeControlGateway:
             },
             "adapters": {
                 "internet_router": router,
-                "onkyo": onkyo_snap.to_dict(),
+                "onkyo": onkyo,
                 "home_assistant": ha_summary,
                 "home_assistant_mcp": ha_mcp_status,
                 "mqtt": mqtt_summary,

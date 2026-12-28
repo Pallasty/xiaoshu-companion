@@ -45,7 +45,7 @@ async function main() {
       page.setDefaultTimeout(6000);
       await page.route('**/*', route=>{
         const url=new URL(route.request().url());
-        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock))/;
+        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/device-directory|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock))/;
         return url.origin===base && allowed.test(url.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
       await page.addInitScript(()=>localStorage.setItem('xiaoshu_member_id','dad'));
@@ -76,6 +76,20 @@ async function main() {
       document.querySelector('#advancedPasscodeForm').requestSubmit();
     });
     await pad.waitForFunction(()=>!document.querySelector('#advancedConfigPanel').classList.contains('hidden'));
+    for (const device of [parent, pad]) {
+      await device.evaluate(()=>document.querySelector('#deviceRefresh').click());
+      await device.waitForFunction(()=>document.querySelector('#deviceList').textContent.includes('安桥功放'));
+      const listing = device.locator('#deviceList');
+      assert.match(await listing.textContent(), /厨房/);
+      assert.match(await listing.textContent(), /书房/);
+      await device.evaluate(()=>{
+        const filter=document.querySelector('#deviceSearch');
+        filter.value='Onkyo'; filter.dispatchEvent(new Event('input'));
+      });
+      assert.match(await listing.textContent(), /安桥功放/);
+      assert.doesNotMatch(await listing.textContent(), /厨房|书房|MQTT/);
+    }
+    console.log('Desktop and phone: authenticated room groups and Onkyo alias passed');
     const chunks=[], ended=[];
     for (const [page,label] of [[parent,'desktop'],[pad,'phone']]) {
       // Count protocol events only; never keep audio or tokens.
@@ -151,6 +165,9 @@ async function main() {
     await parent.waitForFunction(()=>document.querySelector('#broadcastResult').textContent.includes('已跳过 1'));
     assert.equal(await parent.locator('#broadcastText').textContent(),'测试二');
     assert.equal(await pad.locator('#broadcastText').textContent(),'');
+    await parent.evaluate(()=>document.querySelector('#advancedLockNowBtn').click());
+    assert.equal(await parent.locator('#deviceList').textContent(),'');
+    assert.equal(await parent.locator('#deviceSearch').inputValue(),'');
     console.log('Two Chrome clients: admin send, room isolation, displayed receipt, DND after reconnect and skip count passed');
   } finally {
     if(browser) await browser.close();

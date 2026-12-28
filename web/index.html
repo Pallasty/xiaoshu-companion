@@ -583,6 +583,15 @@
               </div>
               <div class="meta-line" id="routerResult" role="status"></div>
             </div>
+            <section class="advanced-section" aria-labelledby="deviceHeading">
+              <div class="drawer-row">
+                <strong id="deviceHeading">家庭设备目录</strong>
+                <button class="mini-btn" type="button" id="deviceRefresh">读取目录</button>
+              </div>
+              <p class="meta-line" id="deviceNote" role="status">只读 · 终端按房间和类型分组，服务不计为设备。</p>
+              <input id="deviceSearch" aria-label="筛选家庭设备" type="search" autocomplete="off" placeholder="按房间、名称或别名筛选" hidden />
+              <div id="deviceList"></div>
+            </section>
             <div class="advanced-section" id="relayPanel">
               <strong>跨端接力 · 一次状态答复</strong>
               <p class="meta-line">两端以同一成员分别解锁。先在个人手机上生成接力码，再在原端输入。仅接续 Freehand 进度或家庭状态未下发的语音，请保持页面在前台。</p>

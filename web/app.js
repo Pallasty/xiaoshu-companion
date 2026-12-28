@@ -2843,6 +2843,7 @@
 
   function lockAdvancedConfig(notifyServer = false, reason = "manual_or_unspecified") {
     closeOperations?.();
+    resetDeviceDirectory();
     broadcasts?.reset();
     window.xiaoshuRoleWorkflows?.clear();
     clearAgentPolicyCache();
@@ -4610,6 +4611,77 @@
       updateVoiceprintButtonLabels();
     }
   }
+
+  const deviceRefresh = document.getElementById('deviceRefresh');
+  const deviceSearch = document.getElementById('deviceSearch');
+  const deviceNote = document.getElementById('deviceNote');
+  const deviceList = document.getElementById('deviceList');
+  let deviceSnapshot = null;
+  let deviceRequest = 0;
+
+  function resetDeviceDirectory() {
+    deviceRequest++;
+    deviceSnapshot = null;
+    deviceRefresh.disabled = false;
+    deviceSearch.hidden = true;
+    deviceSearch.value = '';
+    deviceList.replaceChildren();
+    deviceNote.textContent = '只读 · 终端按房间和类型分组，服务不计为设备。';
+  }
+
+  function renderDeviceDirectory() {
+    if (!deviceSnapshot) return;
+    const term = deviceSearch.value.trim().toLowerCase();
+    const clock = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN');
+    const matches = deviceSnapshot.entries.filter(item =>
+      [item.name, ...item.aliases, ...item.rooms].some(label => label.toLowerCase().includes(term)));
+    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · 仅查看`;
+    deviceList.replaceChildren();
+    for (const [kind, heading] of [['device', '设备'], ['terminal', '在线终端'], ['service', '接入服务']]) {
+      const rows = matches.filter(item => item.kind === kind);
+      if (!rows.length) continue;
+      const title = document.createElement('h4');
+      title.textContent = heading;
+      deviceList.append(title);
+      for (const item of rows) {
+        const row = document.createElement('div');
+        const name = document.createElement('strong');
+        const count = item.count > 1 ? ` × ${item.count}` : '';
+        name.textContent = [...item.rooms, item.name + count].join(' · ');
+        const detail = document.createElement('div');
+        detail.className = 'meta-line';
+        const age = item.checked_at ? ` (${clock(item.checked_at)})` : '';
+        detail.textContent = `${item.source}${age} · ${item.capabilities.join('、')} · ${item.access}`;
+        row.append(name, `　${item.status}`, detail);
+        deviceList.append(row);
+      }
+    }
+  }
+
+  deviceSearch.addEventListener('input', renderDeviceDirectory);
+  deviceRefresh.addEventListener('click', async () => {
+    if (!advancedUnlockToken) return;
+    resetDeviceDirectory();
+    const request = deviceRequest, grant = advancedUnlockToken;
+    deviceRefresh.disabled = true;
+    deviceNote.textContent = '正在读取本机网关和在线终端…';
+    try {
+      const response = await privateFetch('/api/parent/device-directory', {cache:'no-store'});
+      if (!response.ok) throw new Error('unavailable');
+      const data = await response.json();
+      if (request !== deviceRequest || grant !== advancedUnlockToken) return;
+      deviceSnapshot = data;
+      deviceSearch.hidden = false;
+      renderDeviceDirectory();
+    } catch (_) {
+      if (request === deviceRequest && grant === advancedUnlockToken) {
+        resetDeviceDirectory();
+        deviceNote.textContent = '目录不可用，请检查高级授权及家庭只读权限。';
+      }
+    } finally {
+      if (request === deviceRequest) deviceRefresh.disabled = false;
+    }
+  });
 
   async function refreshGatewayStatus() {
     if (!gatewayLine) return;

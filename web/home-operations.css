@@ -19,3 +19,8 @@
 #fhLog td,#fhLog th { padding:6px 12px; text-align:left; border:1px solid #e0e3ea; }
 #fhLog th { background:#f4f5f7; }
 @media(max-width:540px) { #fhDialog #fhSession { flex-basis:100%; order:1; } #fhStatus {order:2;} #fhDialog strong:first-child { margin-right:auto; } }
+#deviceSearch:not([hidden]) { box-sizing:border-box; width:100%; min-height:44px; padding:8px 12px; border-radius:10px; border:1px solid #98a6b4; font:inherit; }
+#deviceList { max-height:45dvh; overflow:auto; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+#deviceList h4 { margin:12px 0 0; font-size:13px; letter-spacing:.08em; }
+#deviceList > div { padding:9px 0; border-bottom:1px solid #93a3b43d; }
+#deviceList .meta-line { white-space:normal; }

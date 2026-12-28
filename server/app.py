@@ -61,7 +61,7 @@ from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
 from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
 from .intent import INTENT_MEMORY, classify_tool_intent, incomplete_utterance, intent_bridge_reply, local_status_query
-from . import role_workflows, status_snapshot
+from . import device_directory, role_workflows, status_snapshot
 from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
@@ -839,6 +839,28 @@ async def home_gateway_devices():
         home_l1_enabled=RUNTIME.controls.home_l1_enabled,
     )
     return JSONResponse({"ok": True, **inv})
+
+
+@app.get("/api/parent/device-directory")
+async def parent_device_directory(request: Request):
+    grant = request.headers.get("X-Advanced-Token")
+
+    def authorized():
+        member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
+        return (member and not _privacy_locked(member.member_id)
+                and "home_status" in role_workflows.effective_tools(load_role_workflow(member.role)))
+
+    if not authorized():
+        return JSONResponse({"ok": False}, status_code=403)
+    inventory = await RUNTIME.home_gateway.list_devices_l0(
+        onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+        home_l1_enabled=RUNTIME.controls.home_l1_enabled,
+    )
+    if not authorized():
+        return JSONResponse({"ok": False}, status_code=403)
+    entries = device_directory.directory(inventory, _local_terminal_inventory())
+    return JSONResponse({"entries": entries, "generated_at": int(time.time())},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/home/action")
@@ -4086,7 +4108,7 @@ async def _handle_turn(
             if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
                 current = frozenset()
             parts = [
-                status_snapshot.summarize(name, results[name], only_router=status_snapshot.router_only(child_text))
+                status_snapshot.summarize(name, results[name], query=child_text)
                 if name in results and name in current
                 else f"当前未开放{role_workflows.TOOL_LABELS[name]}查询。"
                 for name in checks
