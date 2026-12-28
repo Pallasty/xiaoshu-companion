@@ -4,52 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from decimal import Decimal
-from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
 from scripts.benchmark_xdm_r4c3dag import ROOT
-from scripts.collect_xdm_r4d3d2a import OUTCOMES, _final, _tokens
 from scripts.collect_xdm_r4d3d2b2d import manifest
+from scripts.xdm_r4d3d_trace import validated
 from scripts.xdm_r4d3d1 import CELLS, _decode, judge
 from scripts.xdm_r4d3d2b2d import ACTIONS, ARMS, CAPS, SUFFIX, Case, design, keyword_action
-
-FIELDS = {"run", "build", "plan", "seq", "task", "arm", "reason", "answer", "latency_ms",
-          "prompt_tokens", "completion_tokens"}
 
 
 def _validated(cases: tuple[Case, ...], lines: Iterable[str], build: str) -> Iterator[dict[str, Any]]:
     fingerprint = manifest(cases)["plan"]
     steps = ((case.task.task_id, arm) for case in cases for arm in case.arms)
-    run = None
-    for i, (step, text) in enumerate(zip_longest(steps, lines)):
-        if step is None or text is None:
-            raise ValueError("wrong trace length")
-        row = _decode(text, 131072)
-        if type(row) is not dict or row.keys() != FIELDS:
-            raise ValueError("invalid trace fields")
-        if i == 0:
-            run = row["run"]
-            if type(run) is not str or not re.fullmatch("[0-9a-f]{32}", run):
-                raise ValueError("invalid run")
-        if (row["run"] != run or row["build"] != build or row["plan"] != fingerprint
-                or type(row["seq"]) is not int or row["seq"] != i or (row["task"], row["arm"]) != step):
-            raise ValueError("trace binding mismatch")
-        if type(row["latency_ms"]) is not int or row["latency_ms"] <= 0:
-            raise ValueError("invalid duration")
-        _tokens(row["prompt_tokens"])
-        _tokens(row["completion_tokens"])
-        reason, answer = row["reason"], row["answer"]
-        if (type(reason) is not str or reason not in OUTCOMES
-                or (OUTCOMES[reason] != "ok" and answer is not None)
-                or (reason == "invalid_json" and answer != "")
-                or (reason == "final" and (type(answer) is not str or _final(answer) != (reason, answer)))):
-            raise ValueError("answer/status mismatch")
-        yield row
+    yield from validated(steps, fingerprint, lines, build)
 
 
 def _shape(panel: str, answer: str) -> bool:

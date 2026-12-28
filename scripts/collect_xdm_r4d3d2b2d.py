@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import http.client
 import json
 import os
 import re
-import time
-import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from scripts.benchmark_xdm_r4c3dag import ROOT
-from scripts.collect_xdm_r4d3d2a import Transport, _parse, local_qwen4
+from scripts.collect_xdm_r4d3d2a import Transport, local_qwen4
+from scripts.xdm_r4d3d_trace import capture_steps
 from scripts.xdm_r4d3d2b2d import PINS, Case, design, payload
 
 
@@ -27,27 +25,8 @@ def manifest(cases: tuple[Case, ...]) -> dict[str, Any]:
 
 def capture(cases: tuple[Case, ...], build: str, send: Transport) -> Iterator[str]:
     """Single pass; no retries and no exception text or intermediate reasoning saved."""
-    run, fingerprint = uuid.uuid4().hex, manifest(cases)["plan"]
-    seq = 0
-    for case in cases:
-        for arm in case.arms:
-            request = payload(case, arm)
-            answer = inputs = outputs = None
-            start = time.monotonic_ns()
-            try:
-                reason, answer, inputs, outputs = _parse(send(request))
-            except TimeoutError:
-                reason = "timeout"
-            except (OSError, http.client.HTTPException):
-                reason = "transport"
-            except ValueError:
-                reason = "response"
-            elapsed = max(1, (time.monotonic_ns() - start + 999_999) // 1_000_000)
-            yield json.dumps({"run": run, "build": build, "plan": fingerprint, "seq": seq,
-                              "task": case.task.task_id, "arm": arm, "reason": reason, "answer": answer,
-                              "latency_ms": elapsed, "prompt_tokens": inputs, "completion_tokens": outputs},
-                             ensure_ascii=False)
-            seq += 1
+    steps = ((c.task.task_id, arm, payload(c, arm)) for c in cases for arm in c.arms)
+    yield from capture_steps(steps, manifest(cases)["plan"], build, send)
 
 
 def main() -> None:

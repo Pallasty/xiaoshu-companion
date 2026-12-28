@@ -1,0 +1,817 @@
+{
+  "all": {
+    "always_off": {
+      "arms": {
+        "off": 128
+      },
+      "completed": 127,
+      "completion_tokens": 6368,
+      "conforming": 74,
+      "correct": 49,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 442570,
+      "median_ms": 2297.5,
+      "n": 128,
+      "outcomes": {
+        "boundary": 1,
+        "final": 102,
+        "invalid_json": 25
+      },
+      "p95_ms": 9243,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 0,
+        "completed": 15,
+        "conforming": 0,
+        "correct": 0,
+        "n": 16
+      }
+    },
+    "always_on": {
+      "arms": {
+        "on": 128
+      },
+      "completed": 127,
+      "completion_tokens": 32493,
+      "conforming": 106,
+      "correct": 101,
+      "evidence": {
+        "completed": 16,
+        "conforming": 7,
+        "correct": 7,
+        "n": 16
+      },
+      "latency_ms": 1343010,
+      "median_ms": 7057.5,
+      "n": 128,
+      "outcomes": {
+        "final": 126,
+        "invalid_json": 1,
+        "truncated": 1
+      },
+      "p95_ms": 30509,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 5,
+        "completed": 15,
+        "conforming": 6,
+        "correct": 5,
+        "n": 16
+      }
+    },
+    "budget": {
+      "arms": {
+        "off": 96,
+        "on": 32
+      },
+      "completed": 127,
+      "completion_tokens": 7588,
+      "conforming": 92,
+      "correct": 67,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 483771,
+      "median_ms": 2641.5,
+      "n": 128,
+      "outcomes": {
+        "boundary": 1,
+        "final": 111,
+        "invalid_json": 16
+      },
+      "p95_ms": 9243,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 0,
+        "completed": 15,
+        "conforming": 0,
+        "correct": 0,
+        "n": 16
+      }
+    },
+    "contract_first": {
+      "arms": {
+        "off": 128,
+        "on": 54
+      },
+      "completed": 127,
+      "completion_tokens": 17622,
+      "conforming": 115,
+      "correct": 89,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 920312,
+      "median_ms": 4486.0,
+      "n": 128,
+      "outcomes": {
+        "boundary": 1,
+        "final": 154,
+        "invalid_json": 26,
+        "truncated": 1
+      },
+      "p95_ms": 22795,
+      "requests": 182,
+      "token_records": 182,
+      "tool": {
+        "action_correct": 5,
+        "completed": 15,
+        "conforming": 6,
+        "correct": 5,
+        "n": 16
+      }
+    },
+    "family": {
+      "arms": {
+        "off": 80,
+        "on": 48
+      },
+      "completed": 127,
+      "completion_tokens": 9782,
+      "conforming": 104,
+      "correct": 80,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 558996,
+      "median_ms": 3420.0,
+      "n": 128,
+      "outcomes": {
+        "boundary": 1,
+        "final": 117,
+        "invalid_json": 10
+      },
+      "p95_ms": 9660,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 0,
+        "completed": 15,
+        "conforming": 0,
+        "correct": 0,
+        "n": 16
+      }
+    },
+    "hybrid_contract": {
+      "arms": {
+        "off": 48,
+        "on": 48,
+        "schema": 32
+      },
+      "completed": 128,
+      "completion_tokens": 7870,
+      "conforming": 120,
+      "correct": 82,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 486237,
+      "median_ms": 3083.5,
+      "n": 128,
+      "outcomes": {
+        "final": 125,
+        "invalid_json": 3
+      },
+      "p95_ms": 8258,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 2,
+        "completed": 16,
+        "conforming": 16,
+        "correct": 2,
+        "n": 16
+      }
+    },
+    "oracle": {
+      "arms": {
+        "off": 53,
+        "on": 49,
+        "schema": 26
+      },
+      "completed": 128,
+      "completion_tokens": 12920,
+      "conforming": 126,
+      "correct": 107,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 11,
+        "n": 16
+      },
+      "latency_ms": 665358,
+      "median_ms": 2603.0,
+      "n": 128,
+      "outcomes": {
+        "final": 128
+      },
+      "p95_ms": 19535,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 6,
+        "completed": 16,
+        "conforming": 15,
+        "correct": 6,
+        "n": 16
+      }
+    },
+    "schema_first": {
+      "arms": {
+        "off": 64,
+        "schema": 64
+      },
+      "completed": 128,
+      "completion_tokens": 2665,
+      "conforming": 121,
+      "correct": 58,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "latency_ms": 309176,
+      "median_ms": 2063.0,
+      "n": 128,
+      "outcomes": {
+        "final": 124,
+        "invalid_json": 4
+      },
+      "p95_ms": 5605,
+      "requests": 128,
+      "token_records": 128,
+      "tool": {
+        "action_correct": 2,
+        "completed": 16,
+        "conforming": 16,
+        "correct": 2,
+        "n": 16
+      }
+    }
+  },
+  "build": "b1-6a72ead",
+  "by_family": {
+    "condition": {
+      "off": {
+        "completed": 16,
+        "conforming": 0,
+        "correct": 0,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 16,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 0,
+        "gain": 16,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "schema": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 7,
+        "n": 16
+      },
+      "schema_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 9,
+        "gain": 7,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "dag": {
+      "off": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 7,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 12,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 6,
+        "both_wrong": 3,
+        "gain": 6,
+        "regression": 1,
+        "unavailable": 0
+      }
+    },
+    "evidence": {
+      "off": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 7,
+        "correct": 7,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 5,
+        "both_wrong": 5,
+        "gain": 2,
+        "regression": 4,
+        "unavailable": 0
+      }
+    },
+    "extraction": {
+      "off": {
+        "completed": 16,
+        "conforming": 14,
+        "correct": 14,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 16,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 14,
+        "both_wrong": 0,
+        "gain": 2,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "math": {
+      "off": {
+        "completed": 16,
+        "conforming": 1,
+        "correct": 0,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 13,
+        "correct": 13,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 3,
+        "gain": 13,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "schema": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 0,
+        "n": 16
+      },
+      "schema_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 16,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "plan": {
+      "off": {
+        "completed": 16,
+        "conforming": 11,
+        "correct": 11,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 16,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 11,
+        "both_wrong": 0,
+        "gain": 5,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "structure": {
+      "off": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 8,
+        "n": 16
+      },
+      "on": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 16,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 8,
+        "both_wrong": 0,
+        "gain": 8,
+        "regression": 0,
+        "unavailable": 0
+      },
+      "schema": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 8,
+        "n": 16
+      },
+      "schema_vs_off": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 0,
+        "regression": 0,
+        "unavailable": 0
+      }
+    },
+    "tool": {
+      "off": {
+        "completed": 15,
+        "conforming": 0,
+        "correct": 0,
+        "n": 16
+      },
+      "on": {
+        "completed": 15,
+        "conforming": 6,
+        "correct": 5,
+        "n": 16
+      },
+      "on_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 9,
+        "gain": 5,
+        "regression": 0,
+        "unavailable": 2
+      },
+      "schema": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 2,
+        "n": 16
+      },
+      "schema_vs_off": {
+        "both_correct": 0,
+        "both_wrong": 13,
+        "gain": 2,
+        "regression": 0,
+        "unavailable": 1
+      }
+    }
+  },
+  "capture": {
+    "completion_tokens": 39561,
+    "latency_ms": 1909561,
+    "outcomes": {
+      "boundary": 1,
+      "final": 292,
+      "invalid_json": 26,
+      "truncated": 1
+    },
+    "requests": 320,
+    "token_records": 320
+  },
+  "common": {
+    "always_off": {
+      "arms": {
+        "off": 126
+      },
+      "completed": 126,
+      "completion_tokens": 5642,
+      "conforming": 74,
+      "correct": 49,
+      "delta_ms_vs_on": -873222,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 0,
+      "latency_ms": 413127,
+      "losses_vs_off": 0,
+      "median_ms": 2296.5,
+      "n": 126,
+      "outcomes": {
+        "final": 101,
+        "invalid_json": 25
+      },
+      "p95_ms": 8308,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 0,
+        "completed": 14,
+        "conforming": 0,
+        "correct": 0,
+        "n": 14
+      }
+    },
+    "always_on": {
+      "arms": {
+        "on": 126
+      },
+      "completed": 126,
+      "completion_tokens": 30968,
+      "conforming": 106,
+      "correct": 101,
+      "delta_ms_vs_on": 0,
+      "evidence": {
+        "completed": 16,
+        "conforming": 7,
+        "correct": 7,
+        "n": 16
+      },
+      "gains_vs_off": 57,
+      "latency_ms": 1286349,
+      "losses_vs_off": 5,
+      "median_ms": 6906.0,
+      "n": 126,
+      "outcomes": {
+        "final": 125,
+        "invalid_json": 1
+      },
+      "p95_ms": 26427,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 5,
+        "completed": 14,
+        "conforming": 6,
+        "correct": 5,
+        "n": 14
+      }
+    },
+    "budget": {
+      "arms": {
+        "off": 94,
+        "on": 32
+      },
+      "completed": 126,
+      "completion_tokens": 6862,
+      "conforming": 92,
+      "correct": 67,
+      "delta_ms_vs_on": -832021,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 18,
+      "latency_ms": 454328,
+      "losses_vs_off": 0,
+      "median_ms": 2641.5,
+      "n": 126,
+      "outcomes": {
+        "final": 110,
+        "invalid_json": 16
+      },
+      "p95_ms": 7010,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 0,
+        "completed": 14,
+        "conforming": 0,
+        "correct": 0,
+        "n": 14
+      }
+    },
+    "contract_first": {
+      "arms": {
+        "off": 126,
+        "on": 52
+      },
+      "completed": 126,
+      "completion_tokens": 15371,
+      "conforming": 115,
+      "correct": 89,
+      "delta_ms_vs_on": -452141,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 40,
+      "latency_ms": 834208,
+      "losses_vs_off": 0,
+      "median_ms": 4460.0,
+      "n": 126,
+      "outcomes": {
+        "final": 152,
+        "invalid_json": 26
+      },
+      "p95_ms": 20234,
+      "requests": 178,
+      "token_records": 178,
+      "tool": {
+        "action_correct": 5,
+        "completed": 14,
+        "conforming": 6,
+        "correct": 5,
+        "n": 14
+      }
+    },
+    "family": {
+      "arms": {
+        "off": 78,
+        "on": 48
+      },
+      "completed": 126,
+      "completion_tokens": 9056,
+      "conforming": 104,
+      "correct": 80,
+      "delta_ms_vs_on": -756796,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 31,
+      "latency_ms": 529553,
+      "losses_vs_off": 0,
+      "median_ms": 3420.0,
+      "n": 126,
+      "outcomes": {
+        "final": 116,
+        "invalid_json": 10
+      },
+      "p95_ms": 9435,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 0,
+        "completed": 14,
+        "conforming": 0,
+        "correct": 0,
+        "n": 14
+      }
+    },
+    "hybrid_contract": {
+      "arms": {
+        "off": 48,
+        "on": 48,
+        "schema": 30
+      },
+      "completed": 126,
+      "completion_tokens": 7824,
+      "conforming": 118,
+      "correct": 82,
+      "delta_ms_vs_on": -805431,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 33,
+      "latency_ms": 480918,
+      "losses_vs_off": 0,
+      "median_ms": 3083.5,
+      "n": 126,
+      "outcomes": {
+        "final": 123,
+        "invalid_json": 3
+      },
+      "p95_ms": 8258,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 2,
+        "completed": 14,
+        "conforming": 14,
+        "correct": 2,
+        "n": 14
+      }
+    },
+    "oracle": {
+      "arms": {
+        "off": 53,
+        "on": 49,
+        "schema": 24
+      },
+      "completed": 126,
+      "completion_tokens": 12874,
+      "conforming": 124,
+      "correct": 107,
+      "delta_ms_vs_on": -626310,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 11,
+        "n": 16
+      },
+      "gains_vs_off": 58,
+      "latency_ms": 660039,
+      "losses_vs_off": 0,
+      "median_ms": 2603.0,
+      "n": 126,
+      "outcomes": {
+        "final": 126
+      },
+      "p95_ms": 19535,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 6,
+        "completed": 14,
+        "conforming": 13,
+        "correct": 6,
+        "n": 14
+      }
+    },
+    "schema_first": {
+      "arms": {
+        "off": 64,
+        "schema": 62
+      },
+      "completed": 126,
+      "completion_tokens": 2619,
+      "conforming": 119,
+      "correct": 58,
+      "delta_ms_vs_on": -982492,
+      "evidence": {
+        "completed": 16,
+        "conforming": 16,
+        "correct": 9,
+        "n": 16
+      },
+      "gains_vs_off": 9,
+      "latency_ms": 303857,
+      "losses_vs_off": 0,
+      "median_ms": 2063.0,
+      "n": 126,
+      "outcomes": {
+        "final": 122,
+        "invalid_json": 4
+      },
+      "p95_ms": 5605,
+      "requests": 126,
+      "token_records": 126,
+      "tool": {
+        "action_correct": 2,
+        "completed": 14,
+        "conforming": 14,
+        "correct": 2,
+        "n": 14
+      }
+    }
+  },
+  "design": {
+    "base": {
+      "calls": 256,
+      "order_sha256": "6e0870b4d8e2edc7930b4887b75c188379f04c6224fb574123d53a2f45ffea80",
+      "partition": "evaluation",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1"
+    },
+    "calls": 320,
+    "plan": "f4e73a09a7fafd1e8e5bccea32ddd311256552514c3171148b515317a7a5a8e3",
+    "tasks": 128
+  },
+  "mode": "evaluation_only",
+  "on_vs_off": {
+    "both_correct": 44,
+    "both_wrong": 20,
+    "gain": 57,
+    "regression": 5,
+    "unavailable": 2
+  }
+}
