@@ -1,0 +1,8 @@
+{"completion_tokens": 160, "correct": true, "family": "plan", "latency_ms": 97046, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 137, "correct": true, "family": "extraction", "latency_ms": 90380, "prompt_tokens": 235, "reason": "final"}
+{"action_ok": false, "binding_ok": true, "completion_tokens": 247, "correct": false, "family": "tool", "latency_ms": 149701, "prompt_tokens": 234, "reason": "final"}
+{"completion_tokens": 172, "correct": true, "family": "structure", "latency_ms": 105377, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 128, "correct": true, "family": "condition", "latency_ms": 83356, "prompt_tokens": 205, "reason": "final"}
+{"completion_tokens": 164, "correct": true, "family": "math", "latency_ms": 101620, "prompt_tokens": 218, "reason": "final"}
+{"completion_tokens": 349, "correct": true, "family": "dag", "latency_ms": 216899, "prompt_tokens": 415, "reason": "final"}
+{"completion_tokens": 206, "correct": true, "family": "evidence", "latency_ms": 122191, "prompt_tokens": 243, "reason": "final"}

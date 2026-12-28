@@ -1,0 +1,58 @@
+{
+  "condition": {
+    "additional": 0,
+    "answered": 16,
+    "correct": 16,
+    "n": 16,
+    "qwen_any": 16
+  },
+  "dag": {
+    "additional": 0,
+    "answered": 0,
+    "correct": 0,
+    "n": 16,
+    "qwen_any": 13
+  },
+  "evidence": {
+    "additional": 5,
+    "answered": 16,
+    "correct": 16,
+    "n": 16,
+    "qwen_any": 11
+  },
+  "extraction": {
+    "additional": 0,
+    "answered": 16,
+    "correct": 16,
+    "n": 16,
+    "qwen_any": 16
+  },
+  "math": {
+    "additional": 3,
+    "answered": 16,
+    "correct": 16,
+    "n": 16,
+    "qwen_any": 13
+  },
+  "plan": {
+    "additional": 0,
+    "answered": 0,
+    "correct": 0,
+    "n": 16,
+    "qwen_any": 16
+  },
+  "structure": {
+    "additional": 0,
+    "answered": 0,
+    "correct": 0,
+    "n": 16,
+    "qwen_any": 16
+  },
+  "tool": {
+    "additional": 0,
+    "answered": 0,
+    "correct": 0,
+    "n": 16,
+    "qwen_any": 6
+  }
+}

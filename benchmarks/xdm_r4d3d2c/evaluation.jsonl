@@ -1,0 +1,128 @@
+{"completion_tokens": 198, "correct": true, "family": "evidence", "latency_ms": 120099, "prompt_tokens": 243, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 249, "correct": true, "family": "tool", "latency_ms": 142307, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 192, "correct": true, "family": "math", "latency_ms": 110976, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 225, "correct": true, "family": "evidence", "latency_ms": 132220, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 184, "correct": true, "family": "structure", "latency_ms": 105401, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 216, "correct": true, "family": "evidence", "latency_ms": 121896, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 106, "correct": true, "family": "extraction", "latency_ms": 68592, "prompt_tokens": 237, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 333, "correct": true, "family": "tool", "latency_ms": 180934, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 186, "correct": true, "family": "plan", "latency_ms": 108995, "prompt_tokens": 215, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 262, "correct": true, "family": "tool", "latency_ms": 148987, "prompt_tokens": 237, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 231, "correct": true, "family": "tool", "latency_ms": 136823, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 256, "correct": true, "family": "math", "latency_ms": 157766, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 102, "correct": true, "family": "extraction", "latency_ms": 71899, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 130, "correct": true, "family": "extraction", "latency_ms": 86273, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 371, "correct": true, "family": "dag", "latency_ms": 226082, "prompt_tokens": 438, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 74421, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 187, "correct": true, "family": "plan", "latency_ms": 116150, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 210, "correct": true, "family": "structure", "latency_ms": 132216, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 199, "correct": true, "family": "evidence", "latency_ms": 122002, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 181, "correct": true, "family": "structure", "latency_ms": 108356, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 212, "correct": true, "family": "structure", "latency_ms": 119367, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 70834, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 175, "correct": true, "family": "plan", "latency_ms": 101250, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 172, "correct": true, "family": "math", "latency_ms": 101127, "prompt_tokens": 215, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 229, "correct": true, "family": "tool", "latency_ms": 128308, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 219, "correct": true, "family": "structure", "latency_ms": 124456, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 671, "correct": true, "family": "dag", "latency_ms": 357795, "prompt_tokens": 433, "reason": "final"}
+{"completion_tokens": 137, "correct": true, "family": "condition", "latency_ms": 81754, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 107, "correct": true, "family": "extraction", "latency_ms": 69118, "prompt_tokens": 237, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 268, "correct": true, "family": "tool", "latency_ms": 157390, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 206, "correct": true, "family": "evidence", "latency_ms": 127182, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 137, "correct": true, "family": "condition", "latency_ms": 82943, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 129, "correct": true, "family": "extraction", "latency_ms": 79770, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 625, "correct": true, "family": "dag", "latency_ms": 353787, "prompt_tokens": 415, "reason": "final"}
+{"completion_tokens": 137, "correct": true, "family": "condition", "latency_ms": 84018, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 196, "correct": true, "family": "structure", "latency_ms": 112390, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 102, "correct": true, "family": "extraction", "latency_ms": 67486, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 160, "correct": true, "family": "condition", "latency_ms": 94446, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 144, "correct": true, "family": "condition", "latency_ms": 87898, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 144, "correct": true, "family": "condition", "latency_ms": 86014, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 422, "correct": true, "family": "dag", "latency_ms": 236675, "prompt_tokens": 415, "reason": "final"}
+{"completion_tokens": 167, "correct": true, "family": "plan", "latency_ms": 99694, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 159, "correct": true, "family": "math", "latency_ms": 93767, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 217, "correct": true, "family": "math", "latency_ms": 129888, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 225, "correct": true, "family": "math", "latency_ms": 132303, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 189, "correct": true, "family": "structure", "latency_ms": 112811, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 351, "correct": true, "family": "dag", "latency_ms": 202940, "prompt_tokens": 406, "reason": "final"}
+{"completion_tokens": 144, "correct": true, "family": "condition", "latency_ms": 88613, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 197, "correct": true, "family": "evidence", "latency_ms": 120695, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 200, "correct": true, "family": "evidence", "latency_ms": 121613, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 74564, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 155, "correct": true, "family": "condition", "latency_ms": 95691, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 239, "correct": true, "family": "math", "latency_ms": 141343, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 213, "correct": true, "family": "math", "latency_ms": 122723, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 200, "correct": true, "family": "evidence", "latency_ms": 124330, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 315, "correct": true, "family": "dag", "latency_ms": 197496, "prompt_tokens": 402, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 233, "correct": true, "family": "tool", "latency_ms": 146053, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 197, "correct": true, "family": "evidence", "latency_ms": 122960, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 180, "correct": true, "family": "structure", "latency_ms": 116665, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 229, "correct": true, "family": "evidence", "latency_ms": 143419, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 164, "correct": true, "family": "plan", "latency_ms": 107271, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 144, "correct": true, "family": "condition", "latency_ms": 96397, "prompt_tokens": 210, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 226, "correct": true, "family": "tool", "latency_ms": 144127, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 277, "correct": true, "family": "evidence", "latency_ms": 173513, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 150, "correct": true, "family": "condition", "latency_ms": 98931, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 180, "correct": true, "family": "math", "latency_ms": 118408, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 190, "correct": true, "family": "structure", "latency_ms": 125028, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 185, "correct": true, "family": "math", "latency_ms": 119648, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 136, "correct": true, "family": "condition", "latency_ms": 90371, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 102, "correct": true, "family": "extraction", "latency_ms": 71715, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 167, "correct": true, "family": "condition", "latency_ms": 106640, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 396, "correct": true, "family": "dag", "latency_ms": 248614, "prompt_tokens": 438, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 263, "correct": true, "family": "tool", "latency_ms": 162755, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 77712, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 77747, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 183, "correct": true, "family": "structure", "latency_ms": 117833, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 107, "correct": true, "family": "extraction", "latency_ms": 76266, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 193, "correct": true, "family": "math", "latency_ms": 124155, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 185, "correct": true, "family": "structure", "latency_ms": 118224, "prompt_tokens": 216, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 256, "correct": true, "family": "tool", "latency_ms": 155135, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 496, "correct": true, "family": "dag", "latency_ms": 300064, "prompt_tokens": 433, "reason": "final"}
+{"completion_tokens": 183, "correct": true, "family": "structure", "latency_ms": 117471, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 78884, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 514, "correct": true, "family": "dag", "latency_ms": 310048, "prompt_tokens": 433, "reason": "final"}
+{"completion_tokens": 307, "correct": true, "family": "dag", "latency_ms": 192818, "prompt_tokens": 402, "reason": "final"}
+{"completion_tokens": 198, "correct": true, "family": "evidence", "latency_ms": 123472, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 113, "correct": true, "family": "extraction", "latency_ms": 78041, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 222, "correct": true, "family": "structure", "latency_ms": 136798, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 181, "correct": true, "family": "structure", "latency_ms": 113608, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 197, "correct": true, "family": "plan", "latency_ms": 121186, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 138, "correct": true, "family": "condition", "latency_ms": 89260, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 489, "correct": true, "family": "dag", "latency_ms": 295394, "prompt_tokens": 438, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 253, "correct": true, "family": "tool", "latency_ms": 156172, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 112, "correct": true, "family": "extraction", "latency_ms": 79123, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 137, "correct": true, "family": "condition", "latency_ms": 91049, "prompt_tokens": 210, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 258, "correct": true, "family": "tool", "latency_ms": 158641, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 183, "correct": true, "family": "structure", "latency_ms": 116525, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 178, "correct": true, "family": "plan", "latency_ms": 110559, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 326, "correct": true, "family": "dag", "latency_ms": 208794, "prompt_tokens": 406, "reason": "final"}
+{"completion_tokens": 192, "correct": true, "family": "math", "latency_ms": 119266, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 188, "correct": true, "family": "math", "latency_ms": 118636, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 456, "correct": true, "family": "dag", "latency_ms": 277172, "prompt_tokens": 415, "reason": "final"}
+{"completion_tokens": 163, "correct": true, "family": "plan", "latency_ms": 103824, "prompt_tokens": 215, "reason": "final"}
+{"action_ok": false, "binding_ok": true, "completion_tokens": 292, "correct": false, "family": "tool", "latency_ms": 178049, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 195, "correct": true, "family": "plan", "latency_ms": 123318, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 297, "correct": true, "family": "dag", "latency_ms": 191808, "prompt_tokens": 406, "reason": "final"}
+{"completion_tokens": 357, "correct": true, "family": "dag", "latency_ms": 227217, "prompt_tokens": 402, "reason": "final"}
+{"completion_tokens": 149, "correct": true, "family": "condition", "latency_ms": 98825, "prompt_tokens": 210, "reason": "final"}
+{"completion_tokens": 189, "correct": true, "family": "math", "latency_ms": 119973, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 221, "correct": true, "family": "evidence", "latency_ms": 139645, "prompt_tokens": 243, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 230, "correct": true, "family": "tool", "latency_ms": 143444, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 217, "correct": true, "family": "evidence", "latency_ms": 136482, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 161, "correct": true, "family": "plan", "latency_ms": 105738, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 190, "correct": true, "family": "structure", "latency_ms": 122073, "prompt_tokens": 216, "reason": "final"}
+{"completion_tokens": 193, "correct": true, "family": "math", "latency_ms": 122220, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 244, "correct": true, "family": "evidence", "latency_ms": 149471, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 185, "correct": true, "family": "plan", "latency_ms": 117323, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 207, "correct": true, "family": "plan", "latency_ms": 130928, "prompt_tokens": 215, "reason": "final"}
+{"action_ok": true, "binding_ok": true, "completion_tokens": 249, "correct": true, "family": "tool", "latency_ms": 153685, "prompt_tokens": 235, "reason": "final"}
+{"completion_tokens": 163, "correct": true, "family": "plan", "latency_ms": 104893, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 331, "correct": true, "family": "dag", "latency_ms": 210551, "prompt_tokens": 406, "reason": "final"}
+{"completion_tokens": 200, "correct": true, "family": "evidence", "latency_ms": 126089, "prompt_tokens": 243, "reason": "final"}
+{"completion_tokens": 182, "correct": true, "family": "plan", "latency_ms": 117989, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 138, "correct": true, "family": "condition", "latency_ms": 91305, "prompt_tokens": 210, "reason": "final"}
+{"action_ok": false, "binding_ok": true, "completion_tokens": 261, "correct": false, "family": "tool", "latency_ms": 163472, "prompt_tokens": 237, "reason": "final"}
+{"completion_tokens": 185, "correct": true, "family": "math", "latency_ms": 117506, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 177, "correct": true, "family": "plan", "latency_ms": 113792, "prompt_tokens": 215, "reason": "final"}
+{"completion_tokens": 202, "correct": true, "family": "plan", "latency_ms": 129071, "prompt_tokens": 215, "reason": "final"}

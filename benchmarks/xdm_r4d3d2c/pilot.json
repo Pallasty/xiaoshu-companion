@@ -1,0 +1,73 @@
+{
+  "completion_tokens": 1563,
+  "design": {
+    "build": "b1-6a72ead",
+    "calls": 8,
+    "expected_gguf_sha256": "f2e16f3fdda411b990fb04526c3515382f00a2fe6e30a0e3bfeeebdb2afc8f98",
+    "options": {
+      "cache_prompt": false,
+      "max_tokens": 1024,
+      "model": "muse",
+      "reasoning_effort": "low",
+      "seed": 43042,
+      "stream": false,
+      "temperature": 0
+    },
+    "partition": "pilot",
+    "plan": "613d29a518f69c8e28633a3705d01a117ad5720ab3553e96802eb227132d373e",
+    "template_sha256": "fb02e9ce1074e9028d07cb2f7561e61dc98f7dfb1e1e100f6b7480eb0bb5a993"
+  },
+  "latency_ms": 966570,
+  "muse_pass": 7,
+  "outcomes": {
+    "final": 8
+  },
+  "qwen_any_pass": 7,
+  "token_records": 8,
+  "tools": {
+    "correct_action": 0,
+    "correct_binding": 1,
+    "n": 1
+  },
+  "union_pass": 7,
+  "vs_any_by_family": {
+    "condition": {
+      "both": 1
+    },
+    "dag": {
+      "both": 1
+    },
+    "evidence": {
+      "both": 1
+    },
+    "extraction": {
+      "both": 1
+    },
+    "math": {
+      "both": 1
+    },
+    "plan": {
+      "both": 1
+    },
+    "structure": {
+      "both": 1
+    },
+    "tool": {
+      "neither": 1
+    }
+  },
+  "vs_qwen_any": {
+    "both": 7,
+    "muse_only": 0,
+    "neither": 1,
+    "qwen_only": 0,
+    "unavailable": 0
+  },
+  "vs_qwen_on": {
+    "both": 7,
+    "muse_only": 0,
+    "neither": 1,
+    "qwen_only": 0,
+    "unavailable": 0
+  }
+}
