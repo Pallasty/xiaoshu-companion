@@ -1,0 +1,149 @@
+{
+  "contract_pass": true,
+  "mode": "synthetic_transport_only",
+  "partitions": {
+    "calibration": {
+      "calls": 128,
+      "families": {
+        "condition": 8,
+        "dag": 8,
+        "evidence": 8,
+        "extraction": 8,
+        "math": 8,
+        "plan": 8,
+        "structure": 8,
+        "tool": 8
+      },
+      "first": {
+        "off": 32,
+        "on": 32
+      },
+      "order_sha256": "b63458707206b2941f245f66762044a3e982ef8ca0ad880172c5fde4b503c74b",
+      "partition": "calibration",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1",
+      "sources": 8,
+      "verified_controls": {
+        "gain": 64,
+        "regression": 64
+      }
+    },
+    "development": {
+      "calls": 128,
+      "families": {
+        "condition": 8,
+        "dag": 8,
+        "evidence": 8,
+        "extraction": 8,
+        "math": 8,
+        "plan": 8,
+        "structure": 8,
+        "tool": 8
+      },
+      "first": {
+        "off": 32,
+        "on": 32
+      },
+      "order_sha256": "d6751733e0b3ca2b29bfd8be71aee54e0e5661926f8f42d113e4264e00d0b7c9",
+      "partition": "development",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1",
+      "sources": 8,
+      "verified_controls": {
+        "gain": 64,
+        "regression": 64
+      }
+    },
+    "evaluation": {
+      "calls": 256,
+      "families": {
+        "condition": 16,
+        "dag": 16,
+        "evidence": 16,
+        "extraction": 16,
+        "math": 16,
+        "plan": 16,
+        "structure": 16,
+        "tool": 16
+      },
+      "first": {
+        "off": 64,
+        "on": 64
+      },
+      "order_sha256": "6e0870b4d8e2edc7930b4887b75c188379f04c6224fb574123d53a2f45ffea80",
+      "partition": "evaluation",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1",
+      "sources": 16,
+      "verified_controls": {
+        "gain": 128,
+        "regression": 128
+      }
+    },
+    "fit": {
+      "calls": 384,
+      "families": {
+        "condition": 24,
+        "dag": 24,
+        "evidence": 24,
+        "extraction": 24,
+        "math": 24,
+        "plan": 24,
+        "structure": 24,
+        "tool": 24
+      },
+      "first": {
+        "off": 96,
+        "on": 96
+      },
+      "order_sha256": "d52d19e586d7da0b193a642d651c05db41002922ece4950f56e8e09fa7914f83",
+      "partition": "fit",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1",
+      "sources": 24,
+      "verified_controls": {
+        "gain": 192,
+        "regression": 192
+      }
+    },
+    "stress": {
+      "calls": 128,
+      "families": {
+        "condition": 8,
+        "dag": 8,
+        "evidence": 8,
+        "extraction": 8,
+        "math": 8,
+        "plan": 8,
+        "structure": 8,
+        "tool": 8
+      },
+      "first": {
+        "off": 32,
+        "on": 32
+      },
+      "order_sha256": "9e63906696813cbbbe95eb25788a7428718ea028ad1de05a6c4ed4498a80c6b9",
+      "partition": "stress",
+      "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+      "schema": "xdm-d3d2a-v1",
+      "sources": 8,
+      "verified_controls": {
+        "gain": 64,
+        "regression": 64
+      }
+    }
+  },
+  "pilot_subset": {
+    "calls": 16,
+    "order_sha256": "913c718076c154cc980344b7b665c7fa152edf6329ac93e369cd5253086ff308",
+    "partition": "pilot",
+    "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+    "schema": "xdm-d3d2a-v1"
+  },
+  "pins": {
+    "benchmarks/xdm_r4d3d2a/PROTOCOL.md": "e864f194ab0711c4525890e945777b17e89a5753bba84afbdec9ca709a2f6c20",
+    "scripts/benchmark_xdm_r4d3d1.py": "7f5c1ab0ee50f8229ff31ee94a5b27b3d1b6a5afa3a1ad955a195919a09d87df",
+    "scripts/xdm_r4d3d1.py": "d1dab41a7571506ea90d17658dc85d4a4d939e2ac11d31132777ee7633d2f116"
+  },
+  "unique_tasks": 512
+}
