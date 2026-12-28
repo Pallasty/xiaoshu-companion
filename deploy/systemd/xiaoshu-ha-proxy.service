@@ -1,0 +1,16 @@
+[Unit]
+Description=Xiaoshu Home Assistant scoped read-only gateway
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -IB %h/.local/share/xiaoshu-ha/ha_proxy.py serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+TasksMax=48
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target
