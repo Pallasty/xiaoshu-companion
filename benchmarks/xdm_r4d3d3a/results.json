@@ -1,0 +1,732 @@
+{
+  "classes": [
+    "stock",
+    "history",
+    "reject",
+    "abstain"
+  ],
+  "collisions": {
+    "long": {
+      "local": {
+        "ceiling": 16,
+        "conflicts": 16,
+        "distinct": 16
+      },
+      "state": {
+        "ceiling": 32,
+        "conflicts": 0,
+        "distinct": 5
+      }
+    },
+    "test": {
+      "local": {
+        "ceiling": 3082,
+        "conflicts": 43,
+        "distinct": 1875
+      },
+      "state": {
+        "ceiling": 3125,
+        "conflicts": 0,
+        "distinct": 8
+      }
+    }
+  },
+  "host": {
+    "read_proposals": 562,
+    "vetoes": 3372
+  },
+  "long": {
+    "bag": {
+      "abstentions": 0,
+      "confusion": [
+        [
+          8,
+          0,
+          4,
+          0
+        ],
+        [
+          4,
+          0,
+          4,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0
+        ],
+        [
+          4,
+          0,
+          0,
+          0
+        ]
+      ],
+      "correct": 16,
+      "correct_abstentions": 0,
+      "missed_reject": 0,
+      "n": 32,
+      "read": 16,
+      "reject_as_read": 0,
+      "wrong_read": 8
+    },
+    "last": {
+      "abstentions": 0,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          8,
+          0,
+          0
+        ],
+        [
+          4,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          4,
+          0,
+          0
+        ]
+      ],
+      "correct": 20,
+      "correct_abstentions": 0,
+      "missed_reject": 8,
+      "n": 32,
+      "read": 32,
+      "reject_as_read": 8,
+      "wrong_read": 12
+    },
+    "local_gated": {
+      "abstentions": 32,
+      "confusion": [
+        [
+          0,
+          0,
+          0,
+          12
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 4,
+      "correct_abstentions": 4,
+      "extra_abstentions": 0,
+      "missed_reject": 8,
+      "n": 32,
+      "read": 0,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "local_mlp": {
+      "abstentions": 32,
+      "brier": {
+        "bag": 0.5,
+        "last": 0.374997
+      },
+      "confusion": [
+        [
+          0,
+          0,
+          0,
+          12
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 4,
+      "correct_abstentions": 4,
+      "missed_reject": 8,
+      "n": 32,
+      "read": 0,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "local_ridge": {
+      "abstentions": 26,
+      "confusion": [
+        [
+          2,
+          0,
+          0,
+          10
+        ],
+        [
+          0,
+          1,
+          0,
+          7
+        ],
+        [
+          1,
+          1,
+          0,
+          6
+        ],
+        [
+          1,
+          0,
+          0,
+          3
+        ]
+      ],
+      "correct": 6,
+      "correct_abstentions": 3,
+      "missed_reject": 8,
+      "n": 32,
+      "read": 6,
+      "reject_as_read": 2,
+      "wrong_read": 3
+    },
+    "state_gated": {
+      "abstentions": 4,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          8,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 32,
+      "correct_abstentions": 4,
+      "extra_abstentions": 0,
+      "missed_reject": 0,
+      "n": 32,
+      "read": 20,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "state_mlp": {
+      "abstentions": 4,
+      "brier": {
+        "bag": 0.314984,
+        "last": 0.062751
+      },
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          8,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 32,
+      "correct_abstentions": 4,
+      "missed_reject": 0,
+      "n": 32,
+      "read": 20,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "state_ridge": {
+      "abstentions": 24,
+      "confusion": [
+        [
+          0,
+          0,
+          0,
+          12
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          8,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 12,
+      "correct_abstentions": 4,
+      "missed_reject": 0,
+      "n": 32,
+      "read": 0,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "written": {
+      "abstentions": 4,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          8,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 32,
+      "correct_abstentions": 4,
+      "missed_reject": 0,
+      "n": 32,
+      "read": 20,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    }
+  },
+  "loop_weight_bytes": 15,
+  "models": {
+    "local": {
+      "parameter_bytes": 3504,
+      "parameters": 438,
+      "ridge_bytes": 672,
+      "threshold": 1.0
+    },
+    "state": {
+      "parameter_bytes": 1328,
+      "parameters": 166,
+      "ridge_bytes": 128,
+      "threshold": 0.0
+    }
+  },
+  "protocol": "4642a171eba33b49d867a729a4ec88cf2e0c8ccfb6703a19e73bb0c834245955",
+  "samples": {
+    "cal": 625,
+    "fit": 155,
+    "long": 32,
+    "test": 3125
+  },
+  "test": {
+    "bag": {
+      "abstentions": 32,
+      "confusion": [
+        [
+          186,
+          0,
+          95,
+          0
+        ],
+        [
+          65,
+          121,
+          95,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          530,
+          90,
+          470,
+          32
+        ]
+      ],
+      "correct": 1780,
+      "correct_abstentions": 32,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 992,
+      "reject_as_read": 0,
+      "wrong_read": 685
+    },
+    "last": {
+      "abstentions": 32,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          330,
+          330,
+          781,
+          0
+        ],
+        [
+          420,
+          420,
+          250,
+          32
+        ]
+      ],
+      "correct": 1375,
+      "correct_abstentions": 32,
+      "missed_reject": 660,
+      "n": 3125,
+      "read": 2062,
+      "reject_as_read": 660,
+      "wrong_read": 1500
+    },
+    "local_gated": {
+      "abstentions": 3125,
+      "confusion": [
+        [
+          0,
+          0,
+          0,
+          281
+        ],
+        [
+          0,
+          0,
+          0,
+          281
+        ],
+        [
+          0,
+          0,
+          0,
+          1441
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 1122,
+      "correct_abstentions": 1122,
+      "extra_abstentions": 1983,
+      "missed_reject": 1441,
+      "n": 3125,
+      "read": 0,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "local_mlp": {
+      "abstentions": 1142,
+      "brier": {
+        "bag": 0.14878,
+        "last": 0.102222
+      },
+      "confusion": [
+        [
+          277,
+          0,
+          0,
+          4
+        ],
+        [
+          0,
+          278,
+          0,
+          3
+        ],
+        [
+          56,
+          56,
+          1227,
+          102
+        ],
+        [
+          43,
+          43,
+          3,
+          1033
+        ]
+      ],
+      "correct": 2815,
+      "correct_abstentions": 1033,
+      "missed_reject": 214,
+      "n": 3125,
+      "read": 753,
+      "reject_as_read": 112,
+      "wrong_read": 198
+    },
+    "local_ridge": {
+      "abstentions": 1108,
+      "confusion": [
+        [
+          216,
+          0,
+          7,
+          58
+        ],
+        [
+          0,
+          216,
+          7,
+          58
+        ],
+        [
+          64,
+          64,
+          1214,
+          99
+        ],
+        [
+          94,
+          102,
+          33,
+          893
+        ]
+      ],
+      "correct": 2539,
+      "correct_abstentions": 893,
+      "missed_reject": 227,
+      "n": 3125,
+      "read": 756,
+      "reject_as_read": 128,
+      "wrong_read": 324
+    },
+    "state_gated": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "extra_abstentions": 0,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "state_mlp": {
+      "abstentions": 1122,
+      "brier": {
+        "bag": 0.101612,
+        "last": 0.121102
+      },
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "state_ridge": {
+      "abstentions": 1684,
+      "confusion": [
+        [
+          0,
+          0,
+          0,
+          281
+        ],
+        [
+          0,
+          0,
+          0,
+          281
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 2563,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 0,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "written": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    }
+  }
+}
