@@ -4641,9 +4641,9 @@
     const clock = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN');
     const matches = deviceSnapshot.entries.filter(item =>
       [item.name, ...item.aliases, ...item.rooms].some(label => label.toLowerCase().includes(term)));
-    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · HA 实体只读：${deviceSnapshot.ha_readonly || "未接入"}`;
+    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · HA 实体只读：${deviceSnapshot.ha_readonly || "未接入"} · 影音登记快照：${deviceSnapshot.media_snapshot || "未导入"}`;
     deviceList.replaceChildren();
-    for (const [kind, heading] of [['device', '设备'], ['terminal', '在线终端'], ['service', '接入服务']]) {
+    for (const [kind, heading] of [['device', '设备'], ['media', '影音登记（非实时）'], ['terminal', '在线终端'], ['service', '接入服务']]) {
       const rows = matches.filter(item => item.kind === kind);
       if (!rows.length) continue;
       const title = document.createElement('h4');

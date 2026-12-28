@@ -28,6 +28,12 @@ config.write_text(json.dumps(dict(url='http://127.0.0.1:'+str(ha.server_port),to
   entities=[dict(entity_id='light.study',room='study',name='台灯',aliases=['阅读灯'])])))
 config.chmod(0o600)
 os.environ['XIAOSHU_HA_READ_CONFIG']=str(config)
+registry=pathlib.Path.home()/'media.json'
+registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
+  dict(profile='apple_tv3',room='房间待确认'),dict(profile='huawei_box',room='客厅'),
+  dict(profile='onkyo_cast',room='房间待确认')])))
+registry.chmod(0o600)
+os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
 from server import app as api
 from server.ab_bridge import AbStatus
 api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
@@ -112,14 +118,23 @@ async function main() {
       assert.match(await device.locator('#deviceNote').textContent(), /HA 实体只读：已配置/);
       assert.match(await listing.textContent(), /厨房/);
       assert.match(await listing.textContent(), /书房/);
-      await device.evaluate(()=>{
-        const filter=document.querySelector('#deviceSearch');
-        filter.value='Onkyo'; filter.dispatchEvent(new Event('input'));
-      });
+      assert.match(await device.locator('#deviceNote').textContent(), /影音登记快照：2023-/);
+      assert.match(await listing.textContent(), /影音登记（非实时）/);
+      for (const [alias, label] of [['苹果电视','房间待确认 · Apple TV 3'],
+          ['DLNA','客厅 · 华为机顶盒'],['Google Cast','安桥功放'],['Onkyo','安桥功放']]) {
+        await device.evaluate(alias=>{
+          const filter=document.querySelector('#deviceSearch');
+          filter.value=alias; filter.dispatchEvent(new Event('input'));
+        },alias);
+        const results = listing.locator('strong');
+        assert.equal(await results.count(),1);
+        assert.ok((await results.textContent()).includes(label));
+        if (alias==='苹果电视'||alias==='DLNA') assert.match(await listing.textContent(),/未读取在线或播放状态/);
+      }
       assert.match(await listing.textContent(), /安桥功放/);
       assert.doesNotMatch(await listing.textContent(), /厨房|书房|MQTT/);
     }
-    console.log('Desktop and phone: authenticated room groups and Onkyo alias passed');
+    console.log('Desktop and phone: authenticated rooms, media snapshot and Cast alias passed');
     const chunks=[], ended=[];
     for (const [page,label] of [[parent,'desktop'],[pad,'phone']]) {
       // Count protocol events only; never keep audio or tokens.

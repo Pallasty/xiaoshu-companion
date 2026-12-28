@@ -62,7 +62,7 @@ from .ha_readonly import ReadonlyHA
 from .home_gateway import HomeControlGateway
 from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
 from .intent import INTENT_MEMORY, classify_tool_intent, incomplete_utterance, intent_bridge_reply, local_status_query
-from . import device_directory, role_workflows, status_snapshot
+from . import device_directory, media_registry, role_workflows, status_snapshot
 from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
@@ -864,7 +864,9 @@ async def parent_device_directory(request: Request):
     if not authorized():
         return JSONResponse({"ok": False}, status_code=403)
     entries = device_directory.directory(inventory, _local_terminal_inventory())
+    media_snapshot = media_registry.enrich(entries)
     return JSONResponse({"entries": entries + mapped, "ha_readonly": RUNTIME.ha_readonly.status,
+                         "media_snapshot": media_snapshot,
                          "generated_at": int(time.time())},
                         headers={"Cache-Control": "no-store"})
 
