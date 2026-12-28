@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .onkyo_eiscp import INPUT_LABELS
+
 ROOMS = {'living_room': '客厅', 'kitchen': '厨房', 'study': '书房', 'bedroom': '卧室',
          'dining_room': '餐厅', 'balcony': '阳台', 'office': '办公室', 'hallway': '走廊'}
 TERMINALS = {'phone': '手机', 'pad': '平板', 'desktop': '电脑', 'esp32_box': '房间盒子'}
@@ -38,6 +40,29 @@ def _service_status(row: dict) -> str:
     return _state(row.get('reachable'), '已连接', '暂不可达')
 
 
+def _avr_status(avr: dict, zones: list) -> str:
+    state = _state(avr.get('reachable', avr.get('online')), '可达', '暂不可达')
+    if state != '可达':
+        return state
+    if avr.get('tcp_responding') is not True:
+        return '可达，实时状态未确认'
+    main = next((z for z in zones if isinstance(z, dict) and z.get('zone_id') == 'main'
+                 and z.get('wired') is True), {})
+    if main.get('power') == 'standby':
+        return '可达，主区待机'
+    if main.get('power') != 'on':
+        return '可达，主区电源未确认'
+    parts = ['可达', '主区开机']
+    volume = main.get('volume')
+    if type(volume) is int and 0 <= volume <= 100:
+        parts.append(f'音量 {volume}')
+    if type(main.get('muted')) is bool:
+        parts.append('已静音' if main['muted'] else '未静音')
+    if main.get('source') in INPUT_LABELS.values():
+        parts.append('输入源 ' + main['source'])
+    return '，'.join(parts)
+
+
 def directory(inventory: dict, terminals: list) -> list[dict]:
     adapters = inventory.get('adapters')
     if not isinstance(adapters, dict):
@@ -62,9 +87,7 @@ def directory(inventory: dict, terminals: list) -> list[dict]:
         zones = avr.get('zones')
         rooms = sorted({_room(z.get('room_name')) for z in zones
                         if isinstance(z, dict) and z.get('wired') is True}) if isinstance(zones, list) else []
-        state = _state(avr.get('reachable', avr.get('online')), '可达', '暂不可达')
-        if state == '可达':
-            state += '，控制通道有响应' if avr.get('tcp_responding') is True else '，实时状态未确认'
+        state = _avr_status(avr, zones if isinstance(zones, list) else [])
         checked = avr.get('checked_at')
         add('onkyo', 'device', '安桥功放', ['Onkyo', '功放'], 'Onkyo 发现 / eISCP', state,
             ['可达性', '控制通道'], rooms=rooms,

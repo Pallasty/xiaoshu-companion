@@ -4289,17 +4289,23 @@
     if (!onkyoLine) return;
     try {
       const resp = await fetch("/api/home/onkyo");
-      if (!resp.ok) return;
+      if (!resp.ok) throw new Error("No receiver status");
       const d = await resp.json();
       const zoneSummary = (d.zones || [])
         .map((z) => {
-          const state = !z.wired ? "待接线" : z.power === "on" ? `开机${z.volume != null ? ` Vol:${z.volume}` : ""}` : "待机";
+          let state = z.wired ? "电源未确认" : "待接线";
+          if (z.wired && d.tcp_responding === true) {
+            if (z.power === "on") state = `开机${z.volume != null ? ` Vol:${z.volume}` : ""}`;
+            if (z.power === "standby") state = "待机";
+          }
           return `${z.room_name}(${state})`;
         })
         .join(" · ");
       const modeTag = d.control_enabled ? "L1已授权" : "L0只读";
-      onkyoLine.textContent = `功放 ${d.model} [${d.reachable ? "局域网在线" : "离线"}·${modeTag}]：${zoneSummary}`;
-    } catch (_) {}
+      onkyoLine.textContent = `功放 ${d.model} [${d.reachable ? "局域网在线" : "暂未响应"}·${modeTag}]：${zoneSummary}`;
+    } catch (_) {
+      onkyoLine.textContent = "功放状态未确认，请稍后刷新";
+    }
   }
 
   async function refreshHouseholdStatus() {

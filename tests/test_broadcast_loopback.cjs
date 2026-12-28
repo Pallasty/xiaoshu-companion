@@ -72,6 +72,16 @@ async function main() {
     }
     const parent=await terminal('study',1280), pad=await terminal('kitchen',390);
     parent.on('dialog',dialog=>dialog.accept());
+    let power = 'unknown';
+    await parent.route('**/api/home/onkyo', route => route.fulfill({json:{model:'demo', reachable:true,
+      tcp_responding:power !== 'unknown', zones:[{wired:true, room_name:'客厅',power}]}}));
+    for (const [value, label] of [['unknown','电源未确认'],['standby','待机'],['on','开机']]) {
+      power = value;
+      await parent.evaluate(()=>document.querySelector('#parentToggle').click());
+      await parent.waitForFunction(expected=>document.querySelector('#onkyoLine').textContent.includes(expected), label);
+      await parent.evaluate(()=>document.querySelector('#parentToggle').click());
+    }
+    console.log('Onkyo: unknown, standby and on rendered separately');
     await parent.evaluate(()=>{
       document.querySelector('#advancedSetupCode1').value=document.querySelector('#advancedSetupCode2').value='128456';
       document.querySelector('#advancedSetupForm').requestSubmit();
