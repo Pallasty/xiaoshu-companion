@@ -194,20 +194,25 @@ def test_daily_inventory_redacts_network_details_without_changing_gateway_data(e
     }
     env.inventory.return_value = raw
     with connection(env) as ws:
-        text_turn(ws, "我们先检查家里有哪些设备。")
+        overview = replies(text_turn(ws, "我们先检查家里有哪些设备。"))
+        assert not env.calls
+        text_turn(ws, "为什么家里的设备掉线了？")
     prompt = json.dumps(env.calls[-1]["messages"], ensure_ascii=False)
     assert "客厅安桥功放" in prompt
     for secret in ("192.168.1.20", "192.168.1.30", "192.168.1.99",
                    "AA:BB:CC:DD:EE:FF", "synthetic-secret", "recent_audit"):
-        assert secret not in prompt
+        assert secret not in prompt and secret not in overview
     assert raw["adapters"]["onkyo"]["host"] == "192.168.1.20"
 
 
 def test_invalid_gateway_response_is_reported_as_failure(env):
     env.inventory.return_value = ["unexpected"]
     with connection(env) as ws:
-        text_turn(ws, "我们先检查家里有哪些设备。")
+        overview = replies(text_turn(ws, "我们先检查家里有哪些设备。"))
+        assert not env.calls
+        text_turn(ws, "为什么家里的设备掉线了？")
     prompt = json.dumps(env.calls[-1]["messages"], ensure_ascii=False)
+    assert "无法确认" in overview
     assert "家庭网关返回的数据格式无效" in prompt
 
 
@@ -259,6 +264,8 @@ def test_private_local_failure_does_not_call_external_backend(env, monkeypatch):
     monkeypatch.setattr(router, "run_openai_compatible_agent", failed)
     with connection(env) as ws:
         text_turn(ws, "我们先检查家里有哪些设备。", override_backend="codex_exec")
+        failed.assert_not_awaited()
+        text_turn(ws, "为什么家里的设备掉线了？", override_backend="codex_exec")
         configure(env, workflow="conversation")
         text_turn(ws, "你好呀", force_deep=True)
     assert failed.await_count == 2

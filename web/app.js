@@ -114,6 +114,9 @@
   const advMemberPills = document.getElementById("advMemberPills");
   const familyDailyModeCheck = document.getElementById("familyDailyModeCheck");
   let familyDailyModeEnabled = false;
+  let privacyLocked = false, publicOnly = false;
+  const closeOperations = window.setupHomeOperations?.(() => advancedUnlockToken);
+  const resumeDaily = document.getElementById("resumeDaily");
   const advMemberPolicyHint = document.getElementById("advMemberPolicyHint");
   const advMemberBackendSelect = document.getElementById("advMemberBackendSelect");
   const advMemberTtsSelect = document.getElementById("advMemberTtsSelect");
@@ -344,7 +347,7 @@
     updateHistoryTopBar();
     if (userBubble) userBubble.textContent = "";
     if (botBubble) {
-      botBubble.textContent = familyDailyModeEnabled
+      botBubble.textContent = familyDailyModeEnabled && !privacyLocked && !publicOnly
         ? "家庭日常模式已开启，直接说话就能记录对话与学习记忆；需要电脑节点或修改高级权限时请点锁解锁。"
         : "公开模式可以直接聊天。需要个人记忆时，请家长点锁解锁。";
     }
@@ -365,40 +368,48 @@
     const span = pubBanner.querySelector("span");
     const btn = document.getElementById("publicModeUnlockBtn");
     pubBanner.style.display = "flex";
-    if (familyDailyModeEnabled && isHouseholdMember) {
+    const daily = familyDailyModeEnabled && isHouseholdMember && !privacyLocked && !publicOnly;
+    personalLock.textContent = daily ? "🔓" : "🔒";
+    personalLock.title = daily ? "开启安全锁，保护此成员的私人对话" : "解锁个人对话";
+    personalLock.setAttribute("aria-label", personalLock.title);
+    if (daily) {
       pubBanner.style.background = "rgba(86,214,158,0.12)";
       pubBanner.style.borderColor = "rgba(86,214,158,0.35)";
-      if (span) span.textContent = `🏠 家庭日常模式（${active.display_name}）· 会话/语气/记忆自动生效；电脑节点与改权限需密码解锁`;
-      if (btn) btn.textContent = "密码解锁";
+      if (span) span.textContent = `🏠 家庭日常模式（${active.display_name}）· 免锁聊天，点击 🔓 保护私人对话`;
+      if (btn) btn.textContent = "验证查看历史";
     } else {
       pubBanner.style.background = "rgba(255,196,87,0.14)";
       pubBanner.style.borderColor = "rgba(255,196,87,0.35)";
-      if (span) span.textContent = "🔒 当前为公开基础模式（无个人记忆、工具与电脑节点权限）";
+      if (span) span.textContent = privacyLocked ? "🔒 安全锁已开启 · 仅公开聊天" : "🔒 公开基础模式（无个人记忆、工具与电脑节点权限）";
       if (btn) btn.textContent = "点此解锁";
     }
   }
 
-  document.getElementById("publicModeUnlockBtn")?.addEventListener("click", () => {
-    personalLock?.click();
-  });
-
   personalLock.addEventListener("click", () => {
-    if (personalKey) {
+    const member = getActiveMemberObj();
+    if (personalKey || (familyDailyModeEnabled && !privacyLocked && !publicOnly && ["child", "parent"].includes(member?.role))) {
       stopPlayback();
+      closeOperations?.();
       clearPersonalAccess();
-      sendJson({ type: "lock_member" });
+      sendJson({ type: "lock_member", member_id: activeMemberId });
       return;
     }
+    showPersonalDialog();
+  });
+  document.getElementById("publicModeUnlockBtn")?.addEventListener("click", showPersonalDialog);
+  function showPersonalDialog() {
+    resumeDaily.checked = false;
+    document.getElementById("resumeDailyLabel").hidden = !privacyLocked || !familyDailyModeEnabled;
     document.getElementById("personalTarget").textContent = "当前成员为 " + (getActiveMemberObj()?.display_name || activeMemberId);
     personalCode.value = "";
     personalDialog.showModal();
     personalCode.focus();
-  });
+  }
   document.getElementById("personalCancel").addEventListener("click", () => personalDialog.close());
   personalDialog.addEventListener("close", () => { personalCode.value = ""; });
   document.getElementById("personalForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    sendJson({ type: "unlock_member", member_id: activeMemberId, passcode: personalCode.value });
+    sendJson({ type: "unlock_member", member_id: activeMemberId, passcode: personalCode.value, resume_daily: resumeDaily.checked });
     personalCode.value = "";
     personalDialog.close();
   });
@@ -2470,6 +2481,61 @@
     return membersCache.find((m) => m.member_id === mid) || getActiveMemberObj();
   }
 
+  var agentPolicyCache = agentPolicyCache || {};
+  var agentPolicyRequests = agentPolicyRequests || {};
+  var agentPolicyEditorMember = agentPolicyEditorMember || "";
+  var agentPolicyDirty = agentPolicyDirty || false;
+  var agentPolicySaving = agentPolicySaving || "";
+
+  function clearAgentPolicyCache() {
+    agentPolicyCache = {};
+    agentPolicyRequests = {};
+    agentPolicyEditorMember = "";
+    agentPolicyDirty = false;
+    agentPolicySaving = "";
+    if (policyReadPathsInput) policyReadPathsInput.value = "";
+    if (policyWritePathsInput) policyWritePathsInput.value = "";
+    if (saveAgentPolicyBtn) saveAgentPolicyBtn.disabled = true;
+    if (agentPolicyStatusLine) agentPolicyStatusLine.textContent = "未加载";
+  }
+
+  function setAgentPolicyEditable(enabled) {
+    [policyReadPathsInput, policyWritePathsInput, policyAllowNodeTasksCheck, saveAgentPolicyBtn].forEach((el) => {
+      if (el) el.disabled = !enabled;
+    });
+  }
+
+  async function loadAgentPolicy(memberId, force = false) {
+    if (!memberId || !advancedUnlockToken) return;
+    if (!force && agentPolicyRequests[memberId]) return agentPolicyRequests[memberId];
+    const token = advancedUnlockToken;
+    const requests = agentPolicyRequests;
+    const request = (async () => {
+      try {
+        const resp = await privateFetch(`/api/household/members/${encodeURIComponent(memberId)}/agent_policy`, { cache: "no-store" });
+        const d = await resp.json();
+        if (token !== advancedUnlockToken || requests !== agentPolicyRequests || requests[memberId] !== request) return;
+        if (!resp.ok || !d.ok || d.member_id !== memberId || !d.agent_policy) {
+          throw new Error(d.error || `HTTP ${resp.status}`);
+        }
+        agentPolicyCache[memberId] = { policy: d.agent_policy };
+      } catch (err) {
+        if (token !== advancedUnlockToken || requests !== agentPolicyRequests || requests[memberId] !== request) return;
+        agentPolicyCache[memberId] = { error: err.message || "网络错误" };
+      }
+      delete requests[memberId];
+      const current = getAdvTargetMemberObj();
+      if (current && current.member_id === memberId) {
+        if (!agentPolicyDirty || agentPolicyEditorMember !== memberId) {
+          agentPolicyEditorMember = "";
+          renderParentWorkspacePanel();
+        }
+      }
+    })();
+    requests[memberId] = request;
+    return request;
+  }
+
   function renderParentWorkspacePanel() {
     if (!parentWorkspaceBox) return;
     const member = getAdvTargetMemberObj();
@@ -2478,6 +2544,8 @@
       if (agentPolicyEditor) agentPolicyEditor.classList.add("hidden");
       if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.add("hidden");
       if (nodeTasksList) nodeTasksList.classList.add("hidden");
+      agentPolicyEditorMember = "";
+      agentPolicyDirty = false;
       if (parentWorkspaceGuardLine) {
         const who = member ? `「${member.display_name}」` : "当前成员";
         parentWorkspaceGuardLine.textContent = `${who} 为非家长角色，主机目录白名单与电脑节点任务已按角色边界硬隔离关闭（在上方家庭成员列表点击爸爸/妈妈/Cedric 等家长成员即可分别配置）。`;
@@ -2486,19 +2554,66 @@
     }
     if (agentPolicyEditor) agentPolicyEditor.classList.remove("hidden");
     if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.remove("hidden");
+    const mid = member.member_id;
+    const name = member.display_name || mid;
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText("agentPolicyTitle", `「${name}」的 Agent 目录白名单`);
+    setText("policyReadPathsLabel", `「${name}」可读目录白名单（每行一个绝对路径）`);
+    setText("policyWritePathsLabel", `「${name}」可写目录白名单（默认留空＝禁止写入）`);
+    if (saveAgentPolicyBtn) saveAgentPolicyBtn.textContent = `💾 保存「${name}」的目录白名单`;
     if (parentWorkspaceGuardLine) {
-      parentWorkspaceGuardLine.textContent = `当前正在配置家长「${member.display_name}」的 Agent 目录白名单；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。`;
+      parentWorkspaceGuardLine.textContent = `当前正在配置家长「${name}」（${mid}）的 Agent 目录白名单；敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。`;
     }
-    const policy = member.agent_policy || { read_paths: [], write_paths: [], allow_node_tasks: true };
+    if (agentPolicyEditorMember !== mid) {
+      agentPolicyEditorMember = "";
+      agentPolicyDirty = false;
+    }
+    const entry = advancedUnlockToken ? agentPolicyCache[mid] : null;
+    if (!entry || !entry.policy) {
+      agentPolicyEditorMember = "";
+      agentPolicyDirty = false;
+      if (policyReadPathsInput) policyReadPathsInput.value = "";
+      if (policyWritePathsInput) policyWritePathsInput.value = "";
+      if (policyAllowNodeTasksCheck) policyAllowNodeTasksCheck.checked = false;
+      setAgentPolicyEditable(false);
+      if (agentPolicyStatusLine) {
+        agentPolicyStatusLine.textContent = !advancedUnlockToken
+          ? "请先解锁高级配置"
+          : entry && entry.error
+            ? `读取「${name}」的白名单失败：${entry.error}。请点击“重新读取成员配置”。`
+            : `正在读取「${name}」的白名单…`;
+      }
+      if (advancedUnlockToken && !entry) loadAgentPolicy(mid);
+      return;
+    }
+    const policy = entry.policy;
+    if (agentPolicyEditorMember === mid && agentPolicyDirty) {
+      setAgentPolicyEditable(!agentPolicySaving);
+      return;
+    }
+    agentPolicyEditorMember = mid;
     if (policyAllowNodeTasksCheck) policyAllowNodeTasksCheck.checked = Boolean(policy.allow_node_tasks !== false);
     if (policyReadPathsInput) policyReadPathsInput.value = (policy.read_paths || []).join("\n");
     if (policyWritePathsInput) policyWritePathsInput.value = (policy.write_paths || []).join("\n");
+    setAgentPolicyEditable(!agentPolicySaving);
     if (agentPolicyStatusLine) {
       const rc = (policy.read_paths || []).length;
       const wc = (policy.write_paths || []).length;
-      agentPolicyStatusLine.textContent = `「${member.display_name}」已配置：可读 ${rc} 个目录 · 可写 ${wc} 个目录${wc === 0 ? "（默认只读）" : ""}`;
+      agentPolicyStatusLine.textContent = `「${name}」已配置：可读 ${rc} 个目录 · 可写 ${wc} 个目录${wc === 0 ? "（默认只读）" : ""}`;
     }
   }
+
+  [policyReadPathsInput, policyWritePathsInput, policyAllowNodeTasksCheck].forEach((el) => {
+    if (el) el.addEventListener("input", () => {
+      if (agentPolicyEditorMember) agentPolicyDirty = true;
+    });
+    if (el && el.type === "checkbox") el.addEventListener("change", () => {
+      if (agentPolicyEditorMember) agentPolicyDirty = true;
+    });
+  });
 
   async function refreshNodeTasks() {
     if (!nodeTasksList) return;
@@ -2545,22 +2660,28 @@
 
   async function saveAgentPolicy() {
     const member = getAdvTargetMemberObj();
-    if (!member || member.role !== "parent") return;
+    if (!member || member.role !== "parent" || agentPolicySaving) return;
+    const mid = agentPolicyEditorMember;
+    if (!advancedUnlockToken || !mid || mid !== member.member_id || !agentPolicyCache[mid]?.policy) {
+      if (agentPolicyStatusLine) agentPolicyStatusLine.textContent = "白名单尚未读取成功，未保存。请先重新读取成员配置。";
+      return;
+    }
+    const name = member.display_name || mid;
+    const token = advancedUnlockToken;
+    const cache = agentPolicyCache;
     const readPaths = (policyReadPathsInput ? policyReadPathsInput.value : "")
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+      .split("\n").map((s) => s.trim()).filter(Boolean);
     const writePaths = (policyWritePathsInput ? policyWritePathsInput.value : "")
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+      .split("\n").map((s) => s.trim()).filter(Boolean);
     const allowNodeTasks = policyAllowNodeTasksCheck ? policyAllowNodeTasksCheck.checked : true;
+    agentPolicySaving = mid;
+    setAgentPolicyEditable(false);
+    if (agentPolicyStatusLine) agentPolicyStatusLine.textContent = `正在保存「${name}」的目录白名单…`;
+    let error = "";
     try {
-      const headers = { "Content-Type": "application/json" };
-      if (advancedUnlockToken) headers["X-Advanced-Token"] = advancedUnlockToken;
-      const resp = await privateFetch(`/api/household/members/${encodeURIComponent(member.member_id)}/agent_policy`, {
+      const resp = await privateFetch(`/api/household/members/${encodeURIComponent(mid)}/agent_policy`, {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json", "X-Advanced-Token": token },
         body: JSON.stringify({
           read_paths: readPaths,
           write_paths: writePaths,
@@ -2568,17 +2689,32 @@
         }),
       });
       const d = await resp.json();
-      if (resp.ok && d.ok) {
-        if (Array.isArray(d.members)) {
-          applyMembers(d.members, member.member_id === activeMemberId ? (d.member || null) : null);
-        }
-        renderParentWorkspacePanel();
-        metaLine.textContent = `已保存「${member.display_name}」的 Agent 目录白名单`;
-      } else {
-        metaLine.textContent = `保存权限失败：${d.error || "请先解锁 6 位管理员密码"}`;
+      if (token !== advancedUnlockToken || cache !== agentPolicyCache) return;
+      if (!resp.ok || !d.ok || !d.agent_policy) {
+        throw new Error(d.error || "请先解锁 6 位管理员密码");
       }
-    } catch (_) {
-      metaLine.textContent = "保存权限失败：网络错误";
+      // Invalidate any older read that could overwrite the saved value.
+      delete agentPolicyRequests[mid];
+      agentPolicyCache[mid] = { policy: d.agent_policy };
+      if (agentPolicyEditorMember === mid) {
+        agentPolicyDirty = false;
+        agentPolicyEditorMember = "";
+      }
+      metaLine.textContent = `已保存「${name}」的 Agent 目录白名单`;
+    } catch (err) {
+      error = err.message || "网络错误";
+      metaLine.textContent = `保存「${name}」的权限失败：${error}`;
+    } finally {
+      if (token === advancedUnlockToken && cache === agentPolicyCache) {
+        agentPolicySaving = "";
+        renderParentWorkspacePanel();
+        const current = getAdvTargetMemberObj();
+        if (current && current.member_id === mid && agentPolicyStatusLine) {
+          agentPolicyStatusLine.textContent = error
+            ? `保存「${name}」失败：${error}`
+            : `已保存。${agentPolicyStatusLine.textContent}`;
+        }
+      }
     }
   }
 
@@ -2702,7 +2838,11 @@
   }
 
   function lockAdvancedConfig(notifyServer = false, reason = "manual_or_unspecified") {
+    closeOperations?.();
     window.xiaoshuRoleWorkflows?.clear();
+    clearAgentPolicyCache();
+    memberAdvancedPoliciesCache = {};
+    setMemberPolicyStatus("");
     skillSummary.textContent = "";
     if (pedagogySummary) pedagogySummary.textContent = "";
     skillCatalog.textContent = "";
@@ -2745,7 +2885,13 @@
     }
     if (advancedUnlockModal) advancedUnlockModal.classList.add("hidden");
     loadMemberAdvancedPolicies();
+    renderParentWorkspacePanel();
+    refreshVoiceprintStatus();
     window.xiaoshuRoleWorkflows?.load(privateFetch);
+    if (pendingVoiceprintOpen) {
+      pendingVoiceprintOpen = false;
+      showVoiceprintSection();
+    }
   }
 
   window.addEventListener("xiaoshu-role-workflows-saved", () => {
@@ -2755,6 +2901,7 @@
   function selectAdvTargetMember(memberId) {
     if (!memberId) return;
     advSelectedMemberId = memberId;
+    setMemberPolicyStatus("");
     if (advTargetMemberSelect) advTargetMemberSelect.value = memberId;
     if (advMemberPills) {
       advMemberPills.querySelectorAll(".config-member-pill").forEach((el) => {
@@ -2854,68 +3001,145 @@
     }
   }
 
-  async function loadMemberAdvancedPolicies() {
-    populateAdvMemberSelector();
-    try {
-      const resp = await privateFetch("/api/parent/advanced/member_policies");
-      const data = await resp.json();
-      if (data && data.ok && data.policies) {
-        memberAdvancedPoliciesCache = data.policies;
-        renderSelectedMemberAdvancedPolicy();
-      }
-    } catch (_) {}
+  var memberPolicyLoadSeq = 0;
+  var memberPolicySaveQueue = Promise.resolve();
+  var memberPolicyPending = 0;
+
+  function setMemberPolicyStatus(text) {
+    const el = document.getElementById("advMemberSaveStatus");
+    if (el) el.textContent = text;
   }
 
-  async function saveSelectedMemberAdvancedPolicy() {
-    const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : "");
-    if (!mid || !advancedUnlockToken) return;
-    const memberObj = membersCache.find((m) => m.member_id === mid) || null;
-    const canDesktop = advMemberDesktopAgentCheck ? advMemberDesktopAgentCheck.checked : isAdminMemberObj(memberObj);
-    const body = {
-      advanced_token: advancedUnlockToken,
-      desktop_agent_enabled: canDesktop,
-      public_skill_enabled: Boolean(advPublicSkillCheck?.checked),
-      public_method_enabled: Boolean(advPublicMethodCheck?.checked),
-      public_coach_enabled: Boolean(advPublicCoachCheck?.checked),
-      cloud_backend: advMemberBackendSelect ? advMemberBackendSelect.value : "auto",
-      tts_engine_mode: advMemberTtsSelect ? advMemberTtsSelect.value : "auto",
-      cloud_turn_budget: advMemberBudgetInput ? Number(advMemberBudgetInput.value || 40) : 40,
-      vision_cloud_consent: advMemberVisionCheck ? advMemberVisionCheck.checked : false,
-      cloud_lookup_enabled: advMemberLookupCheck ? advMemberLookupCheck.checked : true,
-    };
-    if (canDesktop) {
-      body.codex_sandbox_mode = codexSandboxSelect ? codexSandboxSelect.value : "read-only";
-      body.codex_trust_mcp = codexTrustMcpCheck ? codexTrustMcpCheck.checked : false;
-      body.cursor_exec_mode = cursorExecModeSelect ? cursorExecModeSelect.value : "ask";
-      body.cursor_approve_mcps = cursorApproveMcpsCheck ? cursorApproveMcpsCheck.checked : false;
-      body.agent_workspace_dir = agentWorkspaceSelect ? agentWorkspaceSelect.value : "";
-    }
+  async function loadMemberAdvancedPolicies() {
+    populateAdvMemberSelector();
+    const token = advancedUnlockToken;
+    if (!token) return;
+    const seq = ++memberPolicyLoadSeq;
     try {
-      const resp = await privateFetch(`/api/parent/advanced/member_policies/${encodeURIComponent(mid)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Advanced-Token": advancedUnlockToken },
-        body: JSON.stringify(body),
-      });
+      if (memberPolicyPending) await memberPolicySaveQueue;
+      const resp = await privateFetch("/api/parent/advanced/member_policies", { cache: "no-store" });
       const data = await resp.json();
-      if (data && data.ok && data.policy) {
-        memberAdvancedPoliciesCache[mid] = data.policy;
-        renderSelectedMemberAdvancedPolicy();
-        if (metaLine) metaLine.textContent = `已保存【${memberObj ? memberObj.display_name : mid}】的独立高级配置`;
-      } else if (resp.status === 403) {
-        lockAdvancedConfig(false);
-        if (metaLine) metaLine.textContent = "高级配置锁已过期，请重新解锁";
+      if (token !== advancedUnlockToken || seq !== memberPolicyLoadSeq) return;
+      if (!resp.ok || !data || !data.ok || !data.policies) {
+        throw new Error((data && data.error) || `HTTP ${resp.status}`);
       }
-    } catch (_) {}
+      memberAdvancedPoliciesCache = data.policies;
+      renderSelectedMemberAdvancedPolicy();
+    } catch (err) {
+      if (token === advancedUnlockToken && seq === memberPolicyLoadSeq) {
+        setMemberPolicyStatus(`读取成员配置失败：${err.message || "网络错误"}。请点击“重新读取成员配置”。`);
+      }
+    }
   }
+
+  async function reloadSelectedMemberSettings() {
+    if (!advancedUnlockToken) return;
+    setMemberPolicyStatus("正在读取成员配置…");
+    const member = getAdvTargetMemberObj();
+    if (member && member.role === "parent" && !agentPolicySaving) {
+      if (agentPolicyEditorMember === member.member_id) {
+        agentPolicyDirty = false;
+        agentPolicyEditorMember = "";
+      }
+      delete agentPolicyCache[member.member_id];
+      loadAgentPolicy(member.member_id, true);
+      renderParentWorkspacePanel();
+    }
+    await loadMemberAdvancedPolicies();
+    const el = document.getElementById("advMemberSaveStatus");
+    if (el && el.textContent === "正在读取成员配置…") el.textContent = "已读取已保存的成员配置。";
+  }
+
+  function memberPolicyFieldValue(field) {
+    const el = field.el;
+    if (field.kind === "check") return Boolean(el.checked);
+    if (field.kind === "number") return Number(el.value || 0);
+    return el.value;
+  }
+
+  function saveSelectedMemberAdvancedPolicy(event) {
+    const mid = advSelectedMemberId || (advTargetMemberSelect ? advTargetMemberSelect.value : "");
+    const token = advancedUnlockToken;
+    if (!mid || !token) return;
+    const target = event && (event.currentTarget || event.target);
+    const field = memberPolicyFields.concat(memberCliPolicyFields).find((f) => f.el && f.el === target);
+    if (!field) return;
+    const memberObj = membersCache.find((m) => m.member_id === mid) || null;
+    const name = memberObj ? memberObj.display_name : mid;
+    if (!memberAdvancedPoliciesCache[mid]) {
+      setMemberPolicyStatus(`「${name}」的配置尚未读取，未保存。请重新读取成员配置。`);
+      loadMemberAdvancedPolicies();
+      return;
+    }
+    if (field.cli && !memberAdvancedPoliciesCache[mid].desktop_agent_enabled) return;
+    const body = { [field.key]: memberPolicyFieldValue(field) };
+    memberPolicyLoadSeq++;
+    memberPolicyPending++;
+    setMemberPolicyStatus(`正在保存「${name}」的配置…`);
+    memberPolicySaveQueue = memberPolicySaveQueue.then(async () => {
+      try {
+        if (token !== advancedUnlockToken) throw new Error("高级解锁已失效");
+        const resp = await privateFetch(`/api/parent/advanced/member_policies/${encodeURIComponent(mid)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Advanced-Token": token },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (token !== advancedUnlockToken) return;
+        if (resp.status === 403) {
+          lockAdvancedConfig(false);
+          if (metaLine) metaLine.textContent = "高级配置锁已过期，请重新解锁";
+          return;
+        }
+        if (!resp.ok || !data || !data.ok || !data.policy) {
+          throw new Error((data && data.error) || `HTTP ${resp.status}`);
+        }
+        memberAdvancedPoliciesCache[mid] = data.policy;
+        if (memberPolicyPending === 1) renderSelectedMemberAdvancedPolicy();
+        setMemberPolicyStatus(`已保存「${name}」的配置`);
+        if (metaLine) metaLine.textContent = `已保存【${name}】的独立高级配置`;
+      } catch (err) {
+        if (token === advancedUnlockToken) {
+          if (memberPolicyPending === 1) renderSelectedMemberAdvancedPolicy();
+          setMemberPolicyStatus(`保存「${name}」失败：${err.message || "网络错误"}。请重新读取配置确认当前状态。`);
+        }
+      } finally {
+        memberPolicyPending--;
+      }
+    });
+    return memberPolicySaveQueue;
+  }
+
+  const memberPolicyFields = [
+    { el: advMemberBackendSelect, key: "cloud_backend" },
+    { el: advMemberTtsSelect, key: "tts_engine_mode" },
+    { el: advMemberBudgetInput, key: "cloud_turn_budget", kind: "number" },
+    { el: advMemberVisionCheck, key: "vision_cloud_consent", kind: "check" },
+    { el: advMemberLookupCheck, key: "cloud_lookup_enabled", kind: "check" },
+    { el: advPublicCoachCheck, key: "public_coach_enabled", kind: "check" },
+    { el: advPublicMethodCheck, key: "public_method_enabled", kind: "check" },
+    { el: advPublicSkillCheck, key: "public_skill_enabled", kind: "check" },
+    { el: advMemberDesktopAgentCheck, key: "desktop_agent_enabled", kind: "check" },
+  ];
+
+  const memberCliPolicyFields = [
+    { el: codexSandboxSelect, key: "codex_sandbox_mode", cli: true },
+    { el: codexTrustMcpCheck, key: "codex_trust_mcp", kind: "check", cli: true },
+    { el: cursorExecModeSelect, key: "cursor_exec_mode", cli: true },
+    { el: cursorApproveMcpsCheck, key: "cursor_approve_mcps", cli: true },
+    { el: agentWorkspaceSelect, key: "agent_workspace_dir", cli: true },
+  ];
 
   if (advTargetMemberSelect) {
     advTargetMemberSelect.addEventListener("change", () => {
       selectAdvTargetMember(advTargetMemberSelect.value);
     });
   }
-  [advMemberBackendSelect, advMemberTtsSelect, advMemberBudgetInput, advMemberVisionCheck, advMemberLookupCheck, advPublicCoachCheck, advPublicMethodCheck, advPublicSkillCheck, advMemberDesktopAgentCheck].forEach((el) => {
-    if (el) el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
+  memberPolicyFields.forEach((field) => {
+    if (field.el) field.el.addEventListener("change", saveSelectedMemberAdvancedPolicy);
   });
+  const advMemberReloadBtn = document.getElementById("advMemberReloadBtn");
+  if (advMemberReloadBtn) advMemberReloadBtn.addEventListener("click", reloadSelectedMemberSettings);
 
   function syncAdvancedGateVisibility() {
     const active = membersCache.find((m) => m.member_id === activeMemberId) || null;
@@ -3307,7 +3531,15 @@
         case "memory_draft_result":
           if (personalKey) metaLine.textContent = msg.text;
           break;
+        case "privacy_changed":
+          if (msg.member_id === activeMemberId) {
+            privacyLocked = Boolean(msg.privacy_locked);
+            updatePublicModeBanner();
+          }
+          break;
         case "personal_access": {
+          if (msg.member_id && msg.member_id !== activeMemberId) break;
+          if (typeof msg.privacy_locked === "boolean") privacyLocked = msg.privacy_locked;
           if (!msg.enabled) {
             lockAdvancedConfig(true, msg.identity_lock ? "identity_lock" : "manual_or_unspecified");
             stopPlayback();
@@ -3334,14 +3566,16 @@
             personalTimer = setTimeout(() => {
               stopPlayback();
               clearPersonalAccess();
-              sendJson({ type: "lock_member" });
+              sendJson({ type: "lock_member", end_only: true });
             }, msg.expires_in_s * 1000);
           } else {
-            metaLine.textContent = "个人对话已锁定，请确认家长密码或稍后重试";
+            metaLine.textContent = privacyLocked ? "安全锁已开启 · 当前仅公开聊天" : "个人授权已结束";
           }
           break;
         }
         case "ready": {
+          privacyLocked = Boolean(msg.privacy_locked);
+          publicOnly = Boolean(msg.public_only);
           clearPersonalAccess();
           connText.textContent = msg.fast_llm_ok ? "小树在线（MI50 就绪）" : "小树在线（本地模型未就绪）";
           voiceSelect.innerHTML = "";
@@ -3424,10 +3658,13 @@
           break;
         }
         case "member_updated": {
+          privacyLocked = Boolean(msg.privacy_locked);
+          publicOnly = Boolean(msg.public_only);
           lockAdvancedConfig(true, "member_switch");
           stopPlayback();
           clearPersonalAccess();
           applyMembers(msg.members, msg.active_member);
+          updatePublicModeBanner();
           applyMemberPrefs(msg);
           if (memberPill) memberPill.classList.remove("needs-confirm");
           const name = msg.active_member ? msg.active_member.display_name : activeMemberId;
@@ -4185,7 +4422,12 @@
     if (!voiceprintStatusLine) return;
     try {
       const resp = await privateFetch("/api/household/voiceprints");
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        voiceprintStatusLine.textContent = resp.status === 403
+          ? "解锁高级配置后可查看和录制家庭成员声纹。"
+          : "无法读取声纹状态，请重试。";
+        return;
+      }
       const d = await resp.json();
       const target = getSelectedVoiceprintMember();
       const targetId = target ? target.member_id : activeMemberId;
@@ -4204,44 +4446,103 @@
     } catch (_) {}
   }
 
+  let pendingVoiceprintOpen = false;
+
+  function showVoiceprintSection() {
+    activateDrawerTab("advanced");
+    const section = document.getElementById("voiceprintSection");
+    if (section) section.scrollIntoView({ behavior: "auto", block: "start" });
+    refreshVoiceprintStatus();
+  }
+
+  async function openVoiceprintEntry() {
+    const hint = document.getElementById("voiceprintEntryHint");
+    if (advancedUnlockToken) {
+      showVoiceprintSection();
+      return;
+    }
+    const active = getActiveMemberObj();
+    if (!active || !isAdminMemberObj(active)) {
+      if (hint) hint.textContent = "请先把当前成员切换为 Cedric 或爸爸，再点这里解锁并录制家庭成员声纹。";
+      return;
+    }
+    pendingVoiceprintOpen = true;
+    if (hint) hint.textContent = "输入高级密码解锁后，即可录制家庭成员声纹。";
+    await openAdvancedUnlockDialog();
+  }
+
   async function recordAndEnrollVoiceprint() {
-    if (!enrollVoiceprintBtn) return;
+    if (!enrollVoiceprintBtn || enrollVoiceprintBtn.disabled) return;
+    const report = (text) => {
+      if (voiceprintStatusLine) voiceprintStatusLine.textContent = text;
+      if (metaLine) metaLine.textContent = text;
+    };
+    if (!advancedUnlockToken) {
+      report("请先解锁高级配置，再录制声纹。");
+      return;
+    }
     if (voiceprintCheck && !voiceprintCheck.checked) {
-      metaLine.textContent = "请先勾选“启用本地声纹识别”授权开关，再录制样本";
+      report("请先在下方勾选“启用本地声纹识别”，再录制样本。");
       return;
     }
     const target = getSelectedVoiceprintMember();
     const targetId = target ? target.member_id : activeMemberId;
     const targetName = target ? target.display_name : targetId;
+    if (target && target.role === "guest") {
+      report("访客不录制声纹，请选择家长或儿童成员。");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      report("当前页面无法使用麦克风，请通过 HTTPS 打开小舒。");
+      return;
+    }
+    const token = advancedUnlockToken;
     enrollVoiceprintBtn.disabled = true;
     enrollVoiceprintBtn.textContent = `请「${targetName}」说话 3 秒…`;
+    let ctx = null, stream = null, src = null, proc = null, sink = null;
+    let stage = "microphone";
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      // iOS only allows starting audio during the user's click.
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      ctx = new Ctx();
+      const resumed = ctx.state === "suspended" ? ctx.resume() : Promise.resolve();
+      if (resumed && typeof resumed.catch === "function") resumed.catch(() => {});
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = ctx.createMediaStreamSource(stream);
-      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      stage = "recording";
+      if (ctx.state === "suspended") await ctx.resume();
+      if (ctx.state !== "running") throw new Error("手机音频未能启动，请再点一次录制。");
+      src = ctx.createMediaStreamSource(stream);
+      proc = ctx.createScriptProcessor(4096, 1, 1);
       const chunks = [];
       proc.onaudioprocess = (ev) => {
         chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
       };
       src.connect(proc);
-      proc.connect(ctx.destination);
+      // Keep the processor running without playing the microphone back to the speaker.
+      sink = ctx.createGain();
+      sink.gain.value = 0;
+      proc.connect(sink);
+      sink.connect(ctx.destination);
+      report(`正在录制「${targetName}」的声纹，请连续说话 3 秒。`);
       await new Promise((r) => setTimeout(r, 3000));
+      const sr = ctx.sampleRate;
       try { proc.disconnect(); } catch (_) {}
       try { src.disconnect(); } catch (_) {}
       try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-      const sr = ctx.sampleRate;
-      try { await ctx.close(); } catch (_) {}
+      stream = null;
 
       let totalLen = 0;
       chunks.forEach((c) => { totalLen += c.length; });
+      if (!totalLen) throw new Error("没有录到声音，请再点一次录制。");
       const merged = new Float32Array(totalLen);
       let off = 0;
       chunks.forEach((c) => { merged.set(c, off); off += c.length; });
       const wavBytes = encodeWav16k(downsampleTo16k(merged, sr));
-
+      if (token !== advancedUnlockToken) throw new Error("高级解锁已失效，本次录音未保存。");
+      stage = "upload";
+      report("正在保存声纹样本…");
       const resp = await privateFetch("/api/household/voiceprints/enroll", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4254,14 +4555,26 @@
       });
       const d = await resp.json();
       if (resp.ok && d.ok) {
-        metaLine.textContent = `已为「${targetName}」录入本地声纹样本（${d.duration_s}s，耗时 ${d.elapsed_ms}ms）`;
+        await refreshVoiceprintStatus();
+        const status = voiceprintStatusLine ? voiceprintStatusLine.textContent : "";
+        const text = `已为「${targetName}」录入本地声纹样本（${d.duration_s}s）。`;
+        if (voiceprintStatusLine) voiceprintStatusLine.textContent = text + status;
+        if (metaLine) metaLine.textContent = text;
       } else {
-        metaLine.textContent = `声纹录入失败：${d.error || "请重试"}`;
+        report(`声纹录入失败：${d.error || "请重试"}`);
       }
-      refreshVoiceprintStatus();
     } catch (err) {
-      metaLine.textContent = "无法访问麦克风，请允许麦克风权限后再录声纹";
+      if (stage === "microphone") {
+        report("无法访问麦克风，请允许麦克风权限后再录声纹。");
+      } else {
+        report(`声纹录入失败：${(err && err.message) || "请重试"}`);
+      }
     } finally {
+      if (proc) { proc.onaudioprocess = null; try { proc.disconnect(); } catch (_) {} }
+      if (src) { try { src.disconnect(); } catch (_) {} }
+      if (sink) { try { sink.disconnect(); } catch (_) {} }
+      if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {} }
+      if (ctx && ctx.state !== "closed") { try { await ctx.close(); } catch (_) {} }
       enrollVoiceprintBtn.disabled = false;
       updateVoiceprintButtonLabels();
     }
@@ -4278,7 +4591,12 @@
       const haTag = ha.configured ? (ha.reachable ? `HA在线(${ha.entities_count})` : "HA离线") : "HA未配置";
       const mqttTag = mqtt.configured ? "MQTT已配置" : "MQTT预留";
       const l1Tag = d.policies && d.policies.home_l1_enabled ? "L1已开" : "L0只读";
-      gatewayLine.textContent = `家庭网关[${l1Tag}·L2硬拦截]：${haTag} · ${mqttTag}`;
+      const router = d.adapters?.internet_router;
+      const routerTag = !router?.configured ? "路由器未配置" : router.reachable
+        ? `路由器可达（运行 ${Math.floor(router.uptime_s / 3600)} 小时，IPv4 默认路由${router.default_route ? "已配置" : "未检测到"}）`
+        : "路由器状态未确认";
+      document.getElementById("routerReboot").hidden = !router?.reboot_requires_confirmation;
+      gatewayLine.textContent = `家庭网关[${l1Tag}]：${haTag} · ${mqttTag} · ${routerTag}`;
     } catch (_) {}
   }
 
@@ -4294,6 +4612,10 @@
       panel.classList.toggle("hidden", panel.dataset.tab !== name);
     });
     parentDrawer.scrollTop = 0;
+    if (name === "advanced" && advancedUnlockToken) {
+      loadMemberAdvancedPolicies();
+      renderParentWorkspacePanel();
+    }
   }
   if (parentDrawer) {
     parentDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
@@ -4384,6 +4706,7 @@
       refreshProposals();
       refreshVoiceprintStatus();
       refreshVisionLensStats();
+      if (advancedUnlockToken) loadMemberAdvancedPolicies();
       renderParentWorkspacePanel();
     }
   });
@@ -4970,7 +5293,7 @@
   });
 
   // Advanced-gated desktop Agent execution & MCP switches (Cedric / 爸爸 only)
-  function sendAdvancedCliControls() {
+  function sendAdvancedCliControls(event) {
     sendJson({
       type: "set_controls",
       advanced_token: advancedUnlockToken,
@@ -4981,7 +5304,7 @@
       agent_workspace_dir: agentWorkspaceSelect ? agentWorkspaceSelect.value : "",
       tts_engine_mode: ttsEngineModeSelect ? ttsEngineModeSelect.value : "kokoro",
     });
-    saveSelectedMemberAdvancedPolicy();
+    saveSelectedMemberAdvancedPolicy(event);
   }
   [codexSandboxSelect, codexTrustMcpCheck, cursorExecModeSelect, cursorApproveMcpsCheck, agentWorkspaceSelect, ttsEngineModeSelect].forEach((el) => {
     if (el) el.addEventListener("change", sendAdvancedCliControls);
@@ -5140,6 +5463,8 @@
     });
   }
 
+  const openVoiceprintBtn = document.getElementById("openVoiceprintBtn");
+  if (openVoiceprintBtn) openVoiceprintBtn.addEventListener("click", openVoiceprintEntry);
   if (enrollVoiceprintBtn) {
     enrollVoiceprintBtn.addEventListener("click", recordAndEnrollVoiceprint);
   }

@@ -34,6 +34,7 @@ def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FaceVault:
     monkeypatch.setenv("HOME", str(tmp_path))
     store = HouseholdStore(tmp_path / "household.db")
     monkeypatch.setattr(api.RUNTIME, "store", store)
+    monkeypatch.setattr(api.RUNTIME.controls, "family_daily_mode", False)
     monkeypatch.setattr(api.RUNTIME, "member_attempts", deque())
     monkeypatch.setattr(api.RUNTIME, "advanced_tokens", {})
     return FaceVault(store)

@@ -6,12 +6,13 @@ import asyncio
 import io
 import json
 import logging
+import re
 import subprocess
 import time
 import urllib.request
 import uuid
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,30 @@ class TranscriptResult:
     elapsed_ms: int
     emotion: str = ""
     engine: str = "sensevoice"
+
+
+# Only correct homophones when the surrounding words make the intended term clear.
+_ASR_CORRECTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), replacement)
+    for pattern, replacement in (
+        (r"绘画(?=(?:会|都|就|也|还|又|自动|频繁|经常|总是|总|被)*(?:锁定|锁住|上锁|断开|中断|断线))", "会话"),
+        (r"(?:绘画)(?=记录|模式|锁定|历史|中断|断线)", "会话"),
+        (r"(?<=切换)绘画", "会话"),
+        (r"(?:声纹|生文|升文|深文|声文)(?=识别|录制|录入|登记|锁定|验证|解锁|匹配|不准|无效)", "声纹"),
+        (r"(?<=录制)(?:生文|升文|深文|声文)", "声纹"),
+        (r"(?<=录入)(?:生文|升文|深文|声文)", "声纹"),
+        (r"安桥(?:功放|公放|工放|攻放|供放)", "安桥功放"),
+        (r"(?<=客厅)(?:公放|工放|攻放|供放)", "功放"),
+        (r"(?<=的)(?:公放|工放)(?=状态|音量)", "功放"),
+        (r"(?:公放|工放|攻放)(?=静音|音量|状态|开机|关机)", "功放"),
+    )
+)
+
+
+def correct_household_terms(text: str) -> str:
+    for pattern, replacement in _ASR_CORRECTIONS:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def clean_tag(tag: str) -> str:
@@ -341,7 +366,7 @@ class LocalAsrEngine:
             beam_size=3,
             best_of=2,
             vad_filter=True,
-            initial_prompt="你好，小树，铃帘，客厅，书房，厨房，安桥功放。以下是小朋友和家长的普通话日常对话。",
+            initial_prompt="你好，小舒，小树，铃帘，客厅，书房，厨房，安桥功放，会话，声纹，锁定，白名单。以下是小朋友和家长的普通话日常对话。",
             condition_on_previous_text=False,
         )
         text = "".join(seg.text for seg in segments).strip()
@@ -361,7 +386,9 @@ class LocalAsrEngine:
         *,
         preview: bool = False,
     ) -> TranscriptResult:
-        return await asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type, preview=preview)
+        result = await asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type, preview=preview)
+        corrected = correct_household_terms(result.text)
+        return replace(result, text=corrected) if corrected != result.text else result
 
     async def transcribe_preview(self, audio_bytes: bytes, mime_type: str = "audio/wav") -> TranscriptResult:
         """CPU-only live caption path used by audio_partial while the child is still speaking."""

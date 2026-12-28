@@ -37,6 +37,10 @@
 ./scripts/stop_all.sh
 ```
 
+## 家庭日用与家长任务窗口
+
+参见 [家庭免锁、Internet 路由器与 Freehand 任务窗口](docs/HOME_OPERATIONS.md)。已有会话的授权查看、确认发送和路由器重启是独立能力，不由下面的 CLI 问答开关开启。
+
 ## 可选后端：Freehand CLI（无头文本问答）
 
 1. 确认小树服务账户能执行 `freehand --version`（已核对 0.1.5）。默认路径是 `~/.local/bin/freehand`，也可用 `XIAOSHU_FREEHAND_BIN` 指定可执行文件。

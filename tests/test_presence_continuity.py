@@ -27,6 +27,7 @@ def home(tmp_path, monkeypatch):
 
     monkeypatch.setenv('HOME', str(tmp_path))
     runtime = api.RUNTIME
+    monkeypatch.setattr(runtime.controls, "family_daily_mode", False)
     store = HouseholdStore(tmp_path / 'household.db')
     store.set_setting('advanced_passcode_hash', api._hash_advanced_passcode(PIN))
     ab = AgentBridgeAdapter(db_path=str(tmp_path / 'family.db'))

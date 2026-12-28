@@ -1,0 +1,20 @@
+#fhDialog { width:min(960px,96vw); height:90dvh; padding:0; border:1px solid #dadde5; border-radius:18px; color:#272832; background:#fff; font:15px/1.65 system-ui,sans-serif; }
+#fhDialog[open] { display:flex; flex-direction:column; }
+#fhDialog::backdrop { background:rgb(12 18 32 / .48); }
+#fhDialog header,#fhDialog footer { padding:14px clamp(12px,3vw,28px); display:flex; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #e8e9ed; }
+#fhDialog footer { border-top:1px solid #e8e9ed; border-bottom:none; }
+#fhDialog :is(select,textarea,button) { padding:9px; border-radius:9px; background:#f3f4f7; color:inherit; border:1px solid #d9dce3; font:inherit; }
+#fhDialog :is(select,textarea) { flex:1; min-width:0; max-width:100%; }
+#fhDialog button { min-height:44px; cursor:pointer; }
+#fhDialog button:disabled { opacity:.6; cursor:default; }
+#fhDialog #fhSend { color:white;background:#224fd0; }
+#fhStatus,#fhNote { flex-basis:100%; font-size:13px; color:#596172; }
+#fhLog { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:20px clamp(16px,5vw,64px); overflow-wrap:anywhere; }
+#fhLog article { margin:0 0 24px; white-space:pre-wrap; }
+#fhLog .fh-user { width:fit-content; max-width:85%; margin-left:auto; padding:10px 15px; background:#f0f1f4; border-radius:18px; }
+#fhLog pre,#fhLog code { font:14px/1.6 ui-monospace,monospace; background:#f4f5f7; border-radius:5px; padding:2px 5px; }
+#fhLog pre { white-space:pre; overflow:auto; padding:14px; }
+#fhLog table { display:block; overflow-x:auto; border-collapse:collapse; }
+#fhLog td,#fhLog th { padding:6px 12px; text-align:left; border:1px solid #e0e3ea; }
+#fhLog th { background:#f4f5f7; }
+@media(max-width:540px) { #fhDialog #fhSession { flex-basis:100%; order:1; } #fhStatus {order:2;} #fhDialog strong:first-child { margin-right:auto; } }
