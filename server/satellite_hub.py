@@ -782,6 +782,7 @@ class SatelliteHub:
         target_rooms: Iterable[str] | None = None,
         target_body_ids: Iterable[str] | None = None,
         quiet_rooms: Iterable[str] | None = None,
+        muted_body_ids: frozenset[str] = frozenset(),
         override_dnd: bool = False,
         contains_personal_memory: bool = False,
     ) -> HouseholdBroadcast:
@@ -851,7 +852,7 @@ class SatelliteHub:
             if not sat.online:
                 skipped.append(sat.body_id)
                 continue
-            if (sat.dnd or sat.room in quiet_set) and not allow_dnd_override:
+            if (sat.dnd or sat.room in quiet_set or sat.body_id in muted_body_ids) and not allow_dnd_override:
                 skipped.append(sat.body_id)
                 continue
 

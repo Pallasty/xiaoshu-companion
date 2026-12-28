@@ -66,6 +66,7 @@ from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .freehand_sessions import FreehandSessions
+from .broadcast_receipts import BroadcastReceipts
 from .parent_operations import build_operations
 from .router import CardPayload, CognitiveRouter, DispatchPlan, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
@@ -401,6 +402,7 @@ class CompanionRuntime:
         self._speech_hub: SatelliteHub | None = None
         self._speech_thread: int = 0
         self.satellite_sockets: dict[str, WebSocket] = {}
+        self.broadcast_receipts = BroadcastReceipts()
         self.store = HouseholdStore(
             SETTINGS.household_db_path,
             retention_days=SETTINGS.raw_history_retention_days,
@@ -756,7 +758,7 @@ async def serve_index(request: Request):
     exp_js_v = _asset_version("experience-ui.js")
     html = html.replace('href="/static/experience-ui.css"', f'href="/static/experience-ui.css?v={exp_css_v}"')
     html = html.replace('src="/static/experience-ui.js"', f'src="/static/experience-ui.js?v={exp_js_v}"')
-    for asset in ("home-operations.js", "home-operations.css"):
+    for asset in ("home-operations.js", "home-operations.css", "broadcast.js"):
         html = html.replace(f'"/static/{asset}"', f'"/static/{asset}?v={_asset_version(asset)}"')
     role_js_v = _asset_version("role-workflows.js")
     html = html.replace('src="/static/role-workflows.js"', f'src="/static/role-workflows.js?v={role_js_v}"')
@@ -896,6 +898,14 @@ def household_skills() -> dict[str, Any]:
             "liveness": {"enabled": True, "fail_closed": True, "grants_personal_memory": False}}
 
 
+@app.get("/api/household/broadcast/{broadcast_id}")
+async def broadcast_report(broadcast_id: str) -> JSONResponse:
+    receipts = RUNTIME.broadcast_receipts.report(broadcast_id)
+    if receipts is None:
+        return JSONResponse({"error": "receipt_unavailable"}, status_code=404)
+    return JSONResponse({"broadcast_id": broadcast_id, "receipts": receipts})
+
+
 @app.post("/api/household/broadcast")
 async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONResponse:
     """Parent-controlled household satellite broadcast (protected by /api/household/ auth middleware)."""
@@ -905,7 +915,16 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
     target_rooms = payload.get("target_rooms")
     target_body_ids = payload.get("target_body_ids")
     quiet_rooms = payload.get("quiet_rooms")
-    override_dnd = bool(payload.get("override_dnd", False))
+    for field in ("target_rooms", "target_body_ids", "quiet_rooms"):
+        values = payload.get(field)
+        if values is None and field not in payload:
+            continue
+        if (not isinstance(values, list) or (field != "quiet_rooms" and not values)
+                or any(not isinstance(v, str) or not v.strip() for v in values)):
+            return JSONResponse({"error": "invalid_" + field}, status_code=400)
+    if not isinstance(payload.get("message"), str) or len(message) > 240:
+        return JSONResponse({"error": "invalid_message"}, status_code=400)
+    override_dnd = payload.get("override_dnd") is True and category.lower() == "emergency_alert"
     contains_personal_memory = bool(payload.get("contains_personal_memory", False))
     respect_silence = bool(payload.get("respect_silence_governor", False))
 
@@ -950,7 +969,10 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
                 status_code=200,
             )
 
+    # Snapshot connections before the first await: never redirect to a replacement socket.
+    sockets = RUNTIME.satellite_sockets.copy()
     bcast = RUNTIME.satellite_hub.broadcast(
+        muted_body_ids=frozenset(body for body, sock in sockets.items() if sock.state.broadcast_muted),
         category=category,
         message=message,
         actor=actor,
@@ -963,9 +985,21 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
     )
     delivered_ws: list[str] = []
     if bcast.ok:
+        ledger = RUNTIME.broadcast_receipts
+        ledger.start(bcast.broadcast_id, {
+            d.body_id: sockets[d.body_id].state.broadcast_key if d.body_id in sockets else None
+            for d in bcast.deliveries
+        })
         for delivery in bcast.deliveries:
-            sock = RUNTIME.satellite_sockets.get(delivery.body_id)
+            sock = sockets.get(delivery.body_id)
             if sock is None:
+                continue
+            key = sock.state.broadcast_key
+            if RUNTIME.satellite_sockets.get(delivery.body_id) is not sock:
+                ledger.finish(bcast.broadcast_id, delivery.body_id, key, "unknown")
+                continue
+            if sock.state.broadcast_muted and not override_dnd:
+                ledger.finish(bcast.broadcast_id, delivery.body_id, key, "muted")
                 continue
             try:
                 await _send_json(
@@ -973,6 +1007,7 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
                     {
                         "type": "household_broadcast",
                         "broadcast_id": bcast.broadcast_id,
+                        "override_dnd": override_dnd,
                         "category": bcast.category,
                         "message": bcast.message,
                         "room": delivery.room,
@@ -981,7 +1016,7 @@ async def household_broadcast(payload: dict[str, Any] = Body(...)) -> JSONRespon
                 )
                 delivered_ws.append(delivery.body_id)
             except Exception:
-                pass
+                ledger.finish(bcast.broadcast_id, delivery.body_id, key, "unknown")
     status_code = 200 if bcast.ok else (403 if "personal" in bcast.reason or "parent" in bcast.reason else 400)
     return JSONResponse(
         {
@@ -5148,6 +5183,9 @@ def _register_ws_satellite(
     if session.satellite_public_only:
         _clear_personal(session, "public_terminal" if (session.private_member or session.admin_header) else "")
         session.admin_header = ""
+    old_socket = RUNTIME.satellite_sockets.get(rec.body_id)
+    if old_socket is not None and old_socket is not ws:
+        RUNTIME.broadcast_receipts.disconnect(old_socket.state.broadcast_key)
     RUNTIME.satellite_sockets[rec.body_id] = ws
     return rec.to_dict()
 
@@ -5163,6 +5201,8 @@ async def companion_ws(ws: WebSocket):
     session.socket = ws
     session.terminal_browser_key = _terminal_browser_key(ws.cookies.get(_TERMINAL_COOKIE))
     RUNTIME.sessions[session_id] = session
+    ws.state.broadcast_key = object()
+    ws.state.broadcast_muted = True  # Wait for hello before delivering ordinary notices.
     _register_ws_satellite(ws, session)
 
     ab = await RUNTIME.ab.get_status()
@@ -5287,7 +5327,18 @@ async def companion_ws(ws: WebSocket):
             ):
                 await _send_json(ws, {"type": "error", "message": "目标成员与当前会话不一致。"})
                 continue
+            if mtype == "broadcast_preferences":
+                if type(msg.get("muted")) is bool:
+                    ws.state.broadcast_muted = msg["muted"]
+                continue
+            if mtype == "broadcast_receipt":
+                if RUNTIME.satellite_sockets.get(session.body_id) is ws:
+                    RUNTIME.broadcast_receipts.finish(str(msg.get("broadcast_id")), session.body_id,
+                                                      ws.state.broadcast_key, msg.get("status"))
+                continue
             if mtype == "hello":
+                if not session.terminal_registered or "broadcast_muted" in msg:
+                    ws.state.broadcast_muted = msg.get("broadcast_muted") is True
                 if "playback_receipts" in msg:
                     raw_pr = msg.get("playback_receipts")
                     session.playback_receipts = (type(raw_pr) is int and raw_pr == 1)
@@ -5574,6 +5625,7 @@ async def companion_ws(ws: WebSocket):
     except WebSocketDisconnect:
         logger.info("Session %s (%s) disconnected", session_id, session.device_name)
     finally:
+        RUNTIME.broadcast_receipts.disconnect(ws.state.broadcast_key)
         await _cancel_active_turn(session)
         _clear_personal(session, "websocket_disconnected" if (session.private_member or session.admin_header) else "")
         if session.satellite is not None:

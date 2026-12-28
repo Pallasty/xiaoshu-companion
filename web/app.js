@@ -390,6 +390,7 @@
     if (personalKey || (familyDailyModeEnabled && !privacyLocked && !publicOnly && ["child", "parent"].includes(member?.role))) {
       stopPlayback();
       closeOperations?.();
+      broadcasts?.reset();
       clearPersonalAccess();
       sendJson({ type: "lock_member", member_id: activeMemberId });
       return;
@@ -733,6 +734,7 @@
   let speechStartThumbPixels = null;
 
   let ws = null;
+  let broadcasts;
   let reconnectTimer = null;
   let activeTurnId = 0;
   let playbackVolume = 0.9;
@@ -2212,6 +2214,7 @@
   }
 
   function stopPlayback(opts) {
+    broadcasts?.dismiss();
     const sendAbort = !opts || opts.sendAbort !== false;
     const abortedItems = [];
     if (currentDecodingItem) {
@@ -2839,6 +2842,7 @@
 
   function lockAdvancedConfig(notifyServer = false, reason = "manual_or_unspecified") {
     closeOperations?.();
+    broadcasts?.reset();
     window.xiaoshuRoleWorkflows?.clear();
     clearAgentPolicyCache();
     memberAdvancedPoliciesCache = {};
@@ -3471,6 +3475,14 @@
   const satelliteBodyId = loadSatelliteBodyId(satelliteKind);
   const satelliteRoom = loadSatelliteRoom(satelliteKind);
 
+  broadcasts = window.setupBroadcast?.({
+    getToken: () => advancedUnlockToken,
+    send: sendJson,
+    busy: () => recording || startingRecording || enrollVoiceprintBtn?.disabled || isPlaybackActive(),
+  });
+  const locationLabel = document.getElementById("broadcastLocation");
+  if (locationLabel) locationLabel.textContent = `房间：${satelliteRoom}`;
+
   function connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws/companion`;
@@ -3484,6 +3496,7 @@
         device_name: navigator.userAgent.slice(0, 38),
         member_id: activeMemberId,
         playback_receipts: 1,
+        broadcast_muted: broadcasts?.muted(),
         body_id: satelliteBodyId,
         satellite_kind: satelliteKind,
         kind: satelliteKind,
@@ -3511,6 +3524,9 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "household_broadcast":
+          broadcasts?.receive(msg);
+          break;
         case "satellite_registered":
           if (msg.satellite && msg.satellite.kind) {
             connText.textContent = `已连接小树 · ${msg.satellite.kind}`;
@@ -3871,6 +3887,7 @@
           break;
         }
         case "audio_chunk": {
+          broadcasts?.dismiss();
           enqueueAudioChunk(msg);
           break;
         }
@@ -4497,6 +4514,7 @@
       return;
     }
     const token = advancedUnlockToken;
+    broadcasts?.dismiss();
     enrollVoiceprintBtn.disabled = true;
     enrollVoiceprintBtn.textContent = `请「${targetName}」说话 3 秒…`;
     let ctx = null, stream = null, src = null, proc = null, sink = null;

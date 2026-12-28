@@ -253,6 +253,15 @@
             <button class="drawer-tab" type="button" role="tab" data-tab="status" aria-selected="false">状态</button>
           </nav>
           <div class="drawer-tab-panel" data-tab="daily" role="tabpanel">
+          <div class="drawer-row">
+            <label for="broadcastMode">本机家庭广播</label>
+            <select id="broadcastMode">
+              <option value="text">只显示文字</option>
+              <option value="speech">空闲时用本机语音朗读</option>
+              <option value="muted">免打扰（紧急通知除外）</option>
+            </select>
+            <span class="meta-line" id="broadcastLocation"></span>
+          </div>
           <div class="drawer-row" id="voiceprintEntry" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
             <strong>🎙️ 家庭成员声纹</strong>
             <button type="button" class="mini-btn" id="openVoiceprintBtn">录制或管理声纹</button>
@@ -573,6 +582,13 @@
                 <button class="mini-btn warn" type="button" id="routerReboot" hidden>重启 Internet 路由器…</button>
               </div>
               <div class="meta-line" id="routerResult" role="status"></div>
+            </div>
+            <div class="advanced-section" id="broadcastPanel">
+              <strong>家庭广播</strong>
+              <label>房间标识（留空发全屋）<input id="broadcastRoom" maxlength="40" placeholder="例如 living_room" /></label>
+              <label>公开通知<textarea id="broadcastInput" rows="2" maxlength="240" placeholder="例如：晚饭好了，请来餐厅。请勿发送私人信息。"></textarea></label>
+              <div class="drawer-row"><button class="mini-btn" type="button" id="broadcastSend">确认广播…</button>
+                <span class="meta-line" id="broadcastResult" role="status"></span></div>
             </div>
             <div class="advanced-section" id="voiceprintSection">
               <div class="voiceprint-box">
@@ -1026,6 +1042,11 @@
       <div id="fhNote" role="status"></div>
     </footer>
   </dialog>
+  <aside id="broadcastNotice" hidden>
+    <strong>家庭广播</strong><button class="mini-btn" type="button" id="broadcastDismiss">关闭</button>
+    <div id="broadcastText" role="status"></div>
+  </aside>
+  <script src="/static/broadcast.js"></script>
   <script src="/static/home-operations.js"></script>
   <script src="/static/app.js"></script>
 </body>

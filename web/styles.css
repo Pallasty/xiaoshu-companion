@@ -3662,3 +3662,14 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
   }
 }
 
+
+#broadcastPanel label { display: grid; gap: 5px; margin-block: 10px; font-size: 14px; }
+#broadcastPanel :is(input, textarea) { width: 100%; min-width: 0; border: 1px solid #91aaa9; border-radius: 10px; padding: 10px; font: inherit; font-size: 16px; color: #173737; background: #fff; }
+#broadcastNotice:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px;
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%);
+  z-index: 500; width: min(440px, 92vw); padding: 12px 18px; border-radius: 16px;
+  background: #f4fffb; color: #12413d; border: 1px solid #91bcb4; box-shadow: 0 6px 30px #10353538;
+}
+#broadcastNotice strong { font-size: 14px; color: #17635a; }
+#broadcastText { grid-column: 1 / -1; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; font-size: 18px; line-height: 1.55; }
