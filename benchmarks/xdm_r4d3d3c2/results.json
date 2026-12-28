@@ -1,0 +1,316 @@
+{
+  "binding": {
+    "counts": {
+      "denied": 288,
+      "live": 288,
+      "queries": 528,
+      "receipt_preserved": 48,
+      "scenarios": 48,
+      "stale": 240
+    },
+    "methods": {
+      "dictionary": {
+        "correct_fact": 528,
+        "correct_role": 528,
+        "live_miss": 0,
+        "stale_return": 0
+      },
+      "exact": {
+        "correct_fact": 528,
+        "correct_role": 528,
+        "live_miss": 0,
+        "stale_return": 0
+      },
+      "generation": {
+        "correct_fact": 480,
+        "correct_role": 480,
+        "live_miss": 0,
+        "stale_return": 48
+      },
+      "key": {
+        "correct_fact": 448,
+        "correct_role": 448,
+        "live_miss": 0,
+        "stale_return": 80
+      },
+      "slot": {
+        "correct_fact": 384,
+        "correct_role": 384,
+        "live_miss": 0,
+        "stale_return": 144
+      },
+      "stale_payload": {
+        "correct_fact": 480,
+        "correct_role": 528,
+        "live_miss": 0,
+        "stale_return": 0
+      },
+      "version_only": {
+        "correct_fact": 512,
+        "correct_role": 512,
+        "live_miss": 0,
+        "stale_return": 16
+      }
+    }
+  },
+  "recall": {
+    "arms": {
+      "all": {
+        "accepted": true,
+        "base_cal": 50,
+        "candidate": {
+          "all_five_positions": 384,
+          "by_tail": {
+            "16": 480,
+            "32": 480,
+            "59": 480,
+            "8": 480
+          },
+          "correct": 1920,
+          "pairs": {
+            "NU": 960,
+            "SH": 960
+          }
+        },
+        "candidate_cal": 100,
+        "fit_n": 20,
+        "retained": {
+          "all_five_positions": 384,
+          "by_tail": {
+            "16": 480,
+            "32": 480,
+            "59": 480,
+            "8": 480
+          },
+          "correct": 1920,
+          "pairs": {
+            "NU": 960,
+            "SH": 960
+          }
+        },
+        "rows": [
+          [
+            "S",
+            "H"
+          ],
+          [
+            "N",
+            "U"
+          ]
+        ]
+      },
+      "intervene": {
+        "accepted": true,
+        "base_cal": 50,
+        "candidate": {
+          "all_five_positions": 384,
+          "by_tail": {
+            "16": 480,
+            "32": 480,
+            "59": 480,
+            "8": 480
+          },
+          "correct": 1920,
+          "pairs": {
+            "NU": 960,
+            "SH": 960
+          }
+        },
+        "candidate_cal": 100,
+        "fit_n": 8,
+        "retained": {
+          "all_five_positions": 384,
+          "by_tail": {
+            "16": 480,
+            "32": 480,
+            "59": 480,
+            "8": 480
+          },
+          "correct": 1920,
+          "pairs": {
+            "NU": 960,
+            "SH": 960
+          }
+        },
+        "rows": [
+          [
+            "S",
+            "H"
+          ],
+          [
+            "N",
+            "U"
+          ]
+        ]
+      },
+      "placebo": {
+        "accepted": false,
+        "base_cal": 50,
+        "candidate": {
+          "all_five_positions": 144,
+          "by_tail": {
+            "16": 260,
+            "32": 260,
+            "59": 260,
+            "8": 260
+          },
+          "correct": 1040,
+          "pairs": {
+            "NU": 80,
+            "SH": 520
+          }
+        },
+        "candidate_cal": 68,
+        "fit_n": 8,
+        "retained": {
+          "all_five_positions": 192,
+          "by_tail": {
+            "16": 240,
+            "32": 240,
+            "59": 240,
+            "8": 240
+          },
+          "correct": 960,
+          "pairs": {
+            "NU": 0,
+            "SH": 0
+          }
+        },
+        "rows": [
+          [
+            "S",
+            "H"
+          ],
+          [
+            "W",
+            "U"
+          ]
+        ]
+      },
+      "seed": {
+        "accepted": false,
+        "base_cal": 50,
+        "candidate": {
+          "all_five_positions": 144,
+          "by_tail": {
+            "16": 260,
+            "32": 260,
+            "59": 260,
+            "8": 260
+          },
+          "correct": 1040,
+          "pairs": {
+            "NU": 80,
+            "SH": 520
+          }
+        },
+        "candidate_cal": 68,
+        "fit_n": 4,
+        "retained": {
+          "all_five_positions": 192,
+          "by_tail": {
+            "16": 240,
+            "32": 240,
+            "59": 240,
+            "8": 240
+          },
+          "correct": 960,
+          "pairs": {
+            "NU": 0,
+            "SH": 0
+          }
+        },
+        "rows": [
+          [
+            "S",
+            "H"
+          ],
+          [
+            "W",
+            "U"
+          ]
+        ]
+      }
+    },
+    "cal_n": 100,
+    "ceilings": {
+      "core": 960,
+      "last_1": 960,
+      "last_2": 960,
+      "last_8": 960
+    },
+    "controls": {
+      "concat_ridge": {
+        "all_five_positions": 192,
+        "by_tail": {
+          "16": 240,
+          "32": 240,
+          "59": 240,
+          "8": 240
+        },
+        "correct": 960,
+        "pairs": {
+          "NU": 0,
+          "SH": 0
+        }
+      },
+      "dictionary": {
+        "all_five_positions": 384,
+        "by_tail": {
+          "16": 480,
+          "32": 480,
+          "59": 480,
+          "8": 480
+        },
+        "correct": 1920,
+        "pairs": {
+          "NU": 960,
+          "SH": 960
+        }
+      },
+      "direct": {
+        "all_five_positions": 384,
+        "by_tail": {
+          "16": 480,
+          "32": 480,
+          "59": 480,
+          "8": 480
+        },
+        "correct": 1920,
+        "pairs": {
+          "NU": 960,
+          "SH": 960
+        }
+      },
+      "joint_ridge": {
+        "all_five_positions": 384,
+        "by_tail": {
+          "16": 480,
+          "32": 480,
+          "59": 480,
+          "8": 480
+        },
+        "correct": 1920,
+        "pairs": {
+          "NU": 960,
+          "SH": 960
+        }
+      }
+    },
+    "probes": {
+      "intervene": {
+        "HSNUWC": 4,
+        "HSWUNC": 4,
+        "SHNUWC": 4,
+        "SHWUNC": 4
+      },
+      "placebo": {
+        "HSNWUC": 0,
+        "HSUNWC": 0,
+        "SHNWUC": 0,
+        "SHUNWC": 0
+      }
+    },
+    "test_n": 1920
+  }
+}
