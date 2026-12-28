@@ -847,19 +847,23 @@ async def home_gateway_devices():
 async def parent_device_directory(request: Request):
     grant = request.headers.get("X-Advanced-Token")
 
-    def authorized():
+    def authorized_member():
         member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
-        return (member and not _privacy_locked(member.member_id)
-                and "home_status" in role_workflows.effective_tools(load_role_workflow(member.role)))
+        if (member and not _privacy_locked(member.member_id)
+                and "home_status" in role_workflows.effective_tools(load_role_workflow(member.role))):
+            return member
+        return None
 
-    if not authorized():
+    member = authorized_member()
+    if not member:
         return JSONResponse({"ok": False}, status_code=403)
     scope = request.query_params.get('scope', 'all')
     if scope not in ('all', 'nodes'):
         return JSONResponse({"ok": False}, status_code=400)
+    allow_presence = _can_access_freehand(member)
     extra = {}
     if scope == 'nodes':
-        entries, registry = await node_directory.snapshot(RUNTIME)
+        entries, registry = await node_directory.snapshot(RUNTIME, allow_presence=allow_presence)
     else:
         inventory, mapped, (nodes, registry) = await asyncio.gather(
             RUNTIME.home_gateway.list_devices_l0(
@@ -867,13 +871,15 @@ async def parent_device_directory(request: Request):
                 home_l1_enabled=RUNTIME.controls.home_l1_enabled,
             ),
             RUNTIME.ha_readonly.directory(),
-            node_directory.snapshot(RUNTIME),
+            node_directory.snapshot(RUNTIME, allow_presence=allow_presence),
         )
         entries = device_directory.directory(inventory, _local_terminal_inventory())
         extra = {"ha_readonly": RUNTIME.ha_readonly.status, "media_snapshot": media_registry.enrich(entries)}
         entries.extend(mapped)
         entries.extend(nodes)
-    if not authorized():
+    current = authorized_member()
+    if (not current or current.member_id != member.member_id
+            or (allow_presence and not _can_access_freehand(current))):
         return JSONResponse({"ok": False}, status_code=403)
     return JSONResponse({"entries": entries, "scope": scope, "node_registry": registry,
                          "generated_at": int(time.time()), **extra}, headers={"Cache-Control": "no-store"})

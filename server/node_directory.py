@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import stat
 import time
 
@@ -51,7 +53,7 @@ def _registry(path: Path) -> dict:
     seen = set()
     for profile, record in data.items():
         if (profile not in _PROFILES or not isinstance(record, dict)
-                or set(record) - {'host', 'addresses'}):
+                or set(record) - {'host', 'addresses', 'management_ip', 'ab_node'}):
             raise ValueError('invalid profile')
         host = record.get('host', '')
         if not isinstance(host, str) or (host and not re.fullmatch('[a-zA-Z0-9-]{1,48}', host)):
@@ -59,12 +61,21 @@ def _registry(path: Path) -> dict:
         routes = record.get('addresses', [])
         if not isinstance(routes, list) or len(routes) > 8 or not all(isinstance(a, str) for a in routes):
             raise ValueError('invalid addresses')
-        for address in routes:
+        management = record.get('management_ip')
+        if 'management_ip' in record and (profile not in ('local', 'windows')
+                or not isinstance(management, str) or management in routes):
+            raise ValueError('invalid management address')
+        node = record.get('ab_node')
+        if 'ab_node' in record and (profile != 'windows' or not isinstance(node, str)
+                or not re.fullmatch(r'[A-Za-z0-9_.-]{1,96}', node)):
+            raise ValueError('invalid presence binding')
+        all_addresses = routes + ([management] if management is not None else [])
+        for address in all_addresses:
             ip = ipaddress.IPv4Address(address)
             if not any(ip in block for block in _LAN) or address in seen:
                 raise ValueError('invalid or ambiguous address')
-        result[profile] = (host, list(dict.fromkeys(routes)))
-        seen.update(routes)
+        result[profile] = (host, list(dict.fromkeys(routes)), management, node)
+        seen.update(all_addresses)
     return result
 
 
@@ -148,7 +159,30 @@ async def _bounded(probe):
         return None
 
 
-async def _observe(profile, runtime):
+def _presence(node: str, *, now: int) -> str:
+    """Read only the explicitly mapped AB label, never individual sessions or plans."""
+    path = Path(os.getenv('XIAOSHU_PRESENCE_DB', ''))
+    if not path.is_absolute() or not path.is_file():
+        return 'AB 心跳源未配置或不可用'
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.4)) as db:
+            stamp, = db.execute(
+                'SELECT MAX(last_heartbeat_at) FROM agent_presence WHERE node COLLATE BINARY = ?',
+                (node,),
+            ).fetchone()
+    except sqlite3.Error:
+        return 'AB 心跳源不可用'
+    if stamp is None or stamp == 0:
+        return 'AB 无匹配心跳'
+    if type(stamp) is not int or not 0 < stamp <= now:
+        return 'AB 心跳时间异常'
+    age = now - stamp
+    if age > 60:
+        return 'AB 心跳已过期'
+    return f'AB 心跳有效（{age} 秒前）'
+
+
+async def _observe(profile, runtime, node=None):
     if profile == 'local':
         resources, ab, model = await asyncio.gather(
             _bounded(asyncio.to_thread(_resources)), _bounded(runtime.ab.get_status()),
@@ -160,11 +194,14 @@ async def _observe(profile, runtime):
         status = await _bounded(_proxy_status())
         return '回环代理健康检查', '主机状态未知', [status or '隧道或代理未确认', 'HA 服务未单独核验']
     if profile == 'windows':
+        if node:
+            signal = await _bounded(asyncio.to_thread(_presence, node, now=int(time.time())))
+            return 'AB 节点记录', '系统状态未知', [signal or 'AB 心跳未确认']
         return '家庭登记', '状态未知', ['未接入受信心跳']
     return '家庭预登记', '已登记 · 待配对', ['未接入，不探测']
 
 
-async def snapshot(runtime):
+async def snapshot(runtime, *, allow_presence=False):
     path = os.getenv('XIAOSHU_NODE_REGISTRY')
     if not path:
         return [], '未配置'
@@ -173,14 +210,16 @@ async def snapshot(runtime):
     except (OSError, ValueError, RecursionError):
         return [], '档案不可用'
 
-    async def row(profile, host, addresses):
+    async def row(profile, host, addresses, management, node):
         name, aliases = _PROFILES[profile]
         if host:
             name += ' · ' + host
-        source, status, details = await _observe(profile, runtime)
-        live = profile in ('local', 'automation')
+        binding = node if allow_presence else None
+        source, status, details = await _observe(profile, runtime, binding)
+        live = profile in ('local', 'automation') or bool(binding)
         return dict(key='node:' + profile, kind='satellite' if profile == 'iphone6s' else 'node',
-                    name=name, aliases=aliases, addresses=addresses, rooms=[], source=source,
+                    name=name, aliases=aliases, addresses=addresses, management_ip=management,
+                    rooms=[], source=source,
                     status=status, capabilities=details, access='L0 只读' if live else '仅登记',
                     count=1, checked_at=int(time.time()) if live else None)
 

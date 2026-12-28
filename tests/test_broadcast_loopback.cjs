@@ -35,7 +35,7 @@ registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
 registry.chmod(0o600)
 os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
 nodes=pathlib.Path.home()/'nodes.json'
-nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(addresses=['10.1.2.3','192.168.2.3']),
+nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(management_ip='192.168.2.18',addresses=['10.1.2.3','192.168.2.3']),
                                  automation=dict(host='demo-ha'),laptop={},iphone6s={})))
 nodes.chmod(0o600)
 os.environ['XIAOSHU_NODE_REGISTRY']=str(nodes)
@@ -252,6 +252,9 @@ async function main() {
       assert.equal(await nodes.locator('strong').count(),5);
       assert.match(await nodes.textContent(), /Windows 工作站.*状态未知.*iPhone 6s.*待配对/);
       assert.doesNotMatch(await nodes.textContent(), /安桥|台灯|厨房/);
+      await screen.locator('#deviceSearch').fill('192.168.2.18');
+      assert.equal(await nodes.locator('strong').count(),1);
+      assert.match(await nodes.textContent(), /Windows 工作站.*独立管理口.*192\.168\.2\.18/);
       await screen.locator('#deviceSearch').fill('demo-local');
       assert.equal(await nodes.locator('strong').count(),1);
       for (const [i,target] of ['deviceHeading','fhOpen','relayPanel','voiceprintSection',

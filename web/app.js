@@ -4659,7 +4659,7 @@
     const term = deviceSearch.value.trim().toLowerCase();
     const clock = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN');
     const matches = deviceSnapshot.entries.filter(item =>
-      [item.name, ...item.aliases, ...item.rooms, ...(item.addresses || [])].some(label => label.toLowerCase().includes(term)));
+      [item.name, ...item.aliases, ...item.rooms, ...(item.addresses || []), item.management_ip || ''].some(label => label.toLowerCase().includes(term)));
     const nodesOnly = deviceSnapshot.scope === 'nodes';
     const summary = `${clock(deviceSnapshot.generated_at)} · ${nodesOnly ? '仅节点' : '全部目录'} · ${matches.length} 条匹配`;
     const registry = `节点：${deviceSnapshot.node_registry || '未配置'}`;
@@ -4694,6 +4694,12 @@
           routes.className = 'meta-line';
           routes.textContent = '登记地址 · ' + item.addresses.join(' / ');
           row.append(routes);
+        }
+        if (item.management_ip) {
+          const management = document.createElement('div');
+          management.className = 'meta-line';
+          management.textContent = `独立管理口 · ${item.management_ip}（仅登记，不代表系统在线）`;
+          row.append(management);
         }
         deviceList.append(row);
       }
