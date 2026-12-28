@@ -182,7 +182,51 @@ def _presence(node: str, *, now: int) -> str:
     return f'AB 心跳有效（{age} 秒前）'
 
 
-def _windows_snapshot(host: str, node: str, *, now: int) -> tuple[str, str] | None:
+def _windows_resources(values: dict) -> list[str]:
+    """Validate the same numeric allowlist at ingestion and when reading the private file."""
+    if not isinstance(values, dict) or set(values) - {
+            'cpu_pct', 'memory_mib', 'disk_mib', 'uptime_s', 'gpus'}:
+        raise ValueError('unknown resource')
+
+    def number(value, maximum):
+        if type(value) is not int or not 0 <= value <= maximum:
+            raise ValueError('invalid counter')
+        return value
+
+    def capacity(pair):
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError('invalid capacity')
+        total = number(pair[1], 2**40)
+        free = number(pair[0], total)
+        if not total:
+            raise ValueError('empty capacity')
+        return f'{free / 1024:.1f}/{total / 1024:.1f} GiB'
+
+    parts = []
+    if 'cpu_pct' in values:
+        parts.append(f"CPU {number(values['cpu_pct'], 100)}%")
+    for key, name in (('memory_mib', '内存'), ('disk_mib', '系统盘')):
+        if key in values:
+            parts.append(f'{name}可用 {capacity(values[key])}')
+    if 'uptime_s' in values:
+        minutes = number(values['uptime_s'], 2**32) // 60
+        parts.append(f'运行 {minutes // 60} 小时 {minutes % 60} 分钟')
+    cards = values.get('gpus', [])
+    if not isinstance(cards, list) or len(cards) > 8:
+        raise ValueError('invalid GPU list')
+    seen = set()
+    for card in cards:
+        if not isinstance(card, list) or len(card) != 4:
+            raise ValueError('invalid GPU record')
+        index, busy = number(card[0], 255), number(card[1], 100)
+        if index in seen:
+            raise ValueError('duplicate GPU index')
+        seen.add(index)
+        parts.append(f'GPU {index} {busy}% · 显存可用 {capacity(card[2:])}')
+    return parts
+
+
+def _windows_snapshot(host: str, node: str, *, now: int) -> tuple[str, list[str]] | None:
     """Only the trusted local collector writes this file, never the web client."""
     path = os.getenv('XIAOSHU_WINDOWS_SNAPSHOT')
     if not path:
@@ -190,20 +234,21 @@ def _windows_snapshot(host: str, node: str, *, now: int) -> tuple[str, str] | No
     try:
         data = json.loads(_private(Path(path)), object_pairs_hook=_unique_object)
         if (not host or not node or not isinstance(data, dict)
-                or set(data) != {'host', 'node', 'sampled_at', 'state', 'ab_process'}
+                or set(data) - {'resources_v1'} != {'host', 'node', 'sampled_at', 'state', 'ab_process'}
                 or not isinstance(data['host'], str) or data['host'].lower() != host.lower()
                 or data['node'] != node or type(data['sampled_at']) is not int
                 or not 0 < data['sampled_at'] <= now):
-            return '系统状态未知', '系统快照未通过校验'
+            return '系统状态未知', ['系统快照未通过校验']
         age = now - data['sampled_at']
         if age > 60:
-            return '系统状态未知', '系统快照已过期'
+            return '系统状态未知', ['系统快照已过期']
         if data['state'] != 'verified' or type(data['ab_process']) is not bool:
-            return '系统状态未知', '本次系统核验未成功'
+            return '系统状态未知', ['本次系统核验未成功']
         process = '检测到 AB 进程' if data['ab_process'] else '未检测到 AB 进程'
-        return f'Windows 身份已核实（{age} 秒前）', process
+        resources = _windows_resources(data.get('resources_v1', {}))
+        return f'Windows 身份已核实（{age} 秒前）', [process, *resources]
     except (OSError, ValueError, RecursionError):
-        return '系统状态未知', '系统快照不可用'
+        return '系统状态未知', ['系统快照不可用']
 
 
 async def _observe(profile, runtime, node=None, host=''):
@@ -226,8 +271,8 @@ async def _observe(profile, runtime, node=None, host=''):
             details = [signal or 'AB 心跳未确认']
             if not observation:
                 return 'AB 节点记录', '系统状态未知', details
-            status, detail = observation
-            return 'AB 会话记录 / 系统核验', status, [*details, detail]
+            status, samples = observation
+            return 'AB 会话记录 / 系统核验', status, [*details, *samples]
         return '家庭登记', '状态未知', ['未接入受信心跳']
     return '家庭预登记', '已登记 · 待配对', ['未接入，不探测']
 

@@ -131,3 +131,69 @@ def test_entrypoint_to_directory_and_failed_refresh(sample, env, monkeypatch):
     row, = env.client.get(url, headers=headers).json()['entries']
     assert '未知' in row['status'] and '已核实' not in str(row)
     assert run.call_count == 2
+
+
+@pytest.fixture
+def metrics():
+    return {'cpu_pct': 17, 'memory_mib': [1536, 8192], 'disk_mib': [0, 102400],
+            'uptime_s': 7265, 'gpus': [[0, 100, 4096, 8192], [2, 0, 512, 8192]]}
+
+
+def test_windows_metrics_from_probe_to_directory(sample, metrics, env, monkeypatch):
+    import base64
+    import subprocess
+    from scripts import windows_snapshot as collector
+    from server import app as api
+    path, _ = sample
+    monkeypatch.setenv('XIAOSHU_WINDOWS_SNAPSHOT', str(path.with_name('windows-snapshot.json')))
+    monkeypatch.setattr(api, '_can_access_freehand', lambda member: True)
+    monkeypatch.setattr(nodes, '_presence', lambda *a, **kw: 'AB 无匹配心跳')
+    data = {'host': 'DEMO-WIN', 'ab_process': False, 'resources_v1': metrics}
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(data).encode()))
+    monkeypatch.setattr(collector.subprocess, 'run', run)
+    assert collector.main() == 0
+    cmd = run.call_args.args[0][-1]
+    assert len(cmd) < 8000 and 'Get-CimInstance' in base64.b64decode(cmd.split()[-1]).decode('utf-16-le')
+    url = '/api/parent/device-directory?scope=nodes'
+    headers = admin(env)[1]
+    row, = env.client.get(url, headers=headers).json()['entries']
+    assert row['capabilities'] == [
+        'AB 无匹配心跳', '未检测到 AB 进程', 'CPU 17%', '内存可用 1.5/8.0 GiB',
+        '系统盘可用 0.0/100.0 GiB', '运行 2 小时 1 分钟',
+        'GPU 0 100% · 显存可用 4.0/8.0 GiB', 'GPU 2 0% · 显存可用 0.5/8.0 GiB']
+    assert '在线' not in row['status']
+    monkeypatch.setattr(api, '_can_access_freehand', Mock(side_effect=[True, False]))
+    denied = env.client.get(url, headers=headers)
+    assert denied.status_code == 403 and 'GPU' not in denied.text
+    run.assert_called_once()
+
+
+@pytest.mark.parametrize('bad', [None, [], {'extra': 'PRIVATE'}, {'cpu_pct': True}, {'cpu_pct': 101},
+    {'memory_mib': [3, 2]}, {'disk_mib': [0, 0]}, {'uptime_s': -1}, {'gpus': 'PRIVATE'},
+    {'gpus': [[0, 50, 1, 0]]}, {'gpus': [[0, 10, 1, 2], [0, 90, 0, 2]]},
+    {'gpus': [[0, 101, 1, 2]]}, {'gpus': [[0, 50, 1]]}, {'gpus': [[True, 50, 0, 2]]}])
+def test_reject_invalid_windows_metrics(sample, bad, monkeypatch):
+    import subprocess
+    from scripts import windows_snapshot as collector
+    path, data = sample
+    path.write_text(json.dumps(data | {'resources_v1': bad}))
+    path.chmod(0o600)
+    result = nodes._windows_snapshot('demo-win', 'demo-win', now=1000)
+    assert '已核实' not in result[0] and 'PRIVATE' not in str(result)
+    reply = {'host': 'demo-win', 'ab_process': True, 'resources_v1': bad}
+    monkeypatch.setattr(collector.subprocess, 'run', Mock(return_value=subprocess.CompletedProcess(
+        [], 0, json.dumps(reply).encode())))
+    assert not collector.collect('demo-win', 'demo-win', path)
+    assert 'resources_v1' not in json.loads(path.read_bytes())
+
+
+@pytest.mark.parametrize('partial', [{}, {'cpu_pct': 0}])
+def test_partial_and_expired_metrics(sample, partial):
+    path, data = sample
+    path.write_text(json.dumps(data | {'resources_v1': partial}))
+    path.chmod(0o600)
+    result = nodes._windows_snapshot('demo-win', 'demo-win', now=1060)
+    assert '已核实' in result[0] and ('CPU 0%' in str(result)) == bool(partial)
+    assert 'GiB' not in str(result)
+    expired = nodes._windows_snapshot('demo-win', 'demo-win', now=1061)
+    assert '过期' in str(expired) and 'CPU' not in str(expired) and '进程' not in str(expired)

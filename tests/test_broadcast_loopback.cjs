@@ -35,10 +35,11 @@ registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
 registry.chmod(0o600)
 os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
 nodes=pathlib.Path.home()/'nodes.json'
-nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(management_ip='192.168.2.18',addresses=['10.1.2.3','192.168.2.3']),
+nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(host='demo-win',ab_node='win-label',management_ip='192.168.2.18',addresses=['10.1.2.3','192.168.2.3']),
                                  automation=dict(host='demo-ha'),laptop={},iphone6s={})))
 nodes.chmod(0o600)
 os.environ['XIAOSHU_NODE_REGISTRY']=str(nodes)
+os.environ['XIAOSHU_WINDOWS_SNAPSHOT']=str(nodes.with_name('windows-snapshot.json'))
 from server import app as api
 api.node_directory._resources = lambda: ['内存可用 4 GiB']
 api.node_directory._proxy_status = AsyncMock(return_value='隧道与代理可达，授权映射 0 项')
@@ -229,6 +230,13 @@ async function main() {
     assert.equal(await parent.locator('#deviceList').textContent(),'');
     assert.equal(await parent.locator('#deviceSearch').inputValue(),'');
     console.log('Two Chrome clients: admin send, room isolation, displayed receipt, DND after reconnect and skip count passed');
+    function windowsFixture(age) {
+      writeFileSync(join(tmp,'windows-snapshot.json'),JSON.stringify({
+        host:'DEMO-WIN',node:'win-label',sampled_at:Math.floor(Date.now()/1000)-age,
+        state:'verified',ab_process:false,
+        resources_v1:{cpu_pct:13,memory_mib:[1024,8192],disk_mib:[512,102400],uptime_s:3600,gpus:[[0,42,6144,8192]]}
+      }),{mode:0o600});
+    }
     // Exercise the actual touch targets, not a click injected into an invisible DOM node.
     for (const [width,height] of [[320,568],[375,580],[390,844],[430,932],[1280,820]]) {
       const screen=await terminal('study',width,height);
@@ -246,15 +254,23 @@ async function main() {
       }), `directory should be on screen at ${width}`);
       await read.tap();
       await screen.locator('#deviceList').getByText(/安桥功放/).first().waitFor();
+      windowsFixture(0);
       await tap('#nodeRefresh');
       await screen.waitForFunction(()=>document.querySelector('#deviceNote').textContent.includes('仅节点'));
       const nodes = screen.locator('#deviceList');
       assert.equal(await nodes.locator('strong').count(),5);
-      assert.match(await nodes.textContent(), /Windows 工作站.*状态未知.*iPhone 6s.*待配对/);
+      assert.match(await nodes.textContent(), /Windows 工作站.*身份已核实.*iPhone 6s.*待配对/);
       assert.doesNotMatch(await nodes.textContent(), /安桥|台灯|厨房/);
       await screen.locator('#deviceSearch').fill('192.168.2.18');
       assert.equal(await nodes.locator('strong').count(),1);
       assert.match(await nodes.textContent(), /Windows 工作站.*独立管理口.*192\.168\.2\.18/);
+      assert.match(await nodes.textContent(), /CPU 13%.*系统盘可用.*GPU 0 42%.*显存可用 6\.0\/8\.0 GiB/);
+      assert.ok(await nodes.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`Windows overflow: ${width}`);
+      windowsFixture(65);
+      await tap('#nodeRefresh');
+      await nodes.getByText(/系统快照已过期/).first().waitFor();
+      assert.match(await nodes.textContent(), /Windows 工作站.*系统状态未知/);
+      assert.doesNotMatch(await nodes.textContent(), /GPU 0|CPU 13%|AB 进程|身份已核实/);
       await screen.locator('#deviceSearch').fill('demo-local');
       assert.equal(await nodes.locator('strong').count(),1);
       for (const [i,target] of ['deviceHeading','fhOpen','relayPanel','voiceprintSection',

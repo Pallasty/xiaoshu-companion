@@ -9,32 +9,30 @@ import subprocess
 import tempfile
 import time
 
-from server.node_directory import _registry, _unique_object
+from server.node_directory import _registry, _unique_object, _windows_resources
 
 
-_QUERY = '''$ErrorActionPreference = 'Stop'
-if ([Environment]::OSVersion.Platform -ne 'Win32NT') { exit 1 }
-$agents = @(Get-Process | Where-Object { $_.ProcessName -in 'agent-bridge','agent-bridge.real' })
-@{host=[Environment]::MachineName; ab_process=($agents.Count -gt 0)} | ConvertTo-Json -Compress'''
-
-
-def _probe(host: str) -> bool:
+def _probe(host: str) -> dict:
+    query = Path(__file__).with_name('windows_observation.ps1').read_text(encoding='ascii')
     command = ['ssh', '-T', '-n', '-oStrictHostKeyChecking=yes', '-oBatchMode=yes',
                '-oConnectionAttempts=1', '-oConnectTimeout=5', '-oUpdateHostKeys=no',
                '-oClearAllForwardings=yes', '-oForwardAgent=no', '-oForwardX11=no',
                '-oControlPath=none', '-oPermitLocalCommand=no', '-oRemoteCommand=none',
                host, 'powershell.exe -NoProfile -NonInteractive -EncodedCommand ' +
-               base64.b64encode(_QUERY.encode('utf-16-le')).decode('ascii')]
+               base64.b64encode(query.encode('utf-16-le')).decode('ascii')]
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            stdin=subprocess.DEVNULL, timeout=10, check=True)
-    if result.returncode or len(result.stdout) > 512:
+                            stdin=subprocess.DEVNULL, timeout=16, check=True)
+    if result.returncode or len(result.stdout) > 1024:
         raise ValueError('invalid reply')
     reply = json.loads(result.stdout, object_pairs_hook=_unique_object)
-    if (not isinstance(reply, dict) or set(reply) != {'host', 'ab_process'}
-            or not isinstance(reply['host'], str) or reply['host'].lower() != host.lower()
-            or type(reply['ab_process']) is not bool):
+    if (not isinstance(reply, dict) or set(reply) - {'host', 'ab_process', 'resources_v1'}
+            or not isinstance(reply.get('host'), str) or reply['host'].lower() != host.lower()
+            or type(reply.get('ab_process')) is not bool):
         raise ValueError('unverified workstation')
-    return reply['ab_process']
+    if 'resources_v1' in reply:
+        _windows_resources(reply['resources_v1'])
+    del reply['host']
+    return reply
 
 
 def _replace(path: Path, record: dict) -> None:
@@ -62,10 +60,10 @@ def collect(host: str, node: str, path: Path) -> bool:
         # Invalidate old success before connecting, including on interruption.
         _replace(path, record)
         try:
-            process = _probe(host)
+            observation = _probe(host)
         except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
             return False
-        _replace(path, record | {'state': 'verified', 'ab_process': process})
+        _replace(path, record | {'state': 'verified'} | observation)
         return True
 
 
