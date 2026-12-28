@@ -2874,6 +2874,21 @@
     }
   }
 
+  const advancedCategories = document.getElementById("advancedCategories");
+
+  function selectAdvancedCategory(key) {
+    for (const button of advancedCategories.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.select === key));
+    }
+    for (const section of advancedConfigPanel.querySelectorAll("[data-category]")) {
+      section.hidden = section.dataset.category !== key;
+    }
+  }
+  advancedCategories?.addEventListener("click", event => {
+    const key = event.target.closest("button")?.dataset.select;
+    if (key && advancedUnlockToken) selectAdvancedCategory(key);
+  });
+
   function unlockAdvancedConfigUI(token, ttlS, viaLabel) {
     advancedUnlockToken = token || "";
     loadSkills();
@@ -2895,6 +2910,8 @@
     renderParentWorkspacePanel();
     refreshVoiceprintStatus();
     window.xiaoshuRoleWorkflows?.load(privateFetch);
+    selectAdvancedCategory("devices");
+    advancedCategories.scrollIntoView({block: "start"});
     if (pendingVoiceprintOpen) {
       pendingVoiceprintOpen = false;
       showVoiceprintSection();
@@ -4487,6 +4504,7 @@
 
   function showVoiceprintSection() {
     activateDrawerTab("advanced");
+    selectAdvancedCategory("identity");
     const section = document.getElementById("voiceprintSection");
     if (section) section.scrollIntoView({ behavior: "auto", block: "start" });
     refreshVoiceprintStatus();

@@ -63,12 +63,12 @@ async function main() {
     assert.match(port.toString().trim(),/^\d+$/);
     const base='http://127.0.0.1:'+port.toString().trim();
     browser=await chromium.launch({channel:'chrome',chromiumSandbox:true});
-    async function terminal(room,width) {
-      const page=await browser.newPage({viewport:{width,height:820},serviceWorkers:'block'});
+    async function terminal(room,width,height=820) {
+      const page=await browser.newPage({viewport:{width,height},hasTouch:true,serviceWorkers:'block'});
       page.setDefaultTimeout(6000);
       await page.route('**/*', route=>{
         const url=new URL(route.request().url());
-        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/device-directory|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock))/;
+        const allowed=/^\/(?:$|static\/|api\/household\/(broadcast|members)|api\/parent\/device-directory|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock|status))/;
         return url.origin===base && allowed.test(url.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
       await page.addInitScript(()=>localStorage.setItem('xiaoshu_member_id','dad'));
@@ -220,6 +220,40 @@ async function main() {
     assert.equal(await parent.locator('#deviceList').textContent(),'');
     assert.equal(await parent.locator('#deviceSearch').inputValue(),'');
     console.log('Two Chrome clients: admin send, room isolation, displayed receipt, DND after reconnect and skip count passed');
+    // Exercise the actual touch targets, not a click injected into an invisible DOM node.
+    for (const [width,height] of [[320,568],[375,580],[390,844],[430,932],[1280,820]]) {
+      const screen=await terminal('study',width,height);
+      const tap = selector => screen.locator(selector).tap();
+      for (const id of ['parentToggle','advancedTabBtn','advancedConfigToggleBtn']) await tap('#'+id);
+      await screen.locator('#advancedPasscodeInput').fill('128456');
+      await tap('#advancedPasscodeForm button[type=submit]');
+      await screen.locator('#advancedConfigPanel').waitFor();
+      const nav = screen.locator('#advancedCategories button');
+      assert.equal(await nav.count(),7);
+      const read = screen.locator('#deviceRefresh');
+      assert.ok(await read.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;
+      }), `directory should be on screen at ${width}`);
+      await read.tap();
+      await screen.locator('#deviceList').getByText(/安桥功放/).first().waitFor();
+      for (const [i,target] of ['deviceHeading','fhOpen','relayPanel','voiceprintSection',
+          'roleWorkflowSection','advMemberBar','changePasscodeForm'].entries()) {
+        await nav.nth(i).tap();
+        assert.equal(await nav.nth(i).getAttribute('aria-pressed'),'true');
+        assert.ok(await screen.locator('#'+target).isVisible(),target);
+        assert.ok(await screen.locator('#parentDrawer').evaluate(el=>el.scrollWidth<=el.clientWidth+1),
+          `horizontal overflow: ${width}, ${target}`);
+      }
+      await tap('.drawer-tab[data-tab=daily]');
+      await tap('#openVoiceprintBtn');
+      await screen.locator('#voiceprintSection').waitFor();
+      await tap('#advancedLockNowBtn');
+      await screen.locator('#advancedConfigPanel').waitFor({state:'hidden'});
+      assert.equal(await screen.locator('#deviceList').textContent(),'');
+      await screen.close();
+      console.log(`${width}px: unlock, seven categories, directory, voiceprint shortcut and lock passed`);
+    }
   } finally {
     if(browser) await browser.close();
     if(app.exitCode===null) {app.kill(); await once(app,'exit',{signal:AbortSignal.timeout(5000)});}

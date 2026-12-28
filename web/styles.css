@@ -3673,3 +3673,39 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
 }
 #broadcastNotice strong { font-size: 14px; color: #17635a; }
 #broadcastText { grid-column: 1 / -1; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; font-size: 18px; line-height: 1.55; }
+
+/* Keep category controls inside the drawer, including at narrow Safari widths. */
+.advanced-section[hidden] { display: none; }
+.advanced-categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  scroll-margin-top: 112px;
+}
+.advanced-categories button {
+  background: var(--surface-inset);
+  color: inherit;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  font-size: 14px;
+  min-height: 44px;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+.advanced-categories button[aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+#voiceprintSection { scroll-margin-top: 112px; }
+.advanced-gate-actions { flex-wrap: wrap; }
+.drawer-tab-panel[data-tab="advanced"] { overflow-wrap: anywhere; }
+.drawer-tab-panel[data-tab="advanced"] :is(div, label, input, select, textarea, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 400px) {
+  .advanced-config-panel { padding: 10px; gap: 10px; }
+  .advanced-categories button { font-size: 13px; }
+}
