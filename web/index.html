@@ -11,6 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <title>小树 · 铃帘小伙伴</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/home-operations.css" />
   <link rel="stylesheet" data-experience-ui="1" href="/static/experience-ui.css" />
 </head>
 <body>
@@ -67,7 +68,8 @@
             <p>请家长输入高级密码。允许读取和保存该成员的偏好与聊天，15 分钟后自动上锁。</p>
             <input id="personalCode" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
                    autocomplete="off" aria-label="六位高级密码" placeholder="六位高级密码" required />
-            <button type="submit">解锁</button>
+            <label id="resumeDailyLabel" hidden><input type="checkbox" id="resumeDaily" />同时恢复此成员的家庭免锁模式（所有终端）</label>
+            <button type="submit">验证并解锁</button>
             <button id="personalCancel" type="button">取消</button>
           </form>
         </dialog>
@@ -251,6 +253,20 @@
             <button class="drawer-tab" type="button" role="tab" data-tab="status" aria-selected="false">状态</button>
           </nav>
           <div class="drawer-tab-panel" data-tab="daily" role="tabpanel">
+          <div class="drawer-row">
+            <label for="broadcastMode">本机家庭广播</label>
+            <select id="broadcastMode">
+              <option value="text">只显示文字</option>
+              <option value="speech">空闲时用本机语音朗读</option>
+              <option value="muted">免打扰（紧急通知除外）</option>
+            </select>
+            <span class="meta-line" id="broadcastLocation"></span>
+          </div>
+          <div class="drawer-row" id="voiceprintEntry" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+            <strong>🎙️ 家庭成员声纹</strong>
+            <button type="button" class="mini-btn" id="openVoiceprintBtn">录制或管理声纹</button>
+            <span class="meta-line" id="voiceprintEntryHint" role="status">由管理员解锁后，为家庭成员录制声纹。</span>
+          </div>
           <div class="drawer-row">
             <label for="voiceSelect">小树声音：</label>
             <select id="voiceSelect"></select>
@@ -560,14 +576,70 @@
               <span>🔓 <strong>高级配置已解锁</strong> · 成员策略按人隔离，高危操作受密码/声纹锁保护（15 分钟自动重锁）</span>
               <span class="meta-line" id="advancedUnlockStatusLine">已通过验证</span>
             </div>
-            <div class="advanced-section" id="experienceStudioSection">
+            <nav class="advanced-categories" id="advancedCategories" aria-label="高级配置分类">
+              <button type="button" data-select="devices">家庭设备</button>
+              <button type="button" data-select="tasks">Freehand 任务</button>
+              <button type="button" data-select="relay">广播与接力</button>
+              <button type="button" data-select="identity">成员与声纹</button>
+              <button type="button" data-select="roles">角色与技能</button>
+              <button type="button" data-select="models">模型与工具权限</button>
+              <button type="button" data-select="privacy">隐私与安全</button>
+            </nav>
+            <div class="advanced-section" data-category="tasks">
+              <div class="drawer-row">
+                <button class="mini-btn" type="button" id="fhOpen">Freehand · 任务与历史 ↗</button>
+              </div>
+            </div>
+            <section class="advanced-section" data-category="devices" aria-labelledby="deviceHeading">
+              <div class="drawer-row">
+                <strong id="deviceHeading">家庭设备目录</strong>
+                <button class="mini-btn" type="button" id="deviceRefresh">读取目录</button>
+              </div>
+              <p class="meta-line" id="deviceNote" role="status">只读 · 终端按房间和类型分组，服务不计为设备。</p>
+              <p class="meta-line" id="haReadHint">HA 实体只读：仅查询授权清单。可在个人终端问“哪些灯开着？”或“书房温度是多少？”</p>
+              <input id="deviceSearch" aria-label="筛选家庭设备" type="search" autocomplete="off" placeholder="按房间、名称或别名筛选" hidden />
+              <div id="deviceList"></div>
+            </section>
+            <div class="advanced-section" data-category="relay" id="relayPanel">
+              <strong>跨端接力 · 一次状态答复</strong>
+              <p class="meta-line">两端以同一成员分别解锁。先在个人手机上生成接力码，再在原端输入。仅接续 Freehand 进度或家庭状态未下发的语音，请保持页面在前台。</p>
+              <div class="drawer-row">
+                <button class="mini-btn" type="button" id="relayReceive">本机接收</button>
+                <input aria-label="接收端接力码" type="text" id="relayCode" autocomplete="off" maxlength="10" size="10" placeholder="10 位接力码" />
+                <button class="mini-btn" type="button" id="relayPair">转到该设备</button>
+                <button class="mini-btn" type="button" id="relayCancel">取消接力</button>
+              </div>
+              <div class="meta-line" id="relayStatus" role="status"></div>
+            </div>
+            <div class="advanced-section" data-category="relay" id="broadcastPanel">
+              <strong>家庭广播</strong>
+              <label>房间标识（留空发全屋）<input id="broadcastRoom" maxlength="40" placeholder="例如 living_room" /></label>
+              <label>公开通知<textarea id="broadcastInput" rows="2" maxlength="240" placeholder="例如：晚饭好了，请来餐厅。请勿发送私人信息。"></textarea></label>
+              <div class="drawer-row"><button class="mini-btn" type="button" id="broadcastSend">确认广播…</button>
+                <span class="meta-line" id="broadcastResult" role="status"></span></div>
+            </div>
+            <div class="advanced-section" data-category="identity" id="voiceprintSection">
+              <div class="voiceprint-box">
+                <div class="drawer-row">
+                  <strong>🎙️ 录制家庭成员声纹</strong>
+                  <label for="voiceprintMemberSelect">目标成员</label>
+                  <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
+                  <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
+                  <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清该成员声纹</button>
+                  <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
+                </div>
+                <p class="meta-line">选择要录制的家庭成员，点击录制后请该成员连续说一句话。声纹只保存在本机，仅用于辅助识别说话人。</p>
+                <div class="meta-line" id="voiceprintStatusLine" role="status" aria-live="polite">本地声纹：未开启（支持为任意已有成员录制 2-3 条样本）</div>
+              </div>
+            </div>
+            <div class="advanced-section" data-category="identity" id="experienceStudioSection">
               <div class="ai-prefs-header">
                 <strong>家庭体验台</strong>
                 <span class="meta-line">绘本台、创意工坊与成长时间轴。游戏或作业看图时默认只出卡片。</span>
               </div>
               <div id="experienceStudioRoot"></div>
             </div>
-            <div class="advanced-section" id="roleWorkflowSection">
+            <div class="advanced-section" data-category="roles" id="roleWorkflowSection">
               <div class="ai-prefs-header">
                 <strong>按角色配置 Agent 与工作流</strong>
                 <span class="meta-line">单独保存过后端的成员继续使用自己的后端；角色工作流限制该角色可用的工具。</span>
@@ -619,8 +691,19 @@
                 <button type="button" class="mini-btn" id="roleWorkflowRefreshEvents">刷新记录</button>
                 <ul id="roleWorkflowLockEvents" style="padding-left:20px;line-height:1.7;overflow-wrap:anywhere;"></ul>
               </details>
+              <details style="margin-top:12px;" id="turnDiagnosticsSection">
+                <summary>语音识别与受限对话诊断</summary>
+                <p class="meta-line">记录声纹分数、语音时长、请求类型和工具调用，保留 7 天，不保存录音。</p>
+                <label class="mode-check">
+                  <input type="checkbox" id="turnDiagnosticsStoreText" />
+                  临时保存受限对话原文（24 小时后自动关闭并删除）
+                </label>
+                <div class="meta-line" id="turnDiagnosticsStatus" role="status" aria-live="polite"></div>
+                <button type="button" class="mini-btn" id="turnDiagnosticsRefresh">刷新诊断记录</button>
+                <ul id="turnDiagnosticsList" style="padding-left:20px;line-height:1.6;overflow-wrap:anywhere;"></ul>
+              </details>
             </div>
-            <div class="advanced-section advanced-member-scope-bar">
+            <div class="advanced-section advanced-member-scope-bar" data-category="models">
               <div class="ai-prefs-header">
                 <strong>🎯 按成员独立配置高级策略（每位家人互不影响）</strong>
                 <span class="meta-line" id="advMemberPolicyHint">点选下方家庭成员即可联动切换后端、语音引擎、权限与 Agent 目录白名单</span>
@@ -688,8 +771,36 @@
                   🎓 允许该成员使用电脑端编程 Agent（Codex / Freehand / Cursor CLI，家长按需开放学编程）
                 </label>
               </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+                <span class="meta-line" id="advMemberSaveStatus" role="status" aria-live="polite"></span>
+                <button type="button" class="mini-btn" id="advMemberReloadBtn">重新读取成员配置</button>
+              </div>
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(127,127,127,.3);">
+                <div class="meta-line" id="parentWorkspaceGuardLine">敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。</div>
+                <div class="policy-editor" id="agentPolicyEditor">
+                  <strong id="agentPolicyTitle">Agent 目录白名单</strong>
+                  <label class="mode-check">
+                    <input type="checkbox" id="policyAllowNodeTasksCheck" checked />
+                    允许通过对话查询电脑端正在推进的任务
+                  </label>
+                  <div class="policy-grid">
+                    <label class="policy-field">
+                      <span id="policyReadPathsLabel">可读目录白名单（每行一个绝对路径）</span>
+                      <textarea id="policyReadPathsInput" rows="2" placeholder="/Data/CascadeProjects/agent-bridge"></textarea>
+                    </label>
+                    <label class="policy-field">
+                      <span id="policyWritePathsLabel">可写目录白名单（默认留空＝禁止写入）</span>
+                      <textarea id="policyWritePathsInput" rows="2" placeholder="留空表示只读；如需写入请填具体目录"></textarea>
+                    </label>
+                  </div>
+                  <div class="drawer-row">
+                    <button class="mini-btn" id="saveAgentPolicyBtn" type="button">💾 保存目录白名单</button>
+                    <span class="meta-line" id="agentPolicyStatusLine">未加载</span>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="advanced-section">
+            <div class="advanced-section" data-category="roles">
               <div class="ai-prefs-header">
                 <strong>共享技能与成长</strong>
                 <button type="button" class="mini-btn" id="refreshSkillCatalog">刷新</button>
@@ -703,7 +814,7 @@
                 <div id="skillResources" style="white-space:pre-line;line-height:1.6"></div>
               </details>
             </div>
-            <div class="advanced-section" id="advDesktopCliSection">
+            <div class="advanced-section" data-category="models" id="advDesktopCliSection">
               <div class="ai-prefs-header">
                 <strong>🤖 电脑端 Agent 执行权限与 MCP / 插件开关（仅管理员成员可配）</strong>
                 <span class="meta-line" id="advDesktopCliNote">孩子与其他家庭成员在后端强制锁定只读无 MCP，无法触发电脑端命令</span>
@@ -752,7 +863,9 @@
                 </label>
               </div>
             </div>
-            <div class="advanced-section">
+            <div class="advanced-section" data-category="privacy">
+              <button class="mini-btn warn" type="button" id="routerReboot" hidden>重启 Internet 路由器…</button>
+              <div class="meta-line" id="routerResult" role="status"></div>
               <div class="ai-prefs-header">
                 <strong>🏠 隐私、外设控制与外部联网查证开关（风险项）</strong>
                 <span class="meta-line">涉及云端图像上传、家庭功放/设备控制、声纹与外部查证</span>
@@ -784,50 +897,16 @@
                 </label>
               </div>
             </div>
-            <div class="advanced-section">
-              <div class="voiceprint-box">
-                <div class="drawer-row">
-                  <strong>🎙️ 已有成员声纹录制与管理（只辅助识别说话人）：</strong>
-                  <label for="voiceprintMemberSelect">目标成员</label>
-                  <select id="voiceprintMemberSelect" aria-label="选择要录制声纹的已有成员"></select>
-                  <button class="mini-btn" id="enrollVoiceprintBtn" type="button">录制声纹样本(3秒)</button>
-                  <button class="mini-btn warn" id="clearMemberVpBtn" type="button">清该成员声纹</button>
-                  <button class="mini-btn warn" id="clearAllVpBtn" type="button">清全部声纹</button>
-                </div>
-                <div class="meta-line" id="voiceprintStatusLine">本地声纹：未开启（支持为任意已有成员录制 2-3 条样本）</div>
-              </div>
-            </div>
-            <div class="advanced-section">
+            <div class="advanced-section" data-category="tasks">
               <div class="parent-workspace-box" id="parentWorkspaceBox">
                 <div class="drawer-row">
-                  <strong>🖥️ 电脑端节点任务与 Agent 目录白名单</strong>
+                  <strong>🖥️ 电脑端节点任务</strong>
                   <button class="mini-btn" id="refreshNodeTasksBtn" type="button">🔄 刷新电脑端任务</button>
                 </div>
-                <div class="meta-line" id="parentWorkspaceGuardLine">敏感凭据目录（.ssh / machine.env / .agent-bridge-secure）永久禁访。</div>
                 <div class="history-list hidden" id="nodeTasksList"></div>
-                <div class="policy-editor" id="agentPolicyEditor">
-                  <label class="mode-check">
-                    <input type="checkbox" id="policyAllowNodeTasksCheck" checked />
-                    允许通过对话查询电脑端正在推进的任务
-                  </label>
-                  <div class="policy-grid">
-                    <label class="policy-field">
-                      <span>可读目录白名单（每行一个绝对路径）</span>
-                      <textarea id="policyReadPathsInput" rows="2" placeholder="/Data/CascadeProjects/agent-bridge"></textarea>
-                    </label>
-                    <label class="policy-field">
-                      <span>可写目录白名单（默认留空＝禁止写入）</span>
-                      <textarea id="policyWritePathsInput" rows="2" placeholder="留空表示只读；如需写入请填具体目录"></textarea>
-                    </label>
-                  </div>
-                  <div class="drawer-row">
-                    <button class="mini-btn" id="saveAgentPolicyBtn" type="button">💾 保存目录白名单</button>
-                    <span class="meta-line" id="agentPolicyStatusLine">未加载</span>
-                  </div>
-                </div>
               </div>
             </div>
-            <div class="advanced-section">
+            <div class="advanced-section" data-category="privacy">
               <div class="drawer-row">
                 <strong>⚠️ 危险数据清理与 6 位高级密码管理：</strong>
                 <button class="mini-btn warn" id="clearMemberHistoryBtn" type="button">清空当前成员历史</button>
@@ -977,6 +1056,30 @@
 
   <script src="/static/experience-ui.js"></script>
   <script src="/static/role-workflows.js"></script>
+  <dialog id="fhDialog" aria-label="Freehand 任务与历史">
+    <header>
+      <strong>Freehand</strong>
+      <select id="fhSession" aria-label="会话"></select>
+      <button id="fhFocus" type="button" aria-pressed="false" disabled>跨端关注 · 30 分钟</button>
+      <button id="fhRefresh" type="button">刷新</button>
+      <button id="fhMore" type="button" hidden>更早消息</button>
+      <button id="fhClose" type="button">关闭</button>
+      <div id="fhStatus" role="status"></div>
+    </header>
+    <section id="fhLog" aria-label="任务记录" tabindex="0"></section>
+    <footer>
+      <textarea rows="2" id="fhInput" aria-label="给此会话留言" maxlength="2000" placeholder="给此会话发送一条消息…" disabled></textarea>
+      <button id="fhSend" type="button" disabled>确认发送…</button>
+      <div id="fhNote" role="status"></div>
+    </footer>
+  </dialog>
+  <aside id="broadcastNotice" hidden>
+    <strong>家庭广播</strong><button class="mini-btn" type="button" id="broadcastDismiss">关闭</button>
+    <div id="broadcastText" role="status"></div>
+  </aside>
+  <script src="/static/status-relay.js"></script>
+  <script src="/static/broadcast.js"></script>
+  <script src="/static/home-operations.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

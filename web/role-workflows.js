@@ -147,6 +147,113 @@
     } catch (_) {}
   }
 
+  const diagList = $("turnDiagnosticsList");
+  const diagCheck = $("turnDiagnosticsStoreText");
+  const diagStatus = $("turnDiagnosticsStatus");
+  let diagSeq = 0;
+  let diagSaving = false;
+  const vpReasons = {
+    matched: "已识别", audio_too_short: "语音过短", low_confidence: "置信度低",
+    ambiguous: "识别存在歧义", unavailable: "识别不可用", disabled: "声纹识别未开启",
+    no_enrolled: "没有已录制的声纹",
+  };
+  const intentNames = {
+    home_status: "家庭设备查询", home: "家庭设备查询", assistant_status: "小舒状态查询",
+    memory: "个人记忆", weather: "天气", story: "故事", incomplete: "未说完的句子",
+    conversation: "普通对话",
+  };
+  const memberName = (id) => {
+    const options = Array.from(document.querySelectorAll("#advTargetMemberSelect option"));
+    const found = options.find((o) => o.value === id);
+    return found ? found.textContent.replace(/（[^）]*）$/, "") : (id || "未知成员");
+  };
+  const fmt = (v) => typeof v === "number" ? v.toFixed(2) : "—";
+
+  function renderDiagnostics(result) {
+    if (!diagList) return;
+    const until = Number(result.text_until || 0);
+    diagCheck.checked = until > 0;
+    diagStatus.textContent = until > 0
+      ? `正在临时保存受限对话原文，${new Date(until * 1000).toLocaleString()} 自动关闭。关闭后会删除已保存的原文。`
+      : "当前不保存受限对话原文。";
+    diagList.replaceChildren();
+    const events = result.events || [];
+    if (!events.length) {
+      const li = document.createElement("li");
+      li.textContent = "暂无诊断记录。";
+      diagList.appendChild(li);
+    }
+    events.slice(0, 30).forEach((e) => {
+      const li = document.createElement("li");
+      li.style.marginBottom = "10px";
+      const lines = [];
+      const access = e.identity_locked ? "已锁定" : e.restricted ? "限制本轮" : "正常";
+      lines.push(`${new Date(e.ts * 1000).toLocaleTimeString()} · ${memberName(e.member_id)} · ${e.input === "voice" ? "语音" : "文字"} · ${access}`);
+      const v = e.voiceprint;
+      if (v) {
+        let text = `声纹：${vpReasons[v.reason] || v.reason || "未知"}`;
+        if (typeof v.score === "number") {
+          text += ` · 分数 ${fmt(v.score)}（阈值 ${fmt(v.threshold)}） · 第二候选 ${fmt(v.second_score)} · 差距 ${fmt(v.margin)}（要求 ${fmt(v.required_margin)}） · 有效语音 ${fmt(v.duration_s)} 秒`;
+          if (v.candidate_id) text += ` · 最接近 ${memberName(v.candidate_id)}`;
+        }
+        lines.push(text);
+      }
+      if (e.restriction_reason && e.restriction_reason.startsWith("identity:")) {
+        lines.push(`限制原因：${reasons[e.restriction_reason] || e.restriction_reason}`);
+      }
+      const tools = (e.tools || []).map((t) => `${(data && data.tool_labels && data.tool_labels[t.name]) || t.name}（${t.status === "ok" ? "成功" : t.status}）`);
+      lines.push(`类型：${intentNames[e.intent] || e.intent || "普通对话"} · 工具：${tools.length ? tools.join("、") : "无"}${e.backend ? " · " + e.backend : ""}${typeof e.total_ms === "number" ? " · " + (e.total_ms / 1000).toFixed(1) + " 秒" : ""}${e.outcome && e.outcome !== "completed" ? " · " + (e.outcome === "cancelled" ? "已取消" : "出错") : ""}`);
+      if (e.user_text) {
+        lines.push(`用户：${e.user_text}`);
+        if (e.assistant_text) lines.push(`小舒：${e.assistant_text}`);
+      }
+      lines.forEach((line) => {
+        const div = document.createElement("div");
+        div.textContent = line;
+        li.appendChild(div);
+      });
+      diagList.appendChild(li);
+    });
+  }
+
+  async function loadDiagnostics(gen, change) {
+    if (!diagList || !request) return;
+    const saving = typeof change === "boolean";
+    if (diagSaving && !saving) return;
+    const seq = ++diagSeq;
+    if (saving) { diagSaving = true; diagCheck.disabled = true; }
+    try {
+      const options = saving ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ store_text: change }),
+      } : {};
+      const resp = await request("/api/parent/advanced/turn_diagnostics", options);
+      if (gen !== generation || seq !== diagSeq) return;
+      if (!resp.ok) throw new Error(resp.status === 403 ? "仅管理员解锁后可查看诊断记录。" : "无法读取或保存诊断设置。");
+      const result = await resp.json();
+      if (gen !== generation || seq !== diagSeq) return;
+      renderDiagnostics(result);
+    } catch (err) {
+      if (gen === generation && seq === diagSeq) {
+        if (saving) diagCheck.checked = !change;
+        diagStatus.textContent = err.message || "无法读取诊断记录。";
+      }
+    } finally {
+      if (saving) {
+        diagSaving = false;
+        if (gen === generation) diagCheck.disabled = !data;
+      }
+    }
+  }
+
+  if (diagCheck) diagCheck.addEventListener("change", () => {
+    if (data && request) loadDiagnostics(generation, diagCheck.checked);
+  });
+  if ($("turnDiagnosticsRefresh")) $("turnDiagnosticsRefresh").addEventListener("click", () => {
+    if (data && request) loadDiagnostics(generation);
+  });
+
   async function load(fetcher) {
     if (fetcher) request = fetcher;
     if (!request) return;
@@ -163,6 +270,7 @@
       render();
       await loadEvents(gen);
       await loadTerminal(gen);
+      await loadDiagnostics(gen);
     } catch (err) {
       if (gen === generation) status.textContent = err.message || "无法读取角色工作流。";
     }
@@ -176,6 +284,10 @@
     instructions.value = "";
     toolsBox.replaceChildren();
     eventsBox.replaceChildren();
+    diagSeq++;
+    if (diagList) diagList.replaceChildren();
+    if (diagCheck) diagCheck.checked = false;
+    if (diagStatus) diagStatus.textContent = "";
     if (terminalStatus) terminalStatus.textContent = "";
     if (terminalReset) terminalReset.classList.add("hidden");
     status.textContent = "";

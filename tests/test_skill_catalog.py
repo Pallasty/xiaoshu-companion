@@ -131,6 +131,7 @@ def test_websocket_and_catalog_gate(tmp_path: Path) -> None:
     opts = {"public_method_enabled": True, "public_coach_enabled": True, "desktop_agent_enabled": False,
             "cloud_backend": "auto", "cloud_lookup_enabled": True, "cloud_turn_budget": 1}
     with (patch.object(RUNTIME, "store", store), patch.object(RUNTIME, "ab", ab),
+          patch.object(RUNTIME.controls, "family_daily_mode", False),
           patch.object(RUNTIME, "skills", skills.SkillCoach()), patch.object(RUNTIME.controls, "cloud_mode", "hybrid"),
           patch.object(RUNTIME.controls, "cloud_backend", "auto"),
           patch.object(RUNTIME.controls, "cloud_lookup_enabled", True),
