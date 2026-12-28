@@ -3,6 +3,8 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   const el = id => document.getElementById(id);
   const dialog = el('fhDialog'), select = el('fhSession'), log = el('fhLog');
   const status = el('fhStatus'), note = el('fhNote'), input = el('fhInput');
+  const focus = el('fhFocus');
+  let focused = null;
   const path = '/api/parent/freehand/sessions';
   const activity = { running: '运行中', idle: '空闲', unknown: '状态未知' };
   let version = 0, cursor = 0, canSend = false, sending = false;
@@ -63,10 +65,33 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     if (!res.ok) throw Error('操作不可用，请检查服务或授权');
     return res.json();
   }
+  function showFocus(ready) {
+    const active = !!focused && focused === select.value;
+    focus.disabled = !ready || sending || !select.value;
+    focus.setAttribute('aria-pressed', String(active));
+    focus.textContent = active ? '已关注 · 取消' : '跨端关注 · 30 分钟';
+  }
+  focus.onclick = async () => {
+    const v = version, sid = select.value, token = getGrant();
+    if (!sid || !token || focus.disabled) return;
+    focus.disabled = true;
+    el('fhSend').disabled = true;
+    try {
+      const data = await api('/api/parent/freehand/focus', focused === sid ? {clear:sid} : {sid});
+      if (version !== v || token !== getGrant()) return;
+      focused = data.sid;
+      showFocus(true);
+      el('fhSend').disabled = !canSend || sending;
+      note.textContent = focused ? '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”' : '已取消跨端关注';
+    } catch (_) {
+      if (version === v) note.textContent = '关注状态未确认，请刷新核对。';
+    }
+  };
   function clear() {
     version++;
     if (dialog.open) dialog.close();
     select.replaceChildren(); log.replaceChildren(); input.value = '';
+    focused = null; showFocus(false);
     note.textContent = status.textContent = '';
     el('fhSend').disabled = true;
   }
@@ -75,6 +100,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     const sid = select.value;
     if (!sid) return;
     if (!older) log.replaceChildren();
+    showFocus(false);
     status.textContent = '正在读取…';
     el('fhMore').hidden = true;
     el('fhSend').disabled = true;
@@ -82,6 +108,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       const data = await api(`${path}/${encodeURIComponent(sid)}?before=${older ? cursor : 0}`);
       if (v !== version) return;
       status.textContent = `${activity[data.activity]} · ${data.turns} 轮 · ${new Date(data.updated * 1000).toLocaleString()}`;
+      showFocus(true);
       cursor = data.before;
       el('fhMore').hidden = !cursor;
       const height = log.scrollHeight;
@@ -92,19 +119,27 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   }
   async function refresh() {
     const v = ++version, previous = select.value;
+    showFocus(false);
     status.textContent = '正在读取…';
     el('fhSend').disabled = true;
     try {
       const data = await api(path);
       if (v !== version) return;
+      focused = data.focus || null;
       canSend = data.can_send;
       input.disabled = !canSend;
       note.textContent = canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
       select.replaceChildren(...data.sessions.map(s => new Option(`${s.project} · ${s.title} · ${s.id}`, s.id)));
-      if (data.sessions.some(s => s.id === previous)) select.value = previous;
-      else input.value = '';
+      if (data.focus_unavailable) {
+        select.selectedIndex = -1;
+        input.value = '';
+      } else if (data.sessions.some(s => s.id === previous)) select.value = previous;
+      else {
+        input.value = '';
+        if (focused) select.value = focused;
+      }
       if (select.value) await load();
-      else { log.replaceChildren(); status.textContent = '暂无已授权的会话'; }
+      else { log.replaceChildren(); status.textContent = data.focus_unavailable ? '关注的会话不在列表中，请手动选择。' : '暂无已授权的会话'; }
     } catch (e) { if (v === version) status.textContent = e.message; }
   }
   el('fhOpen').onclick = () => { dialog.showModal(); refresh(); };
@@ -117,7 +152,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     const v = version, text = input.value.trim(), grant = getGrant();
     if (!text || sending || !select.value || !canSend) return;
     const url = `${path}/${encodeURIComponent(select.value)}/message`;
-    sending = true; el('fhSend').disabled = true;
+    sending = true; focus.disabled = true; el('fhSend').disabled = true;
     try {
       const { ticket } = await api(`${url}/prepare`, { text });
       if (v !== version || getGrant() !== grant || text !== input.value.trim()) return;
@@ -129,7 +164,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
         note.textContent = result === 'started' ? '已启动，刷新查看进度' : '已入队，刷新查看进度';
       } else note.textContent = result === 'rejected' ? '服务拒绝消息' : '结果未知，请先核实，不要重复发送';
     } catch (_) { if (v === version) note.textContent = '未确认送达，请先核实，不要重复发送'; }
-    finally { sending = false; if (v === version) el('fhSend').disabled = !canSend; }
+    finally { sending = false; if (v === version) { showFocus(true); el('fhSend').disabled = !canSend; } }
   };
   el('routerReboot').onclick = async () => {
     const url = '/api/parent/router/reboot', grant = getGrant(), result = el('routerResult');

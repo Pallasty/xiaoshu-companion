@@ -6,6 +6,7 @@
 #fhDialog :is(select,textarea,button) { padding:9px; border-radius:9px; background:#f3f4f7; color:inherit; border:1px solid #d9dce3; font:inherit; }
 #fhDialog :is(select,textarea) { flex:1; min-width:0; max-width:100%; }
 #fhDialog button { min-height:44px; cursor:pointer; }
+#fhDialog #fhFocus[aria-pressed="true"] { color:#09533d; border-color:#6caa95; background:#e7f7f1; }
 #fhDialog button:disabled { opacity:.6; cursor:default; }
 #fhDialog #fhSend { color:white;background:#224fd0; }
 #fhStatus,#fhNote { flex-basis:100%; font-size:13px; color:#596172; }

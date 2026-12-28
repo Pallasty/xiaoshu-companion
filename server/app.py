@@ -66,6 +66,7 @@ from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .freehand_sessions import FreehandSessions
+from . import task_focus
 from .broadcast_receipts import BroadcastReceipts
 from .parent_operations import build_operations
 from .router import CardPayload, CognitiveRouter, DispatchPlan, RouteDecision, TurnInput, resolve_dispatch_target
@@ -2181,7 +2182,7 @@ def _resolve_admin_member(member_id: str | None):
 
 
 def _can_access_freehand(member) -> bool:
-    if not member or not member.effective_agent_policy()["allow_node_tasks"]:
+    if not member or _privacy_locked(member.member_id) or not member.effective_agent_policy()["allow_node_tasks"]:
         return False
     workflow = load_role_workflow(member.role)
     return "parent_node_tasks" in role_workflows.effective_tools(workflow)
@@ -2224,6 +2225,7 @@ async def setup_advanced_passcode(request: Request, payload: dict[str, Any] = Bo
 
     RUNTIME.store.set_setting("advanced_passcode_hash", _hash_advanced_passcode(new_code))
     RUNTIME.advanced_tokens.clear()
+    RUNTIME.freehand_sessions.focus.reset()
     sessions = list(RUNTIME.sessions.values())
     for session in sessions:
         _clear_personal(session, "passcode_changed")
@@ -3766,20 +3768,43 @@ async def _handle_turn(
             await send({"type": "turn_done", "turn_id": turn_id})
             return
         # Keep desktop session information out of ordinary model prompts, history and speech transcripts.
-        if re.search(r"free\s*hand|弗里汉德", child_text, re.I) and re.search(
+        followup = task_focus.is_followup(child_text)
+        if followup or (re.search(r"free\s*hand|弗里汉德", child_text, re.I) and re.search(
             r"会话|进度|任务状态|历史记录|注入|发送消息|session", child_text, re.I
-        ):
+        )):
             diag["intent"] = "freehand_sessions"
             grant = admin_token or session.admin_header
             def allowed() -> bool:
                 member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
                 return bool(not identity_restricted and not session.satellite_public_only
+                            and (not followup or _is_personal_terminal(session))
                             and _can_access_freehand(member) and member.member_id == session.member_id
                             and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode))
 
             reply_text = "请管理员先解锁高级配置，并在成员权限和角色工作流中允许节点任务。"
             rows = None
-            if allowed():
+            if followup and allowed():
+                fh = RUNTIME.freehand_sessions
+                mid = session.member_id
+                ref = fh.focus.get(mid)
+                if not ref:
+                    reply_text = '没有有效的关注任务。请在 Freehand 窗口选择会话并点“跨端关注”。'
+                else:
+                    try:
+                        info = await asyncio.to_thread(fh.session_info, ref.sid)
+                    except (OSError, ValueError):
+                        info = None
+                    if not session.owns(turn):
+                        return
+                    if allowed():
+                        if fh.focus.get(mid) is not ref:
+                            reply_text = '关注的任务已变更或过期，请重新查询。'
+                        elif info is None:
+                            fh.focus.clear(mid)
+                            reply_text = '原会话已不可用，请在 Freehand 窗口重新选择。'
+                        else:
+                            reply_text = task_focus.describe(ref, info)
+            elif allowed():
                 rows = await asyncio.to_thread(RUNTIME.freehand_sessions.sessions)
                 if not session.owns(turn):
                     return
@@ -3795,7 +3820,12 @@ async def _handle_turn(
                               "请在高级配置的 Freehand 窗口查看任务进展或确认发送消息。")
             await send({"type": "assistant_text", "text": reply_text, "route": "local", "phase": "direct",
                         "decision": "freehand_sessions", "emotion": "gentle", "card": None, "turn_id": turn_id})
-            if rows is not None and allowed():
+            if followup:
+                # A follow-up is answered only on the asking terminal. Do not forward
+                # via a previously paired status relay, even during speech synthesis.
+                if allowed():
+                    await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle", relay_guard=allowed)
+            elif rows is not None and allowed():
                 await _speak_status(ws, session, turn, reply_text, "gentle", grant, {"parent_node_tasks"})
             else:
                 await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle")
@@ -5080,6 +5110,7 @@ async def _set_privacy_lock(source: SessionRecord, locked: bool) -> None:
     mid = source.member_id
     RUNTIME.store.set_setting(f"privacy_lock:{mid}", "1" if locked else "0")
     if locked:
+        RUNTIME.freehand_sessions.focus.clear(mid)
         for grant, (owner, _) in list(RUNTIME.advanced_tokens.items()):
             if owner == mid:
                 RUNTIME.revoke_advanced_token(grant)

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const {spawn} = require('node:child_process');
 const {once} = require('node:events');
-const {mkdtempSync, rmSync} = require('node:fs');
+const {mkdtempSync, rmSync, mkdirSync, writeFileSync, utimesSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const server = `
@@ -14,7 +14,9 @@ from server import app as api
 from server.ab_bridge import AbStatus
 api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
 api.RUNTIME.router.check_fast_llm_health = AsyncMock(return_value=True)
-api.RUNTIME.freehand_sessions.sessions = lambda: []
+import pathlib, os, json
+from server.freehand_sessions import FreehandSessions
+api.RUNTIME.freehand_sessions = FreehandSessions(pathlib.Path.home(), {'/demo'})
 buffer = io.BytesIO()
 with wave.open(buffer,'wb') as wav:
     wav.setparams((1,2,16000,0,'NONE','NONE'))
@@ -43,7 +45,7 @@ async function main() {
       page.setDefaultTimeout(6000);
       await page.route('**/*', route=>{
         const url=new URL(route.request().url());
-        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/advanced\/(setup_passcode|unlock))/;
+        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock))/;
         return url.origin===base && allowed.test(url.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
       await page.addInitScript(()=>localStorage.setItem('xiaoshu_member_id','dad'));
@@ -112,6 +114,36 @@ async function main() {
     assert.ok(chunks.length>0 && chunks.every(label=>label==='phone'));
     assert.deepEqual(await parent.evaluate(()=>window.receipts),[]);
     console.log('Paired Chrome clients: independent unlock, one destination, phone-only audio and playback receipt passed');
+    // Synthetic journal B stays behind A in the list, even after B changes.
+    const sid='20261227-100000-abcdef';
+    function create(id, stamp) {
+      const folder=join(tmp,'sessions',id), journal=join(folder,'log','journal.jsonl');
+      mkdirSync(join(folder,'log'),{recursive:true});
+      writeFileSync(join(folder,'session.json'),JSON.stringify({id,cwd:'/demo',title:id,interactive:true}));
+      writeFileSync(journal,JSON.stringify({kind:'user',text:'合成任务'})+'\n');
+      utimesSync(journal,stamp,stamp);
+      return journal;
+    }
+    create('20261227-120000-bbbbbb',1700000900);
+    const journal=create(sid,1700000000);
+    await parent.evaluate(()=>document.querySelector('#fhOpen').click());
+    await parent.locator('#fhSession').selectOption(sid);
+    await parent.locator('#fhFocus').click();
+    await parent.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
+    await parent.locator('#fhClose').click();
+    utimesSync(journal,1700000200,1700000200);
+    await pad.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='刚才那个任务现在怎么样了？'; input.form.requestSubmit();
+    });
+    await pad.waitForFunction(()=>document.body.textContent.includes('自关注后有新记录'));
+    await pad.evaluate(()=>document.querySelector('#fhOpen').click());
+    await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
+    assert.equal(await pad.locator('#fhSession').inputValue(),sid);
+    await pad.locator('#fhFocus').click();
+    await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='false');
+    await pad.locator('#fhClose').click();
+    console.log('Desktop focus, phone live follow-up, correct history and clear passed');
     await pad.evaluate(()=>{const mode=document.querySelector('#broadcastMode');mode.value='muted';mode.dispatchEvent(new Event('change'));});
     await pad.reload();
     await pad.waitForFunction(()=>document.querySelector('#connText').textContent.includes('·'));

@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .task_focus import TaskFocus
+
 _SID = re.compile(r'\d{8}-\d{6}-[a-f0-9]{6,32}')
 _SECRET = re.compile(r'(?i)(?:bearer\s+\S+|(?:api[_-]?key|token|password|passcode|secret)["\']?\s*[:=]\s*\S+|sk-[\w-]{12,}|gh[pousr]_[\w-]{12,})')
 
@@ -51,6 +53,7 @@ def _activity(folder: Path) -> str:
 
 class FreehandSessions:
     def __init__(self, home: Path, projects: set[str], *, allow_send: bool = False):
+        self.focus = TaskFocus()
         self.home = home
         self.projects = projects
         self.allow_send = allow_send

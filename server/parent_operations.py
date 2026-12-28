@@ -50,8 +50,36 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         authorize(request, node=True)
         fh = runtime.freehand_sessions
         rows = await asyncio.to_thread(fh.sessions)
+        grant = authorize(request, node=True)
+        member = runtime.verify_advanced_token(grant)
+        focus = fh.focus.get(member)
+        # The current allowlist and list window take precedence over a saved reference.
+        visible = next((row['id'] for row in rows if focus and row['id'] == focus.sid), None)
+        return {'sessions': rows, 'can_send': send_enabled(grant), 'focus': visible,
+                'focus_unavailable': bool(focus and not visible)}
+
+    @router.post('/freehand/focus')
+    async def focus_session(request: Request, data: dict = Body(...)):
+        grant = authorize(request, node=True)
+        member = runtime.verify_advanced_token(grant)
+        fh = runtime.freehand_sessions
+        current = fh.focus.get(member)
+        if set(data) == {'clear'} and isinstance(data['clear'], str):
+            if current and current.sid != data['clear']:
+                raise HTTPException(409, 'selection_changed')
+            fh.focus.clear(member)
+            return {'sid': None}
+        if set(data) != {'sid'} or not isinstance(data['sid'], str):
+            raise HTTPException(400, 'session_required')
+        try:
+            info = await asyncio.to_thread(fh.session_info, data['sid'])
+        except (OSError, ValueError):
+            raise HTTPException(404, 'session_unavailable') from None
         authorize(request, node=True)
-        return {'sessions': rows, 'can_send': send_enabled(request.headers.get('X-Advanced-Token', ''))}
+        if fh.focus.get(member) is not current:
+            raise HTTPException(409, 'selection_changed')
+        fh.focus.set(member, info)
+        return {'sid': info['id'], 'expires_in_s': fh.focus.ttl}
 
     @router.get('/freehand/sessions/{sid}')
     async def history(request: Request, sid: str, before: int = 0):
@@ -74,7 +102,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             fh.session_info(sid)
         except (ValueError, OSError):
             raise HTTPException(404, 'session_unavailable') from None
-        return ('message', sid, text.strip())
+        return ('message', sid, text.strip(), fh.focus.get(runtime.verify_advanced_token(grant)))
 
     @router.post('/freehand/sessions/{sid}/message/prepare')
     async def prepare_message(request: Request, sid: str, data: dict = Body(...)):
