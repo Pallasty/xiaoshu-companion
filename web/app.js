@@ -4635,7 +4635,7 @@
     const clock = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN');
     const matches = deviceSnapshot.entries.filter(item =>
       [item.name, ...item.aliases, ...item.rooms].some(label => label.toLowerCase().includes(term)));
-    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · 仅查看`;
+    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · HA 实体只读：${deviceSnapshot.ha_readonly || "未接入"}`;
     deviceList.replaceChildren();
     for (const [kind, heading] of [['device', '设备'], ['terminal', '在线终端'], ['service', '接入服务']]) {
       const rows = matches.filter(item => item.kind === kind);

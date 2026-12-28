@@ -10,11 +10,28 @@ const {join} = require('node:path');
 const server = `
 import socket, uvicorn, io, wave
 from unittest.mock import AsyncMock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading, pathlib, os, json
+class FixtureHA(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        if self.path!='/api/states/light.study' or self.headers.get('Authorization')!='Bearer fake':
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"entity_id":"light.study","state":"on"}')
+ha=ThreadingHTTPServer(('127.0.0.1',0),FixtureHA)
+threading.Thread(target=ha.serve_forever,daemon=True).start()
+config=pathlib.Path.home()/'synthetic.json'
+config.write_text(json.dumps(dict(url='http://127.0.0.1:'+str(ha.server_port),token='fake',
+  entities=[dict(entity_id='light.study',room='study',name='台灯',aliases=['阅读灯'])])))
+config.chmod(0o600)
+os.environ['XIAOSHU_HA_READ_CONFIG']=str(config)
 from server import app as api
 from server.ab_bridge import AbStatus
 api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
 api.RUNTIME.router.check_fast_llm_health = AsyncMock(return_value=True)
-import pathlib, os, json
 from server.freehand_sessions import FreehandSessions
 api.RUNTIME.freehand_sessions = FreehandSessions(pathlib.Path.home(), {'/demo'})
 buffer = io.BytesIO()
@@ -80,6 +97,9 @@ async function main() {
       await device.evaluate(()=>document.querySelector('#deviceRefresh').click());
       await device.waitForFunction(()=>document.querySelector('#deviceList').textContent.includes('安桥功放'));
       const listing = device.locator('#deviceList');
+      assert.match(await listing.textContent(), /台灯.*开启/);
+      assert.doesNotMatch(await listing.textContent(), /light\.study|Bearer/);
+      assert.match(await device.locator('#deviceNote').textContent(), /HA 实体只读：已配置/);
       assert.match(await listing.textContent(), /厨房/);
       assert.match(await listing.textContent(), /书房/);
       await device.evaluate(()=>{
@@ -158,6 +178,12 @@ async function main() {
     await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='false');
     await pad.locator('#fhClose').click();
     console.log('Desktop focus, phone live follow-up, correct history and clear passed');
+    await pad.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='阅读灯开着吗？'; input.form.requestSubmit();
+    });
+    await pad.waitForFunction(()=>document.body.textContent.includes('书房台灯：开启'));
+    console.log('Real loopback REST: scoped entity, directory and phone alias passed');
     await pad.evaluate(()=>{const mode=document.querySelector('#broadcastMode');mode.value='muted';mode.dispatchEvent(new Event('change'));});
     await pad.reload();
     await pad.waitForFunction(()=>document.querySelector('#connText').textContent.includes('·'));

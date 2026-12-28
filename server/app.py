@@ -58,6 +58,7 @@ from .portrait import Portrait, extract_vectors
 from .verified import LESSONS, Answer, PublicCoach, Resource, identify, mixed_help
 from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
+from .ha_readonly import ReadonlyHA
 from .home_gateway import HomeControlGateway
 from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
 from .intent import INTENT_MEMORY, classify_tool_intent, incomplete_utterance, intent_bridge_reply, local_status_query
@@ -392,6 +393,7 @@ class CompanionRuntime:
         self.pedagogy_state = PedagogyGuardState()
         self.onkyo = OnkyoEiscpClient()
         self.freehand_sessions = FreehandSessions.configured()
+        self.ha_readonly = ReadonlyHA.configured()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
             ha_url=SETTINGS.home_assistant_url,
@@ -852,14 +854,18 @@ async def parent_device_directory(request: Request):
 
     if not authorized():
         return JSONResponse({"ok": False}, status_code=403)
-    inventory = await RUNTIME.home_gateway.list_devices_l0(
-        onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
-        home_l1_enabled=RUNTIME.controls.home_l1_enabled,
+    inventory, mapped = await asyncio.gather(
+        RUNTIME.home_gateway.list_devices_l0(
+            onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+            home_l1_enabled=RUNTIME.controls.home_l1_enabled,
+        ),
+        RUNTIME.ha_readonly.directory(),
     )
     if not authorized():
         return JSONResponse({"ok": False}, status_code=403)
     entries = device_directory.directory(inventory, _local_terminal_inventory())
-    return JSONResponse({"entries": entries, "generated_at": int(time.time())},
+    return JSONResponse({"entries": entries + mapped, "ha_readonly": RUNTIME.ha_readonly.status,
+                         "generated_at": int(time.time())},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -3788,6 +3794,33 @@ async def _handle_turn(
                         "emotion": "gentle", "card": None, "turn_id": turn_id})
             session.state = "idle"
             await send({"type": "turn_done", "turn_id": turn_id})
+            return
+        query = RUNTIME.ha_readonly.query(child_text) if not frames and not session.game_context else None
+        if query:
+            diag["intent"] = "ha_readonly"
+            grant = admin_token or session.admin_header
+
+            def may_read_ha():
+                member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
+                return bool(member and member.member_id == session.member_id and session.owns(turn)
+                            and not identity_restricted and not identity_locked and not session.satellite_public_only
+                            and _is_personal_terminal(session) and not _privacy_locked(member.member_id)
+                            and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)
+                            and "home_status" in role_workflows.effective_tools(load_role_workflow(member.role)))
+
+            denied = "未提供设备状态。请家长在个人终端解锁高级配置并核对家庭读取权限。"
+            reply = await RUNTIME.ha_readonly.answer(query) if may_read_ha() else denied
+            if not session.owns(turn):
+                return
+            if not may_read_ha():
+                reply = denied
+            await send({"type": "assistant_text", "text": reply, "route": "local", "phase": "direct",
+                        "decision": "ha_readonly", "emotion": "gentle", "card": None, "turn_id": turn_id})
+            if reply != denied and may_read_ha():
+                await _stream_tts_reply(ws, session, turn_id, reply, "gentle", relay_guard=may_read_ha)
+            if session.owns(turn):
+                session.state = "idle"
+                await send({"type": "turn_done", "turn_id": turn_id})
             return
         # Keep desktop session information out of ordinary model prompts, history and speech transcripts.
         followup = task_focus.is_followup(child_text)
