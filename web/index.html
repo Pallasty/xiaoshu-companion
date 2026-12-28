@@ -595,9 +595,13 @@
                 <strong id="deviceHeading">家庭设备目录</strong>
                 <button class="mini-btn" type="button" id="deviceRefresh">读取目录</button>
               </div>
+              <div class="drawer-row">
+                <button class="mini-btn" type="button" id="nodeRefresh">仅刷新节点</button>
+                <span class="meta-line">不查询家电</span>
+              </div>
               <p class="meta-line" id="deviceNote" role="status">只读 · 终端按房间和类型分组，服务不计为设备。</p>
               <p class="meta-line" id="haReadHint">HA 实体只读：仅查询授权清单。可在个人终端问“哪些灯开着？”或“书房温度是多少？”</p>
-              <input id="deviceSearch" aria-label="筛选家庭设备" type="search" autocomplete="off" placeholder="按房间、名称或别名筛选" hidden />
+              <input id="deviceSearch" aria-label="筛选家庭设备" type="search" autocomplete="off" placeholder="按名称、房间、别名或 IP 筛选" hidden />
               <div id="deviceList"></div>
             </section>
             <div class="advanced-section" data-category="relay" id="relayPanel">

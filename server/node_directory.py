@@ -1,0 +1,188 @@
+"""Parent-only node snapshots. Registered addresses are labels, never probe targets."""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import time
+
+import httpx
+
+_PROFILES = {
+    'local': ('家庭智能主机', ['本机', '当前节点']),
+    'windows': ('Windows 工作站', ['电脑', '工作站']),
+    'automation': ('家庭自动化主机', ['HA', 'Home Assistant']),
+    'laptop': ('笔记本电脑', ['移动工作站']),
+    'iphone6s': ('iPhone 6s', ['移动卫星', 'iphone6s']),
+}
+_LAN = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+
+
+def _private(path: Path) -> bytes:
+    if not path.is_absolute():
+        raise ValueError('absolute path required')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError('private file required')
+        data = f.read(4097)
+        if len(data) > 4096:
+            raise ValueError('file too large')
+        return data
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate field')
+    return result
+
+
+def _registry(path: Path) -> dict:
+    data = json.loads(_private(path), object_pairs_hook=_unique_object)
+    if not isinstance(data, dict) or not data:
+        raise ValueError('invalid registry')
+    result = {}
+    seen = set()
+    for profile, record in data.items():
+        if (profile not in _PROFILES or not isinstance(record, dict)
+                or set(record) - {'host', 'addresses'}):
+            raise ValueError('invalid profile')
+        host = record.get('host', '')
+        if not isinstance(host, str) or (host and not re.fullmatch('[a-zA-Z0-9-]{1,48}', host)):
+            raise ValueError('invalid host label')
+        routes = record.get('addresses', [])
+        if not isinstance(routes, list) or len(routes) > 8 or not all(isinstance(a, str) for a in routes):
+            raise ValueError('invalid addresses')
+        for address in routes:
+            ip = ipaddress.IPv4Address(address)
+            if not any(ip in block for block in _LAN) or address in seen:
+                raise ValueError('invalid or ambiguous address')
+        result[profile] = (host, list(dict.fromkeys(routes)))
+        seen.update(routes)
+    return result
+
+
+def _cpu_ticks():
+    ticks = list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
+    return sum(ticks), ticks[3] + ticks[4]
+
+
+def _cpu():
+    total, idle = _cpu_ticks()
+    time.sleep(0.12)
+    end, rest = _cpu_ticks()
+    if end <= total or not 0 <= rest - idle <= end - total:
+        raise ValueError('invalid interval')
+    return f'CPU {1 - (rest - idle) / (end - total):.0%}'
+
+
+def _memory():
+    fields = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+    free, total = (int(fields[k].split()[0]) / 2**20 for k in ('MemAvailable', 'MemTotal'))
+    return f'内存可用 {free:.1f}/{total:.1f} GiB'
+
+
+def _disk():
+    disk = shutil.disk_usage(Path(__file__).parent)
+    return f'应用盘可用 {disk.free / 2**30:.1f}/{disk.total / 2**30:.1f} GiB'
+
+
+def _uptime():
+    minutes = int(float(Path('/proc/uptime').read_text().split()[0])) // 60
+    return f'运行 {minutes // 60} 小时 {minutes % 60} 分钟'
+
+
+def _resources():
+    parts = []
+    for sample in (_cpu, _memory, _disk, _uptime):
+        try:
+            parts.append(sample())
+        except (OSError, ValueError, IndexError, KeyError, OverflowError):
+            continue
+    for card in sorted(Path('/sys/class/drm').glob('card[0-9]*/device/mem_info_vram_total')):
+        try:
+            total = int(card.read_text())
+            used = int(card.with_name('mem_info_vram_used').read_text())
+            busy = int(card.with_name('gpu_busy_percent').read_text())
+            if 0 <= used <= total and total > 0 and 0 <= busy <= 100:
+                parts.append(f'GPU {card.parent.parent.name[4:]} {busy}% · 显存可用 '
+                             f'{(total - used) / 2**30:.1f}/{total / 2**30:.1f} GiB')
+        except (OSError, ValueError):
+            continue
+    return parts or ['资源未确认']
+
+
+async def _proxy_status() -> str:
+    key = _private(Path.home() / '.xiaoshu-ha' / 'client.key').decode('ascii').strip()
+    if not re.fullmatch('[0-9a-f]{64}', key):
+        raise ValueError('invalid key')
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=1.0) as client:
+        async with client.stream('GET', 'http://127.0.0.1:18123/healthz',
+                                 headers={'Authorization': 'Bearer ' + key}) as response:
+            if response.status_code == 401:
+                return '代理鉴权未通过'
+            response.raise_for_status()
+            raw = bytearray()
+            async for chunk in response.aiter_raw():
+                raw.extend(chunk)
+                if len(raw) > 1024:
+                    raise ValueError('oversized response')
+    data = json.loads(raw)
+    count = data.get('allowed')
+    if data.get('ok') is not True or type(count) is not int or not 0 <= count <= 24:
+        raise ValueError('invalid health')
+    return f'隧道与代理可达，授权映射 {count} 项'
+
+
+async def _bounded(probe):
+    try:
+        return await asyncio.wait_for(probe, 2.0)
+    except Exception:
+        # Never export probe exceptions, credentials, URLs or raw service responses.
+        return None
+
+
+async def _observe(profile, runtime):
+    if profile == 'local':
+        resources, ab, model = await asyncio.gather(
+            _bounded(asyncio.to_thread(_resources)), _bounded(runtime.ab.get_status()),
+            _bounded(runtime.router.check_fast_llm_health()))
+        services = ['AB 可达' if ab and ab.reachable is True else 'AB 未确认',
+                    '模型接口可达' if model is True else '模型未确认']
+        return '本机系统 / 健康接口', '在线 · 小舒运行中', services + (resources or ['资源未确认'])
+    if profile == 'automation':
+        status = await _bounded(_proxy_status())
+        return '回环代理健康检查', '主机状态未知', [status or '隧道或代理未确认', 'HA 服务未单独核验']
+    if profile == 'windows':
+        return '家庭登记', '状态未知', ['未接入受信心跳']
+    return '家庭预登记', '已登记 · 待配对', ['未接入，不探测']
+
+
+async def snapshot(runtime):
+    path = os.getenv('XIAOSHU_NODE_REGISTRY')
+    if not path:
+        return [], '未配置'
+    try:
+        profiles = await asyncio.to_thread(_registry, Path(path))
+    except (OSError, ValueError, RecursionError):
+        return [], '档案不可用'
+
+    async def row(profile, host, addresses):
+        name, aliases = _PROFILES[profile]
+        if host:
+            name += ' · ' + host
+        source, status, details = await _observe(profile, runtime)
+        live = profile in ('local', 'automation')
+        return dict(key='node:' + profile, kind='satellite' if profile == 'iphone6s' else 'node',
+                    name=name, aliases=aliases, addresses=addresses, rooms=[], source=source,
+                    status=status, capabilities=details, access='L0 只读' if live else '仅登记',
+                    count=1, checked_at=int(time.time()) if live else None)
+
+    entries = await asyncio.gather(*(row(k, *v) for k, v in profiles.items()))
+    return entries, f'{len(entries)} 份档案'

@@ -34,7 +34,14 @@ registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
   dict(profile='onkyo_cast',room='房间待确认')])))
 registry.chmod(0o600)
 os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
+nodes=pathlib.Path.home()/'nodes.json'
+nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(addresses=['10.1.2.3','192.168.2.3']),
+                                 automation=dict(host='demo-ha'),laptop={},iphone6s={})))
+nodes.chmod(0o600)
+os.environ['XIAOSHU_NODE_REGISTRY']=str(nodes)
 from server import app as api
+api.node_directory._resources = lambda: ['内存可用 4 GiB']
+api.node_directory._proxy_status = AsyncMock(return_value='隧道与代理可达，授权映射 0 项')
 from server.ab_bridge import AbStatus
 api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
 api.RUNTIME.router.check_fast_llm_health = AsyncMock(return_value=True)
@@ -120,7 +127,9 @@ async function main() {
       assert.match(await listing.textContent(), /书房/);
       assert.match(await device.locator('#deviceNote').textContent(), /影音登记快照：2023-/);
       assert.match(await listing.textContent(), /影音登记（非实时）/);
-      for (const [alias, label] of [['苹果电视','房间待确认 · Apple TV 3'],
+      assert.match(await listing.textContent(), /家庭计算节点.*demo-local.*隧道与代理可达/);
+      for (const [alias, label] of [['10.1.2.3','Windows 工作站'],['192.168.2.3','Windows 工作站'],
+          ['demo-ha','家庭自动化主机'],['苹果电视','房间待确认 · Apple TV 3'],
           ['DLNA','客厅 · 华为机顶盒'],['Google Cast','安桥功放'],['Onkyo','安桥功放']]) {
         await device.evaluate(alias=>{
           const filter=document.querySelector('#deviceSearch');
@@ -237,6 +246,14 @@ async function main() {
       }), `directory should be on screen at ${width}`);
       await read.tap();
       await screen.locator('#deviceList').getByText(/安桥功放/).first().waitFor();
+      await tap('#nodeRefresh');
+      await screen.waitForFunction(()=>document.querySelector('#deviceNote').textContent.includes('仅节点'));
+      const nodes = screen.locator('#deviceList');
+      assert.equal(await nodes.locator('strong').count(),5);
+      assert.match(await nodes.textContent(), /Windows 工作站.*状态未知.*iPhone 6s.*待配对/);
+      assert.doesNotMatch(await nodes.textContent(), /安桥|台灯|厨房/);
+      await screen.locator('#deviceSearch').fill('demo-local');
+      assert.equal(await nodes.locator('strong').count(),1);
       for (const [i,target] of ['deviceHeading','fhOpen','relayPanel','voiceprintSection',
           'roleWorkflowSection','advMemberBar','changePasscodeForm'].entries()) {
         await nav.nth(i).tap();

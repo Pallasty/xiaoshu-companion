@@ -4637,6 +4637,7 @@
   }
 
   const deviceRefresh = document.getElementById('deviceRefresh');
+  const nodeRefresh = document.getElementById('nodeRefresh');
   const deviceSearch = document.getElementById('deviceSearch');
   const deviceNote = document.getElementById('deviceNote');
   const deviceList = document.getElementById('deviceList');
@@ -4646,7 +4647,7 @@
   function resetDeviceDirectory() {
     deviceRequest++;
     deviceSnapshot = null;
-    deviceRefresh.disabled = false;
+    deviceRefresh.disabled = nodeRefresh.disabled = false;
     deviceSearch.hidden = true;
     deviceSearch.value = '';
     deviceList.replaceChildren();
@@ -4658,11 +4659,22 @@
     const term = deviceSearch.value.trim().toLowerCase();
     const clock = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN');
     const matches = deviceSnapshot.entries.filter(item =>
-      [item.name, ...item.aliases, ...item.rooms].some(label => label.toLowerCase().includes(term)));
-    deviceNote.textContent = `${clock(deviceSnapshot.generated_at)} 读取 · ${matches.length} 条匹配 · HA 实体只读：${deviceSnapshot.ha_readonly || "未接入"} · 影音登记快照：${deviceSnapshot.media_snapshot || "未导入"}`;
+      [item.name, ...item.aliases, ...item.rooms, ...(item.addresses || [])].some(label => label.toLowerCase().includes(term)));
+    const nodesOnly = deviceSnapshot.scope === 'nodes';
+    const summary = `${clock(deviceSnapshot.generated_at)} · ${nodesOnly ? '仅节点' : '全部目录'} · ${matches.length} 条匹配`;
+    const registry = `节点：${deviceSnapshot.node_registry || '未配置'}`;
+    deviceNote.textContent = `${summary} · ${registry}` + (nodesOnly ? '' :
+      ` · HA 实体只读：${deviceSnapshot.ha_readonly || "未接入"} · 影音登记快照：${deviceSnapshot.media_snapshot || "未导入"}`);
     deviceList.replaceChildren();
-    for (const [kind, heading] of [['device', '设备'], ['media', '影音登记（非实时）'], ['terminal', '在线终端'], ['service', '接入服务']]) {
-      const rows = matches.filter(item => item.kind === kind);
+    deviceList.scrollTop = 0;
+    const groups = [
+      ['node', '家庭计算节点'], ['satellite', '移动卫星档案'], ['terminal', '在线终端'],
+      ['internet_router', '网络基础设施'], ['onkyo', '家庭影音'], ['media', '影音登记（非实时）'],
+      ['device', '智能家电'], ['service', '接入服务'],
+    ];
+    const group = item => ['internet_router', 'onkyo'].includes(item.key) ? item.key : item.kind;
+    for (const [kind, heading] of groups) {
+      const rows = matches.filter(item => group(item) === kind);
       if (!rows.length) continue;
       const title = document.createElement('h4');
       title.textContent = heading;
@@ -4677,20 +4689,26 @@
         const age = item.checked_at ? ` (${clock(item.checked_at)})` : '';
         detail.textContent = `${item.source}${age} · ${item.capabilities.join('、')} · ${item.access}`;
         row.append(name, `　${item.status}`, detail);
+        if (item.addresses && item.addresses.length) {
+          const routes = document.createElement('div');
+          routes.className = 'meta-line';
+          routes.textContent = '登记地址 · ' + item.addresses.join(' / ');
+          row.append(routes);
+        }
         deviceList.append(row);
       }
     }
   }
 
   deviceSearch.addEventListener('input', renderDeviceDirectory);
-  deviceRefresh.addEventListener('click', async () => {
+  async function readDirectory(nodesOnly) {
     if (!advancedUnlockToken) return;
     resetDeviceDirectory();
     const request = deviceRequest, grant = advancedUnlockToken;
-    deviceRefresh.disabled = true;
-    deviceNote.textContent = '正在读取本机网关和在线终端…';
+    deviceRefresh.disabled = nodeRefresh.disabled = true;
+    deviceNote.textContent = nodesOnly ? '正在读取节点档案和健康状态…' : '正在读取节点、网关和在线终端…';
     try {
-      const response = await privateFetch('/api/parent/device-directory', {cache:'no-store'});
+      const response = await privateFetch('/api/parent/device-directory' + (nodesOnly ? '?scope=nodes' : ''), {cache:'no-store'});
       if (!response.ok) throw new Error('unavailable');
       const data = await response.json();
       if (request !== deviceRequest || grant !== advancedUnlockToken) return;
@@ -4703,9 +4721,11 @@
         deviceNote.textContent = '目录不可用，请检查高级授权及家庭只读权限。';
       }
     } finally {
-      if (request === deviceRequest) deviceRefresh.disabled = false;
+      if (request === deviceRequest) deviceRefresh.disabled = nodeRefresh.disabled = false;
     }
-  });
+  }
+  deviceRefresh.addEventListener('click', () => readDirectory(false));
+  nodeRefresh.addEventListener('click', () => readDirectory(true));
 
   async function refreshGatewayStatus() {
     if (!gatewayLine) return;
