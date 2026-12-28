@@ -30,7 +30,7 @@ from .ab_bridge import (
     is_valid_family_scope,
 )
 from . import xacr
-from .asr import LocalAsrEngine
+from .asr import LocalAsrEngine, correct_household_terms
 from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
 from .cloud_agent import (
     DESKTOP_CLI_BACKENDS,
@@ -60,10 +60,13 @@ from .config import SETTINGS
 from .game_context import GameContext, normalize_game_context
 from .home_gateway import HomeControlGateway
 from .household_store import VALID_UI_PROFILES, HouseholdStore, MemberProfile
-from .intent import INTENT_MEMORY, classify_tool_intent, intent_bridge_reply, local_status_query
-from . import role_workflows
+from .intent import INTENT_MEMORY, classify_tool_intent, incomplete_utterance, intent_bridge_reply, local_status_query
+from . import role_workflows, status_snapshot
+from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
+from .freehand_sessions import FreehandSessions
+from .parent_operations import build_operations
 from .router import CardPayload, CognitiveRouter, DispatchPlan, RouteDecision, TurnInput, resolve_dispatch_target
 from .safety import check_child_input, match_instant_command, split_sentences_for_tts
 from .session_kernel import TurnScope
@@ -160,7 +163,7 @@ class ParentControls:
     home_l1_enabled: bool = False  # Stage B: Parent gate for non-AVR L1 home devices (HA/MQTT lights/scenes)
     cloud_lookup_enabled: bool = SETTINGS.cloud_allow_external_lookup  # Allow cloud agent multi-step read-only lookups (GitHub/docs)
     voiceprint_enabled: bool = False  # Parent-gated local-only speaker recognition (off by default)
-    family_daily_mode: bool = False  # Admin-gated trusted-LAN mode: auto-enable L0 chat/tone/history/memory for household members while keeping L2/CLI hard-locked
+    family_daily_mode: bool = True  # Daily chat only; raw history, L2 and CLI retain separate grants.
     tts_engine_mode: str = "kokoro"  # "kokoro" | "dual_story" | "omnivoice"
     cloud_turn_budget: int = SETTINGS.cloud_turn_budget
     # CLI runtime parameters (human-friendly parent controls)
@@ -277,6 +280,8 @@ class SessionRecord:
     expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
     observation: Observation | None = field(default=None, repr=False)
     portrait: Portrait = field(default_factory=Portrait, repr=False)
+    privacy_locked: bool = False
+    socket: WebSocket | None = field(default=None, repr=False, compare=False)
     private_member: str = ""
     private_until: float = 0.0
     history_token: str = field(default="", repr=False)
@@ -365,7 +370,7 @@ class SessionRecord:
             return False
         if self.authorized():
             return True
-        return bool(family_daily_mode and self.member_role in {"child", "parent"})
+        return bool(family_daily_mode and not self.privacy_locked and self.member_role in {"child", "parent"})
 
 
 
@@ -383,6 +388,7 @@ class CompanionRuntime:
         self.skills = SkillCoach()
         self.pedagogy_state = PedagogyGuardState()
         self.onkyo = OnkyoEiscpClient()
+        self.freehand_sessions = FreehandSessions.configured()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
             ha_url=SETTINGS.home_assistant_url,
@@ -553,6 +559,7 @@ async def lifespan(_app: FastAPI):
             await asyncio.sleep(3600)
             try:
                 await asyncio.to_thread(RUNTIME.store.purge_expired_turns)
+                await asyncio.to_thread(turn_diagnostics.purge, RUNTIME.store)
             except Exception as exc:
                 logger.error("History expiration failed (%s)", type(exc).__name__)
 
@@ -597,7 +604,7 @@ async def _no_stale_static_cache(request: Request, call_next):
                 "Vary": "Origin",
             },
         )
-    protected = (path.startswith("/api/household/") or path in {
+    protected = (path.startswith(("/api/household/", "/api/parent/freehand/", "/api/parent/router/")) or path in {
         "/api/home/action", "/api/home/onkyo/control", "/api/parent/location",
         "/api/parent/status", "/api/parent/node_tasks", "/api/parent/advanced/member_policies",
         "/api/parent/memory/nightly_consolidate", "/api/parent/proactive/evaluate",
@@ -612,15 +619,12 @@ async def _no_stale_static_cache(request: Request, call_next):
                        and secrets.compare_digest(entry.history_token, history_grant)
                        for entry in RUNTIME.sessions.values()
                    ))
-    if not own_history and RUNTIME.controls.family_daily_mode and path == "/api/household/history" and request.method == "GET" and req_mid:
-        m_obj = RUNTIME.store.get_member(req_mid)
-        if m_obj is not None and m_obj.role in {"child", "parent"}:
-            own_history = True
+    # Selecting a member is not proof of permission to export their raw history.
     daily_self_prefs = False
     if RUNTIME.controls.family_daily_mode and request.method == "POST" and path.startswith("/api/household/members/") and path.endswith("/ai_prefs"):
         mid_seg = path[len("/api/household/members/"):-len("/ai_prefs")].strip("/")
         m_obj = RUNTIME.store.get_member(mid_seg)
-        if m_obj is not None and m_obj.role in {"child", "parent"}:
+        if m_obj is not None and m_obj.role in {"child", "parent"} and not _privacy_locked(mid_seg):
             daily_self_prefs = True
     if protected and not own_history and not daily_self_prefs and not RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token")):
         if path == "/api/household/members" and request.method == "GET":
@@ -752,6 +756,8 @@ async def serve_index(request: Request):
     exp_js_v = _asset_version("experience-ui.js")
     html = html.replace('href="/static/experience-ui.css"', f'href="/static/experience-ui.css?v={exp_css_v}"')
     html = html.replace('src="/static/experience-ui.js"', f'src="/static/experience-ui.js?v={exp_js_v}"')
+    for asset in ("home-operations.js", "home-operations.css"):
+        html = html.replace(f'"/static/{asset}"', f'"/static/{asset}?v={_asset_version(asset)}"')
     role_js_v = _asset_version("role-workflows.js")
     html = html.replace('src="/static/role-workflows.js"', f'src="/static/role-workflows.js?v={role_js_v}"')
     response = HTMLResponse(
@@ -1126,6 +1132,8 @@ async def upsert_household_member(payload: dict[str, Any] = Body(...)):
 async def delete_household_member(member_id: str):
     """Delete a household member and their local 30-day history."""
     ok, detail = RUNTIME.store.delete_member(member_id)
+    if ok:
+        turn_diagnostics.clear(RUNTIME.store, member_id)
     if not ok:
         return JSONResponse({"ok": False, "error": detail}, status_code=400)
     # Re-bind any live session currently pointing at the deleted member
@@ -1287,6 +1295,7 @@ async def get_household_history(
 async def clear_household_history(member_id: str | None = None):
     """Clear local raw conversation history for a single member or all members."""
     deleted = RUNTIME.store.clear_turns(member_id=member_id or None)
+    turn_diagnostics.clear(RUNTIME.store, member_id or None)
     for s in RUNTIME.sessions.values():
         if not member_id or s.member_id == member_id:
             s.history = []
@@ -1438,6 +1447,7 @@ async def delete_household_turn(turn_id: int):
 async def purge_household_history():
     """Manually trigger 30-day expiration purge."""
     purged = RUNTIME.store.purge_expired_turns()
+    turn_diagnostics.purge(RUNTIME.store)
     return JSONResponse({"ok": True, "purged": purged, "history_stats": RUNTIME.store.stats()})
 
 
@@ -2134,6 +2144,18 @@ def _resolve_admin_member(member_id: str | None):
     return member
 
 
+def _can_access_freehand(member) -> bool:
+    if not member or not member.effective_agent_policy()["allow_node_tasks"]:
+        return False
+    workflow = load_role_workflow(member.role)
+    return "parent_node_tasks" in role_workflows.effective_tools(workflow)
+
+
+app.include_router(build_operations(
+    RUNTIME, _resolve_admin_member, _effective_member_advanced_policy, _can_access_freehand,
+))
+
+
 @app.get("/api/parent/advanced/status")
 async def get_advanced_config_status(member_id: str = ""):
     member = _resolve_admin_member(member_id)
@@ -2402,6 +2424,34 @@ async def get_lock_events(request: Request):
     events = list(getattr(RUNTIME, "lock_events", ()))
     return JSONResponse({"ok": True, "events": list(reversed(events))},
                         headers={"Cache-Control": "no-store"})
+
+
+def _diagnostics_response() -> JSONResponse:
+    return JSONResponse({
+        "ok": True,
+        "events": turn_diagnostics.list_events(RUNTIME.store, 50),
+        "text_until": turn_diagnostics.text_until(RUNTIME.store),
+        "text_ttl_s": turn_diagnostics.TEXT_TTL_S,
+    }, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/parent/advanced/turn_diagnostics")
+async def get_turn_diagnostics(request: Request):
+    owner = RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token"))
+    if owner is None or _resolve_admin_member(owner) is None:
+        return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
+    return _diagnostics_response()
+
+
+@app.post("/api/parent/advanced/turn_diagnostics")
+async def update_turn_diagnostics(request: Request, payload: dict[str, Any] = Body(...)):
+    owner = RUNTIME.verify_advanced_token(request.headers.get("X-Advanced-Token"))
+    if owner is None or _resolve_admin_member(owner) is None:
+        return JSONResponse({"ok": False, "error": "advanced_unlock_required"}, status_code=403)
+    if set(payload) != {"store_text"} or not isinstance(payload["store_text"], bool):
+        return JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400)
+    turn_diagnostics.set_text_enabled(RUNTIME.store, payload["store_text"])
+    return _diagnostics_response()
 
 
 @app.get("/api/household/agent_ops")
@@ -3347,11 +3397,28 @@ async def _handle_turn(
 
     done_sent = False
 
+    diag: dict[str, Any] = {
+        "session_id": session.session_id,
+        "terminal_kind": session.satellite_kind,
+        "input": "voice" if audio_bytes is not None else "text",
+        "intent": "conversation",
+        "tools": [],
+        "outcome": "completed",
+    }
+    diag_reply = ""
+
     async def send(payload: dict[str, Any]) -> None:
-        nonlocal done_sent
+        nonlocal done_sent, diag_reply
         # A send can itself suspend. Never continue under a different binding.
         if not session.owns(turn):
             raise asyncio.CancelledError
+        if payload.get("type") == "assistant_text" and payload.get("phase") != "bridge":
+            diag_reply = str(payload.get("text") or "")
+            diag["backend"] = str(payload.get("cloud_backend") or payload.get("route") or "")
+            if payload.get("decision"):
+                diag["decision"] = str(payload["decision"])
+        elif payload.get("type") == "error":
+            diag["outcome"] = "error"
         if payload.get("type") == "turn_done":
             _seal_turn_playback(session, turn)
         await _send_json(ws, payload)
@@ -3398,6 +3465,30 @@ async def _handle_turn(
                 sp_res = None
             if not session.owns(turn):
                 return
+            if sp_res is not None:
+                score = turn_diagnostics.number(getattr(sp_res, "score", None))
+                second = turn_diagnostics.number(getattr(sp_res, "second_best_score", None))
+                diag["voiceprint"] = {
+                    "reason": str(getattr(sp_res, "reason", "") or ""),
+                    "matched": bool(sp_res.matched),
+                    "candidate_id": str(getattr(sp_res, "candidate_id", None) or (sp_res.member_id or "")),
+                    "score": score,
+                    "second_score": second,
+                    "margin": round(score - second, 3) if score is not None and second is not None else None,
+                    "duration_s": turn_diagnostics.number(getattr(sp_res, "duration_s", 0.0)),
+                    "audio_duration_s": turn_diagnostics.number(getattr(tr, "duration_s", 0.0)),
+                    "threshold": turn_diagnostics.number(getattr(RUNTIME.speaker_id, "threshold", SETTINGS.speaker_threshold)),
+                    "required_margin": turn_diagnostics.number(getattr(RUNTIME.speaker_id, "margin", SETTINGS.speaker_margin)),
+                }
+                vp = diag["voiceprint"]
+                logger.info(
+                    "Voiceprint check session=%s member=%s terminal=%s reason=%s score=%s second=%s margin=%s duration_s=%s",
+                    session.session_id, session.member_id, session.satellite_kind, vp["reason"],
+                    vp["score"], vp["second_score"], vp["margin"], vp["duration_s"],
+                )
+            else:
+                diag["voiceprint"] = {
+                    "reason": "disabled" if not RUNTIME.controls.voiceprint_enabled else "no_enrolled"}
             voice = sp_res.member_id if sp_res and sp_res.matched else None
             valid_voice = (voice and voice in enrolled_vps and RUNTIME.controls.voiceprint_enabled
                            and RUNTIME.store.list_voiceprints(voice) == {voice: enrolled_vps[voice]})
@@ -3407,6 +3498,7 @@ async def _handle_turn(
                                   observed, FaceVault(RUNTIME.store), voice_attempted=bool(enrolled_vps))
             except VAULT_ERRORS:
                 decision = Decision(None, "unavailable", True)
+            diag["identity_decision"] = str(decision.reason)
             if decision.reason == "joint" and not decision.lock:
                 solo = observed
             if decision.lock:
@@ -3471,7 +3563,7 @@ async def _handle_turn(
                     identity_restricted = True
             asr_ms = tr.elapsed_ms
             RUNTIME.meter.asr_samples_ms.append(asr_ms)
-            child_text = tr.text.strip()
+            child_text = correct_household_terms(tr.text.strip())
             await send(
                 {
                     "type": "transcript",
@@ -3543,6 +3635,59 @@ async def _handle_turn(
             await send({"type": "turn_done", "turn_id": turn_id})
             return
 
+        if re.search(r"路由器", child_text) and re.search(r"重启|重置|重新启动|reboot", child_text, re.I):
+            await send({"type": "assistant_text", "text": "未执行重启。请管理员在高级配置中核实目标并单独确认。",
+                        "route": "local", "phase": "direct", "decision": "router_confirmation_required",
+                        "emotion": "gentle", "card": None, "turn_id": turn_id})
+            session.state = "idle"
+            await send({"type": "turn_done", "turn_id": turn_id})
+            return
+        # Keep desktop session information out of ordinary model prompts, history and speech transcripts.
+        if re.search(r"free\s*hand|弗里汉德", child_text, re.I) and re.search(
+            r"会话|进度|任务状态|历史记录|注入|发送消息|session", child_text, re.I
+        ):
+            diag["intent"] = "freehand_sessions"
+            grant = admin_token or session.admin_header
+            def allowed() -> bool:
+                member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
+                return bool(not identity_restricted and not session.satellite_public_only
+                            and _can_access_freehand(member) and member.member_id == session.member_id
+                            and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode))
+
+            reply_text = "请管理员先解锁高级配置，并在成员权限和角色工作流中允许节点任务。"
+            rows = None
+            if allowed():
+                rows = await asyncio.to_thread(RUNTIME.freehand_sessions.sessions)
+                if not session.owns(turn):
+                    return
+            if rows is not None and allowed():
+                running = sum(row["activity"] == "running" for row in rows)
+                unknown = sum(row["activity"] == "unknown" for row in rows)
+                latest = ""
+                if rows:
+                    updated = time.strftime("%m月%d日 %H:%M", time.localtime(rows[0]["updated"]))
+                    latest_state = {"running": "运行中", "idle": "空闲", "unknown": "状态未确认"}[rows[0]["activity"]]
+                    latest = f"最近会话{latest_state}，最后更新于 {updated}。"
+                reply_text = (f"Freehand 可见 {len(rows)} 个会话，{running} 个正在运行，{unknown} 个状态未确认。{latest}"
+                              "请在高级配置的 Freehand 窗口查看任务进展或确认发送消息。")
+            await send({"type": "assistant_text", "text": reply_text, "route": "local", "phase": "direct",
+                        "decision": "freehand_sessions", "emotion": "gentle", "card": None, "turn_id": turn_id})
+            await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle")
+            if session.owns(turn):
+                session.state = "idle"
+                await send({"type": "turn_done", "turn_id": turn_id})
+            return
+        if not frames and incomplete_utterance(child_text):
+            diag["intent"] = "incomplete"
+            reply_text = "这句话好像还没说完，请把想问的问题或想做的事情继续说完。"
+            await send({"type": "assistant_text", "text": reply_text, "route": "local",
+                        "phase": "direct", "decision": "incomplete_utterance", "emotion": "gentle",
+                        "card": None, "turn_id": turn_id})
+            await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle")
+            if session.owns(turn):
+                session.state = "idle"
+                await send({"type": "turn_done", "turn_id": turn_id})
+            return
         if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
             await _public_turn(ws, session, turn_id, child_text, frames, solo=solo)
             return
@@ -3664,6 +3809,8 @@ async def _handle_turn(
         role_workflow = load_role_workflow(session.member_role)
         role_tools = role_workflows.effective_tools(role_workflow)
         status_query = local_status_query(child_text) if not frames else None
+        diag["intent"] = status_query or classify_tool_intent(child_text) or (
+            "memory" if private_cue(child_text) or recall_subject(child_text) else "conversation")
         direct: Answer | None = None
         resource = identify(child_text) if not frames and session.game_context is None else None
         if (not frames and session.game_context is None and session.last_public_topic
@@ -3692,7 +3839,106 @@ async def _handle_turn(
             RUNTIME.meter.cloud_calls_used += 1
             return True
 
-        if resource:
+        def current_workflow_policy() -> dict[str, Any]:
+            current_member = RUNTIME.store.get_member(bound_id)
+            if current_member is None or current_member.role != session.member_role:
+                return role_workflows.default_workflow("guest")
+            return load_role_workflow(current_member.role)
+
+        def make_tool_executor(executor_tools: frozenset[str], readonly: bool) -> HostToolExecutor:
+            tool_executor = HostToolExecutor(
+                workflow_policy=current_workflow_policy,
+                turn=turn,
+                owns_turn=session.owns,
+                ab=RUNTIME.ab,
+                store=RUNTIME.store,
+                home_gateway=RUNTIME.home_gateway,
+                member_id=session.member_id,
+                member_role=session.member_role,
+                onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
+                agent_policy=active_member_obj.effective_agent_policy() if active_member_obj else None,
+                ai_prefs=active_ai_prefs,
+                allowed_tools=executor_tools,
+                local_readonly=readonly,
+                terminals_provider=_local_terminal_inventory,
+                assistant_status_provider=_local_assistant_status,
+            )
+            original_execute = tool_executor.execute
+
+            async def traced_execute(name: str, raw_args: Any, *, call_id: str = "") -> Any:
+                entry = {"name": str(name)[:64], "status": "started"}
+                if len(diag["tools"]) < 20:
+                    diag["tools"].append(entry)
+                try:
+                    outcome = await original_execute(name, raw_args, call_id=call_id)
+                except asyncio.CancelledError:
+                    entry["status"] = "interrupted"
+                    raise
+                except Exception:
+                    entry["status"] = "error"
+                    raise
+                entry["status"] = str(getattr(outcome[1], "status", ""))
+                return outcome
+
+            tool_executor.execute = traced_execute  # type: ignore[method-assign]
+            return tool_executor
+
+        async def read_status(executor: HostToolExecutor, name: str, backend: str) -> dict[str, Any]:
+            started = time.perf_counter()
+            try:
+                result, step = await asyncio.wait_for(
+                    executor.execute(name, {}, call_id=f"host-local-{name}"), timeout=8.0,
+                )
+                outcome = step.status
+            except asyncio.TimeoutError:
+                result = {"ok": False, "error": "读取本地状态超时，暂时无法确认。"}
+                outcome = "error"
+            except Exception as exc:
+                logger.warning("Local status query failed (%s)", type(exc).__name__)
+                result = {"ok": False, "error": "读取本地状态失败，暂时无法确认。"}
+                outcome = "error"
+            executor.require_current_turn()
+            try:
+                RUNTIME.store.record_agent_op(
+                    member_id=bound_id, session_id=session.session_id, backend=backend,
+                    model=SETTINGS.local_qwen4_model if backend == "local_qwen4" else "",
+                    tool_name=name, args_summary="", result_summary="", status=outcome,
+                    elapsed_ms=int((time.perf_counter() - started) * 1000),
+                )
+            except Exception:
+                logger.warning("Failed to record local status query", exc_info=True)
+            return result
+
+        # Explicit overview requests need no model, private memory, or external lookup.
+        # Keep specific questions (e.g. diagnosing a disconnect) on the evidence path.
+        snapshot_ms = 0
+        checks = status_snapshot.requested_status(child_text) if (
+            not resource and not frames and not session.game_context and not mixed_help(child_text)
+            and session.member_role in {"parent", "child"}
+        ) else ()
+        if checks:
+            started = time.perf_counter()
+            allowed = role_tools & role_workflows.SHARED_READ_TOOLS
+            executor = make_tool_executor(allowed, True)
+            results = {}
+            for name in checks:
+                if name in allowed and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
+                    results[name] = await read_status(executor, name, "status_snapshot")
+            executor.require_current_turn()
+            # A role may have been narrowed while either read was pending.
+            current = role_workflows.effective_tools(current_workflow_policy())
+            if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
+                current = frozenset()
+            parts = [
+                status_snapshot.summarize(name, results[name], only_router=status_snapshot.router_only(child_text))
+                if name in results and name in current
+                else f"当前未开放{role_workflows.TOOL_LABELS[name]}查询。"
+                for name in checks
+            ]
+            direct = Answer("".join(parts), "status_snapshot")
+            diag["intent"] = "+".join(checks)
+            snapshot_ms = int((time.perf_counter() - started) * 1000)
+        elif resource:
             direct = await RUNTIME.coach.answer(RUNTIME.ab, resource, reserve)
             if not direct and resource.kind == "practice":
                 direct = Answer("这组练习还没通过共享检查。你可以先说说卡在哪一步。", "resource_unavailable")
@@ -3792,6 +4038,7 @@ async def _handle_turn(
                             "clarify_locally")
         if not session.owns(turn):
             return
+
         memory_snippets: list[str] = []
         if (not direct and not identity_restricted and "ab_memory_search" in role_tools
                 and needs_context(child_text) and active_member_obj):
@@ -3931,7 +4178,8 @@ async def _handle_turn(
                     target_tier="local_qwen4",
                     handoff_brief="",
                 )
-        RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
+        if not checks:
+            RUNTIME.meter.fast_llm_samples_ms.append(fast_decision.elapsed_ms)
         if not session.owns(turn):
             return
 
@@ -4113,6 +4361,8 @@ async def _handle_turn(
 
         if plan.backend == "fast_2b":
             RUNTIME.stats["local_routes"] += 1
+            # Host read time belongs to the reply and agent_ops, not LLM samples.
+            local_tier = "status_snapshot" if checks else plan.proposed_tier
             if fast_decision.route == "cloud" and plan.guardrail_reason:
                 reason_hint = (
                     "当前是纯本地离线模式"
@@ -4149,7 +4399,7 @@ async def _handle_turn(
                     "route": "local",
                     "phase": phase,
                     "decision": direct.source if direct else fast_decision.source,
-                    "target_tier": plan.proposed_tier,
+                    "target_tier": local_tier,
                     "emotion": fast_decision.emotion,
                     "card": _card_to_dict(
                         fast_decision.card,
@@ -4158,7 +4408,7 @@ async def _handle_turn(
                         child_safe_only=turn_in.child_safe_filter_enabled,
                         allowed_sites=turn_in.resource_sites or None,
                     ) if phase == "direct" else None,
-                    "elapsed_ms": fast_decision.elapsed_ms,
+                    "elapsed_ms": snapshot_ms if checks else fast_decision.elapsed_ms,
                     "turn_id": turn_id,
                 },
             )
@@ -4177,8 +4427,8 @@ async def _handle_turn(
                     member_id=session.member_id,
                     member_role=session.member_role,
                     user_text="",
-                    policy_mode=plan.policy_mode,
-                    proposed_tier=plan.proposed_tier,
+                    policy_mode="intent_rule" if checks else plan.policy_mode,
+                    proposed_tier=local_tier,
                     resolved_backend=direct.source if direct else plan.backend,
                     resolved_model=(SETTINGS.fast_llm_model if fast_decision.source == "mi50_fast"
                                     and not plan.guardrail_reason else ""),
@@ -4208,9 +4458,6 @@ async def _handle_turn(
             RUNTIME.meter.cloud_calls_used += 1
         if fast_decision.handoff_brief:
             turn_in.handoff_brief = fast_decision.handoff_brief
-        active_agent_policy = (
-            active_member_obj.effective_agent_policy() if active_member_obj is not None else None
-        )
         # Skip scraping web/video sites on pure bedtime-story / joke / counting turns OR
         # desktop/CLI/code/file-system tasks unless the user explicitly asked for videos/web links.
         _explicit_search_cue = any(
@@ -4267,61 +4514,12 @@ async def _handle_turn(
             executor_tools = frozenset()
         turn_in.workflow_tools = tuple(sorted(executor_tools))
 
-        def current_workflow_policy() -> dict[str, Any]:
-            current_member = RUNTIME.store.get_member(bound_id)
-            if current_member is None or current_member.role != session.member_role:
-                return role_workflows.default_workflow("guest")
-            return load_role_workflow(current_member.role)
-
-        tool_executor = HostToolExecutor(
-            workflow_policy=current_workflow_policy,
-            turn=turn,
-            owns_turn=session.owns,
-            ab=RUNTIME.ab,
-            store=RUNTIME.store,
-            home_gateway=RUNTIME.home_gateway,
-            member_id=session.member_id,
-            member_role=session.member_role,
-            onkyo_l1_enabled=RUNTIME.controls.onkyo_l1_enabled,
-            agent_policy=active_agent_policy,
-            ai_prefs=active_ai_prefs,
-            allowed_tools=executor_tools,
-            local_readonly=local_readonly or role_workflow["workflow"] == "local_readonly",
-            terminals_provider=_local_terminal_inventory,
-            assistant_status_provider=_local_assistant_status,
+        tool_executor = make_tool_executor(
+            executor_tools, local_readonly or role_workflow["workflow"] == "local_readonly",
         )
         if status_query and status_query in executor_tools and plan.backend == "local_qwen4":
-            try:
-                status_result, status_step = await asyncio.wait_for(
-                    tool_executor.execute(status_query, {}, call_id="host-local-status"),
-                    timeout=8.0,
-                )
-            except asyncio.TimeoutError:
-                status_result = {"ok": False, "error": "读取本地状态超时，暂时无法确认。"}
-                status_step = None
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.warning("Local status query failed", exc_info=True)
-                status_result = {"ok": False, "error": "读取本地状态失败，暂时无法确认。"}
-                status_step = None
-            if not session.owns(turn):
-                return
+            status_result = await read_status(tool_executor, status_query, "local_qwen4")
             turn_in.local_status_evidence = json.dumps(status_result, ensure_ascii=False, default=str)[:12000]
-            try:
-                RUNTIME.store.record_agent_op(
-                    member_id=session.member_id,
-                    session_id=session.session_id,
-                    backend="local_qwen4",
-                    model=SETTINGS.local_qwen4_model,
-                    tool_name=status_query,
-                    args_summary="",
-                    result_summary="",
-                    status=status_step.status if status_step is not None else "error",
-                    elapsed_ms=status_step.elapsed_ms if status_step is not None else 0,
-                )
-            except Exception:
-                logger.warning("Failed to record local status query", exc_info=True)
         elif status_query and status_query not in executor_tools:
             turn_in.local_status_evidence = json.dumps(
                 {"ok": False, "error": "当前角色工作流未开放此状态查询。"}, ensure_ascii=False)
@@ -4646,10 +4844,12 @@ async def _handle_turn(
                 slow_task.cancel()
 
     except asyncio.CancelledError:
+        diag["outcome"] = "cancelled"
         if session.owns(turn):
             await RUNTIME.router.cancel_session_slow_path(session.session_id)
         raise
     except Exception as exc:
+        diag["outcome"] = "error"
         logger.exception("Turn %d failed: %s", turn_id, exc)
         _abort_turn_playback(session, turn)
         if session.owns(turn):
@@ -4657,6 +4857,29 @@ async def _handle_turn(
             await send({"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
             await send({"type": "turn_done", "turn_id": turn_id})
     finally:
+        if audio_bytes is not None or identity_restricted:
+            try:
+                diag.update(
+                    member_id=turn.member_id,
+                    restricted=bool(identity_restricted),
+                    identity_locked=bool(identity_locked),
+                    retained_unlock=bool(retained_unlock),
+                    total_ms=int((time.perf_counter() - t_turn_start) * 1000),
+                )
+                if identity_restricted:
+                    vp_reason = str((diag.get("voiceprint") or {}).get("reason") or "")
+                    identity = str(diag.get("identity_decision") or "")
+                    diag["restriction_reason"] = (
+                        f"voiceprint:{vp_reason}" if identity == "uncertain" and vp_reason
+                        else f"identity:{identity or 'unknown'}")
+                if diag["intent"] == "conversation" and child_text:
+                    diag["intent"] = local_status_query(child_text) or classify_tool_intent(child_text) or "conversation"
+                if session.privacy_locked or diag["intent"] == "freehand_sessions":
+                    turn_diagnostics.record(RUNTIME.store, diag)
+                else:
+                    turn_diagnostics.record(RUNTIME.store, diag, child_text, diag_reply)
+            except Exception as exc:
+                logger.warning("Failed to record turn diagnostics (%s)", type(exc).__name__)
         try:
             await _finish_turn_scope(ws, session, turn, done_sent=done_sent)
         finally:
@@ -4718,6 +4941,44 @@ def _members_payload() -> list[dict[str, Any]]:
     return [_member_payload(m) for m in RUNTIME.store.list_members()]
 
 
+def _privacy_locked(member_id: str) -> bool:
+    return RUNTIME.store.get_setting(f"privacy_lock:{member_id}", "0") != "0"
+
+
+async def _set_privacy_lock(source: SessionRecord, locked: bool) -> None:
+    """Revoke all live bindings for this member before yielding to any other turn."""
+    mid = source.member_id
+    RUNTIME.store.set_setting(f"privacy_lock:{mid}", "1" if locked else "0")
+    if locked:
+        for grant, (owner, _) in list(RUNTIME.advanced_tokens.items()):
+            if owner == mid:
+                RUNTIME.revoke_advanced_token(grant)
+    peers = []
+    for peer in list(RUNTIME.sessions.values()):
+        if peer.member_id != mid:
+            continue
+        peer.privacy_locked = locked
+        if peer is source:
+            continue
+        if locked:
+            peer.advance_turn()
+            if peer.active_task and not peer.active_task.done():
+                peer.active_task.cancel()
+            _clear_personal(peer, "manual_lock")
+        if peer.socket:
+            peers.append(peer)
+    for peer in peers:
+        if peer.member_id != mid or peer.privacy_locked != locked:
+            continue
+        try:
+            await asyncio.wait_for(_send_json(peer.socket, {
+                "type": "personal_access" if locked else "privacy_changed",
+                "enabled": False, "member_id": mid, "privacy_locked": locked,
+            }), timeout=1.0)
+        except (RuntimeError, OSError, asyncio.TimeoutError, WebSocketDisconnect):
+            logger.info("Privacy notification unavailable; policy applied server-side")
+
+
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
@@ -4736,6 +4997,7 @@ def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
                 idle_screensaver=session.satellite_idle_screensaver,
             )
             session.satellite = rec
+    session.privacy_locked = _privacy_locked(member.member_id)
     session.member_name = member.display_name
     session.member_role = member.role
     session.history = (RUNTIME.store.get_recent_history_messages(member.member_id, limit_turns=6)
@@ -4751,6 +5013,8 @@ def _session_member_sync(session: SessionRecord) -> dict[str, Any]:
     return {
         "active_member": _member_payload(member),
         "personal_access": session.authorized(),
+        "privacy_locked": session.privacy_locked,
+        "public_only": session.satellite_public_only,
         "members": _members_payload(),
         "tts_voice": session.voice,
         "avatar_id": session.avatar_id,
@@ -4896,6 +5160,7 @@ async def companion_ws(ws: WebSocket):
     session = SessionRecord(session_id=session_id, member_id=active_member.member_id,
                             admin_header=ws.headers.get("X-Advanced-Token", ""))
     _bind_session_member(session, active_member)
+    session.socket = ws
     session.terminal_browser_key = _terminal_browser_key(ws.cookies.get(_TERMINAL_COOKIE))
     RUNTIME.sessions[session_id] = session
     _register_ws_satellite(ws, session)
@@ -4907,6 +5172,8 @@ async def companion_ws(ws: WebSocket):
         {
             "type": "ready",
             "personal_access": session.authorized(),
+            "privacy_locked": session.privacy_locked,
+            "public_only": session.satellite_public_only,
             "session_id": session_id,
             "resident_name": ab.resident_name,
             "ab_connected": ab.reachable,
@@ -4975,14 +5242,22 @@ async def companion_ws(ws: WebSocket):
                 continue
             if mtype in {"unlock_member", "lock_member"}:
                 await _cancel_active_turn(session)
+                if msg.get("member_id", session.member_id) != session.member_id:
+                    await _send_json(ws, {"type": "error", "message": "目标成员与当前会话不一致。"})
+                    continue
                 pending = session.draft if mtype == "unlock_member" and not session.authorized() else None
                 offer = {}
                 _clear_personal(session, "manual_lock" if mtype == "lock_member" else ("reauthenticate" if (session.private_member or session.admin_header) else ""))
                 session.admin_header = ""
+                if (mtype == "lock_member" and not session.satellite_public_only
+                        and session.member_role in {"parent", "child"} and msg.get("end_only") is not True):
+                    await _set_privacy_lock(session, True)
                 if mtype == "unlock_member" and not session.satellite_public_only:
                     member = RUNTIME.store.get_member(session.member_id)
                     if (member and member.role in {"child", "parent"} and msg.get("member_id") == session.member_id
                             and _approve_member(msg)):
+                        if session.privacy_locked and msg.get("resume_daily") is True:
+                            await _set_privacy_lock(session, False)
                         session.private_member = session.member_id
                         session.private_until = time.monotonic() + 7200
                         session.history_token = secrets.token_urlsafe(32)
@@ -4996,6 +5271,7 @@ async def companion_ws(ws: WebSocket):
                 pending = None
                 msg.clear()
                 await _send_json(ws, {"type": "personal_access", "enabled": session.authorized(),
+                                      "privacy_locked": session.privacy_locked,
                                       "history_token": session.history_token, **offer,
                                       "member_id": session.member_id, "expires_in_s": 7200})
                 offer.clear()

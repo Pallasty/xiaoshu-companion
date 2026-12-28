@@ -9,6 +9,7 @@ Security tiers:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -18,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from .internet_router import InternetRouter
 from .onkyo_eiscp import OnkyoEiscpClient
 
 logger = logging.getLogger("xiaoshu.home_gateway")
@@ -207,6 +209,7 @@ class HomeControlGateway:
         ha_mcp: Any = None,
         mqtt_broker: str = "",
     ) -> None:
+        self.internet_router = InternetRouter.configured_host()
         self.onkyo = onkyo
         self.ha = HomeAssistantThinAdapter(base_url=ha_url, token_env=ha_token_env)
         if ha_mcp is not None:
@@ -243,9 +246,11 @@ class HomeControlGateway:
         home_l1_enabled: bool = False,
     ) -> dict[str, Any]:
         """L0 read-only inventory of all local home adapters."""
-        onkyo_snap = await self.onkyo.get_status(l1_enabled=onkyo_l1_enabled)
-        ha_summary = await self.ha.get_summary()
-        ha_mcp_status = (await self.ha_mcp.get_status()).to_dict()
+        onkyo_snap, ha_summary, ha_mcp, router = await asyncio.gather(
+            self.onkyo.get_status(l1_enabled=onkyo_l1_enabled), self.ha.get_summary(),
+            self.ha_mcp.get_status(), self.internet_router.status(),
+        )
+        ha_mcp_status = ha_mcp.to_dict()
         mqtt_summary = {
             "adapter": "mqtt",
             "configured": bool(self.mqtt_broker),
@@ -263,6 +268,7 @@ class HomeControlGateway:
                 "home_l1_enabled": home_l1_enabled,
             },
             "adapters": {
+                "internet_router": router,
                 "onkyo": onkyo_snap.to_dict(),
                 "home_assistant": ha_summary,
                 "home_assistant_mcp": ha_mcp_status,

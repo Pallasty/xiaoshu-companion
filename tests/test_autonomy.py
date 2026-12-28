@@ -119,6 +119,7 @@ def test_turn_budget_identity_and_public_reuse(tmp_path: Path) -> None:
     with (
         patch.object(application, "SETTINGS", replace(application.SETTINGS, fast_2b_enabled=False)),
         patch.object(RUNTIME, "store", store), patch.object(RUNTIME, "ab", ab),
+        patch.object(RUNTIME.controls, "family_daily_mode", False),
         patch.object(RUNTIME, "coach", PublicCoach()),
         patch.object(RUNTIME.controls, "cloud_mode", "hybrid"),
         patch.object(RUNTIME.controls, "cloud_backend", "auto"),
@@ -196,6 +197,7 @@ def test_member_grant_only_follows_one_socket_and_member(tmp_path: Path) -> None
     client = TestClient(app)
     with (
         patch.object(RUNTIME, "store", store), patch.object(RUNTIME, "ab", ab),
+        patch.object(RUNTIME.controls, "family_daily_mode", False),
         patch.object(RUNTIME.router, "check_fast_llm_health", AsyncMock(return_value=True)),
         patch.object(RUNTIME.router, "slow_reason", AsyncMock()) as slow,
         patch.object(verified, "ask_primary", AsyncMock()) as ask,

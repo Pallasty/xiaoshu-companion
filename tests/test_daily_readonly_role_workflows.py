@@ -130,22 +130,24 @@ def admin(env):
 ])
 def test_daily_device_queries_read_local_inventory(env, member, text):
     with connection(env, member) as ws:
-        text_turn(ws, text)
+        events = text_turn(ws, text)
     env.inventory.assert_awaited_once()
     env.search.assert_not_awaited()
     env.external.assert_not_awaited()
     env.control.assert_not_awaited()
-    prompt = json.dumps(env.calls[-1]["messages"], ensure_ascii=False)
-    assert "客厅安桥功放" in prompt
-    assert "phone-test1234" in prompt
-    assert '"private": "audit"' not in prompt
+    assert not env.calls
+    answer, = [event for event in events if event["type"] == "assistant_text"]
+    assert answer["decision"] == "status_snapshot"
+    assert "安桥功放可达" in answer["text"] and "手机" in answer["text"]
+    assert "phone-test1234" not in answer["text"] and "audit" not in answer["text"]
 
 
 def test_assistant_status_is_verified_without_web_search(env):
     with connection(env) as ws:
-        text_turn(ws, "你好，我们来检查一下你最新的状态。")
-    prompt = json.dumps(env.calls[-1]["messages"], ensure_ascii=False)
-    assert "local_model_ok" in prompt
+        events = text_turn(ws, "你好，我们来检查一下你最新的状态。")
+    assert not env.calls
+    assert any("本地模型正常" in e.get("text", "") for e in events)
+    env.rt.router.check_fast_llm_health.assert_awaited()
     env.search.assert_not_awaited()
     env.external.assert_not_awaited()
 
@@ -265,7 +267,10 @@ def test_role_workflow_configuration_and_execution(env):
                             json={"tools": ["assistant_status"], "instructions": "使用简短句子。"})
     assert saved.status_code == 200
     with connection(env, "child") as ws:
-        text_turn(ws, "我们先检查家里有哪些设备。")
+        events = text_turn(ws, "我们先检查家里有哪些设备。")
+        assert any("未开放" in e.get("text", "") for e in events)
+        assert not env.calls
+        text_turn(ws, "为什么家里的设备掉线了？")
         env.inventory.assert_not_awaited()
         prompt = json.dumps(env.calls[-1]["messages"], ensure_ascii=False)
         assert "儿童学习陪伴" in prompt and "使用简短句子。" in prompt

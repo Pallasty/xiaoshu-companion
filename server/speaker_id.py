@@ -33,6 +33,7 @@ class SpeakerMatchResult:
     reason: str  # "matched" | "no_enrolled" | "audio_too_short" | "low_confidence" | "ambiguous" | "unavailable"
     elapsed_ms: int = 0
     candidate_id: str | None = None
+    duration_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -114,6 +115,17 @@ def match_embedding(
         # while keeping centroid dominance (for 1 sample, blended == centroid_sim).
         best_sample_sim = float(np.max(mat @ probe_n))
         sim = max(centroid_sim, 0.70 * centroid_sim + 0.30 * best_sample_sim)
+        # Samples recorded on different devices may form separate groups.
+        # Compare against consistent groups without lowering the decision threshold.
+        if len(mat) > 1:
+            for i in range(len(mat)):
+                group = [j for j in range(len(mat)) if float(np.dot(mat[i], mat[j])) >= 0.45]
+                if len(group) >= 2:
+                    group_centroid = l2_normalize(np.mean(mat[group], axis=0))
+                    sim = max(sim, float(np.dot(probe_n, group_centroid)))
+                else:
+                    # A distinct single sample needs stronger evidence.
+                    sim = max(sim, float(np.dot(probe_n, mat[i])) - 0.08)
         scored.append((sim, mid))
 
     if not scored:
@@ -185,6 +197,14 @@ class LocalSpeakerIdEngine:
         if duration_s < MIN_SPEECH_DURATION_S or samples.size == 0:
             return None, duration_s, int((time.perf_counter() - t0) * 1000)
         trimmed = trim_leading_trailing_silence(samples, sample_rate=16000)
+        # Quiet phone recordings: remove DC offset and gently raise low-level speech.
+        trimmed = np.asarray(trimmed, dtype=np.float32)
+        if trimmed.size:
+            centered = trimmed - float(np.mean(trimmed))
+            peak = float(np.max(np.abs(centered)))
+            if 0.008 <= peak < 0.25:
+                trimmed = centered * min(4.0, 0.5 / peak)
+        duration_s = len(trimmed) / 16000.0
         stream = self._extractor.create_stream()
         stream.accept_waveform(16000, trimmed.astype(np.float32, copy=False))
         stream.input_finished()
@@ -216,13 +236,13 @@ class LocalSpeakerIdEngine:
             return SpeakerMatchResult(False, None, 0.0, 0.0, "unavailable", 0)
         try:
             async with self._lock:
-                vec, _dur, ms = await asyncio.to_thread(self._extract_sync, audio_bytes, mime_type)
+                vec, dur, ms = await asyncio.to_thread(self._extract_sync, audio_bytes, mime_type)
         except Exception as exc:
             logger.warning("Speaker embedding extraction failed: %s", exc)
             return SpeakerMatchResult(False, None, 0.0, 0.0, "unavailable", 0)
 
         if vec is None:
-            return SpeakerMatchResult(False, None, 0.0, 0.0, "audio_too_short", ms)
+            return SpeakerMatchResult(False, None, 0.0, 0.0, "audio_too_short", ms, duration_s=dur)
 
         res = match_embedding(vec, enrolled, threshold=self.threshold, margin=self.margin)
         return SpeakerMatchResult(
@@ -233,4 +253,5 @@ class LocalSpeakerIdEngine:
             reason=res.reason,
             elapsed_ms=ms,
             candidate_id=res.candidate_id,
+            duration_s=dur,
         )
