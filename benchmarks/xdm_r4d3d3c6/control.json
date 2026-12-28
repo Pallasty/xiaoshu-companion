@@ -1,0 +1,267 @@
+{
+  "accepted": 3,
+  "accepted_diff": 0,
+  "nominee_diff": 3,
+  "order_diff": 3,
+  "pins": {
+    "CONTROL.md": "3e845bb70ed6c31547893caa5364898406a8adaa7e03ba4cde08eb2ce8a9ca4a",
+    "results.json": "6f5c52bfb784e782f71b13032e015304cea4721f12c15b9a7a9d8f74216b91ed"
+  },
+  "rare_disagreements": {
+    "dev": 0,
+    "final": 1,
+    "fit": 0
+  },
+  "runs": [
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 41,
+      "status": "no_nominee",
+      "task": "stock",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 41,
+      "status": "no_nominee",
+      "task": "history",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 41,
+      "status": "no_nominee",
+      "task": "resolve",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 41,
+      "status": "no_nominee",
+      "task": "mirror",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "expert",
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 41,
+      "status": "accepted",
+      "task": "prefer",
+      "total_mac": 17343360
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "thaw",
+      "nominee_diff": true,
+      "order": [
+        "thaw"
+      ],
+      "order_diff": true,
+      "seed": 41,
+      "status": "rollback",
+      "task": "rare",
+      "total_mac": 11548480
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 42,
+      "status": "no_nominee",
+      "task": "stock",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 42,
+      "status": "no_nominee",
+      "task": "history",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 42,
+      "status": "no_nominee",
+      "task": "resolve",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 42,
+      "status": "no_nominee",
+      "task": "mirror",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "expert",
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 42,
+      "status": "accepted",
+      "task": "prefer",
+      "total_mac": 17343360
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "thaw",
+      "nominee_diff": true,
+      "order": [
+        "thaw"
+      ],
+      "order_diff": true,
+      "seed": 42,
+      "status": "rollback",
+      "task": "rare",
+      "total_mac": 11548480
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 43,
+      "status": "no_nominee",
+      "task": "stock",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 43,
+      "status": "no_nominee",
+      "task": "history",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 43,
+      "status": "no_nominee",
+      "task": "resolve",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": null,
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 43,
+      "status": "no_nominee",
+      "task": "mirror",
+      "total_mac": 17327616
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "expert",
+      "nominee_diff": false,
+      "order": [
+        "thaw",
+        "expert"
+      ],
+      "order_diff": false,
+      "seed": 43,
+      "status": "accepted",
+      "task": "prefer",
+      "total_mac": 17343360
+    },
+    {
+      "accepted_diff": false,
+      "nominee": "thaw",
+      "nominee_diff": true,
+      "order": [
+        "thaw"
+      ],
+      "order_diff": true,
+      "seed": 43,
+      "status": "rollback",
+      "task": "rare",
+      "total_mac": 11548480
+    }
+  ],
+  "total_mac": 294606912
+}
