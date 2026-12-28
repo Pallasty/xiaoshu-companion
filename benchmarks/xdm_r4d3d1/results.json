@@ -1,0 +1,79 @@
+{
+  "contract_pass": true,
+  "families": [
+    "math",
+    "structure",
+    "extraction",
+    "condition",
+    "plan",
+    "tool",
+    "evidence",
+    "dag"
+  ],
+  "mode": "synthetic_judge_controls_only",
+  "partitions": {
+    "calibration": {
+      "prompts_sha256": "ba970191f88798a6d18f9006c42d06d9d77e0b5de203954c69ecb9bb9fe0732a",
+      "scene": "客房",
+      "tasks": 8,
+      "verified_control_pairs": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 8,
+        "regression": 8
+      }
+    },
+    "development": {
+      "prompts_sha256": "7c1bd28c122dc28e18a7ee4677b9d26ea07935184f11d4811e44e9d49a8f1787",
+      "scene": "阅览室",
+      "tasks": 8,
+      "verified_control_pairs": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 8,
+        "regression": 8
+      }
+    },
+    "evaluation": {
+      "prompts_sha256": "4db77b659debf79857db294ebb30eb6d35f2d3e1655858d9b93d7d1b22fbc81b",
+      "scene": "玄关",
+      "tasks": 8,
+      "verified_control_pairs": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 8,
+        "regression": 8
+      }
+    },
+    "fit": {
+      "prompts_sha256": "5718f691bfb94908dd4f1ae1c22502cf6c25a361864950fea289e4b11954ebf6",
+      "scene": "音乐室",
+      "tasks": 8,
+      "verified_control_pairs": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 8,
+        "regression": 8
+      }
+    },
+    "stress": {
+      "prompts_sha256": "5d57316725ebb9020a5f4e8c2dd324551b79eca165c9f1d7d7ddb75174185ae4",
+      "scene": "工坊",
+      "tasks": 8,
+      "verified_control_pairs": {
+        "both_correct": 8,
+        "both_wrong": 8,
+        "gain": 8,
+        "regression": 8
+      }
+    }
+  },
+  "pins": {
+    "benchmarks/xdm_r4c3dag/PROTOCOL.md": "f8938ad93ace806a4ad38b2ea0447daf0ff24a722a1bfe38d4cfffc7d6a56960",
+    "benchmarks/xdm_r4d3d1/PROTOCOL.md": "cc9ff19913a3a31ae20c07102ec69fbc912374dc7cde192a91258c0138caae88",
+    "scripts/benchmark_xdm_r4c3dag.py": "6487c28d0f2caf5e65d4a45426644e2b9d5a0cf5cb8678ba1663ac3b239cfb00",
+    "scripts/xdm_r4c3c.py": "9fed8a057223fbc1bf460e090d6beed838c7e852eb8c8c4646a33209c1268864",
+    "scripts/xdm_r4c3dag.py": "ba587cd2d1cc77d4490ab562100374f32227e0cea5313c2ed3018e928a898e89",
+    "server/session_kernel.py": "3da57aaedc95ad85765840b0639722ed236b97019817ef1d9a67d87ca2230df1"
+  }
+}
