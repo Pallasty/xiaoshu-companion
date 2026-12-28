@@ -1,0 +1,1266 @@
+{
+  "aliased_search": [
+    {
+      "cal_correct": 1148,
+      "fit": {
+        "ceiling": 226,
+        "conflicts": 2,
+        "distinct": 8
+      },
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 166,
+      "phase": "base",
+      "rows": [],
+      "wrong_read": 148
+    },
+    {
+      "cal_correct": 1232,
+      "decision": "rollback",
+      "fit": {
+        "ceiling": 238,
+        "conflicts": 2,
+        "distinct": 19
+      },
+      "forgotten": 64,
+      "legacy_errors": 60,
+      "missed_reject": 0,
+      "parameters": 198,
+      "phase": "grow",
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          -1,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "wrong_read": 0
+    }
+  ],
+  "cal_n": 1296,
+  "chinese": {
+    "action_order": [
+      "stock",
+      "history",
+      "reject",
+      "abstain"
+    ],
+    "cal_ridge": {
+      "abstentions": 4,
+      "clause_correct": 24,
+      "clauses": 26,
+      "confusion": [
+        [
+          2,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          3,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          4
+        ]
+      ],
+      "correct": 11,
+      "correct_abstentions": 4,
+      "correct_read": 4,
+      "events": [
+        [
+          6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          5,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          5,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          1,
+          0,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          3,
+          0
+        ]
+      ],
+      "exact_streams": 10,
+      "expected_read": 5,
+      "fallback": 0,
+      "missed_reject": 0,
+      "n": 12,
+      "observed": [
+        "SS",
+        "WH",
+        "SW",
+        "WS",
+        "WCH",
+        "SU",
+        "UH",
+        "UCS",
+        "SH",
+        "HN",
+        "WC",
+        "NW"
+      ],
+      "read": 4,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "event_order": "SHWCNU?",
+    "gated": {
+      "abstentions": 8,
+      "clause_correct": 53,
+      "clauses": 56,
+      "confusion": [
+        [
+          5,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          6,
+          1
+        ],
+        [
+          1,
+          0,
+          0,
+          7
+        ]
+      ],
+      "correct": 22,
+      "correct_abstentions": 7,
+      "correct_read": 9,
+      "events": [
+        [
+          13,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          13,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          7,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          6,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          6,
+          0
+        ]
+      ],
+      "exact_streams": 22,
+      "expected_read": 9,
+      "fallback": 0,
+      "missed_reject": 1,
+      "n": 24,
+      "observed": [
+        "NS",
+        "WS",
+        "NH",
+        "WH",
+        "WCS",
+        "CWS",
+        "SU",
+        "SN",
+        "UH",
+        "NH",
+        "UCH",
+        "CUH",
+        "HUS",
+        "HCS",
+        "HS",
+        "HH",
+        "NS",
+        "NS",
+        "WU",
+        "UU",
+        "WN",
+        "WC",
+        "SHC",
+        "SHW"
+      ],
+      "read": 10,
+      "reject_as_read": 0,
+      "wrong_read": 1
+    },
+    "keyword": {
+      "abstentions": 11,
+      "clause_correct": 44,
+      "clauses": 56,
+      "confusion": [
+        [
+          3,
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          2,
+          0,
+          2
+        ],
+        [
+          1,
+          0,
+          6,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ]
+      ],
+      "correct": 19,
+      "correct_abstentions": 8,
+      "correct_read": 5,
+      "events": [
+        [
+          13,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          9,
+          0,
+          0,
+          0,
+          0,
+          4
+        ],
+        [
+          2,
+          0,
+          7,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3,
+          2,
+          0,
+          2
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          6,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          1
+        ]
+      ],
+      "exact_streams": 14,
+      "expected_read": 9,
+      "fallback": 6,
+      "missed_reject": 1,
+      "n": 24,
+      "observed": [
+        "NS",
+        "WS",
+        "NH",
+        "WH",
+        "WCS",
+        "CWS",
+        "S?",
+        "SN",
+        "U?",
+        "N?",
+        "UNH",
+        "NUH",
+        "?US",
+        "??S",
+        "HS",
+        "HH",
+        "WS",
+        "US",
+        "WU",
+        "NW",
+        "SN",
+        "S?",
+        "SHC",
+        "SHW"
+      ],
+      "read": 6,
+      "reject_as_read": 1,
+      "wrong_read": 1
+    },
+    "oracle": {
+      "abstentions": 8,
+      "clause_correct": 56,
+      "clauses": 56,
+      "confusion": [
+        [
+          5,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          7,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          8
+        ]
+      ],
+      "correct": 24,
+      "correct_abstentions": 8,
+      "correct_read": 9,
+      "events": [
+        [
+          13,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          13,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          9,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          7,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          7,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          7,
+          0
+        ]
+      ],
+      "exact_streams": 24,
+      "expected_read": 9,
+      "fallback": 0,
+      "missed_reject": 0,
+      "n": 24,
+      "observed": [
+        "NS",
+        "WS",
+        "NH",
+        "WH",
+        "WCS",
+        "CWS",
+        "SU",
+        "SN",
+        "UH",
+        "NH",
+        "UCH",
+        "CUH",
+        "HUS",
+        "HCS",
+        "HS",
+        "HH",
+        "NS",
+        "US",
+        "WU",
+        "NW",
+        "WN",
+        "WC",
+        "SHC",
+        "SHW"
+      ],
+      "read": 9,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "ridge": {
+      "abstentions": 8,
+      "clause_correct": 53,
+      "clauses": 56,
+      "confusion": [
+        [
+          5,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          6,
+          1
+        ],
+        [
+          1,
+          0,
+          0,
+          7
+        ]
+      ],
+      "correct": 22,
+      "correct_abstentions": 7,
+      "correct_read": 9,
+      "events": [
+        [
+          13,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          13,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          8,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          7,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          6,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          6,
+          0
+        ]
+      ],
+      "exact_streams": 22,
+      "expected_read": 9,
+      "fallback": 0,
+      "missed_reject": 1,
+      "n": 24,
+      "observed": [
+        "NS",
+        "WS",
+        "NH",
+        "WH",
+        "WCS",
+        "CWS",
+        "SU",
+        "SN",
+        "UH",
+        "NH",
+        "UCH",
+        "CUH",
+        "HUS",
+        "HCS",
+        "HS",
+        "HH",
+        "NS",
+        "NS",
+        "WU",
+        "UU",
+        "WN",
+        "WC",
+        "SHC",
+        "SHW"
+      ],
+      "read": 10,
+      "reject_as_read": 0,
+      "wrong_read": 1
+    },
+    "threshold": 0.0
+  },
+  "fit_n": 258,
+  "legacy": {
+    "aliased": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "aliased_stream_bound": 3125,
+    "base": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "base_bound": {
+      "ceiling": 3125,
+      "conflicts": 0,
+      "distinct": 8
+    },
+    "selected": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "selected_bound": {
+      "ceiling": 3125,
+      "conflicts": 0,
+      "distinct": 8
+    },
+    "written": {
+      "abstentions": 1122,
+      "confusion": [
+        [
+          281,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          281,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1441,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1122
+        ]
+      ],
+      "correct": 3125,
+      "correct_abstentions": 1122,
+      "missed_reject": 0,
+      "n": 3125,
+      "read": 562,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    }
+  },
+  "legacy_search": [
+    {
+      "cal_correct": 625,
+      "decision": "no_ceiling_gain",
+      "fit": {
+        "ceiling": 155,
+        "conflicts": 0,
+        "distinct": 8
+      },
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 166,
+      "phase": "base",
+      "rows": [],
+      "wrong_read": 0
+    }
+  ],
+  "long": {
+    "aliased": {
+      "abstentions": 0,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          16,
+          0
+        ],
+        [
+          12,
+          12,
+          0,
+          0
+        ]
+      ],
+      "correct": 40,
+      "correct_abstentions": 0,
+      "missed_reject": 0,
+      "n": 64,
+      "read": 48,
+      "reject_as_read": 0,
+      "wrong_read": 24
+    },
+    "aliased_stream_bound": 56,
+    "base": {
+      "abstentions": 0,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          16,
+          0
+        ],
+        [
+          12,
+          12,
+          0,
+          0
+        ]
+      ],
+      "correct": 40,
+      "correct_abstentions": 0,
+      "missed_reject": 0,
+      "n": 64,
+      "read": 48,
+      "reject_as_read": 0,
+      "wrong_read": 24
+    },
+    "base_bound": {
+      "ceiling": 40,
+      "conflicts": 2,
+      "distinct": 4
+    },
+    "selected": {
+      "abstentions": 24,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          16,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          24
+        ]
+      ],
+      "correct": 64,
+      "correct_abstentions": 24,
+      "missed_reject": 0,
+      "n": 64,
+      "read": 24,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "selected_bound": {
+      "ceiling": 64,
+      "conflicts": 0,
+      "distinct": 6
+    },
+    "written": {
+      "abstentions": 24,
+      "confusion": [
+        [
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          16,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          24
+        ]
+      ],
+      "correct": 64,
+      "correct_abstentions": 24,
+      "missed_reject": 0,
+      "n": 64,
+      "read": 24,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    }
+  },
+  "search": [
+    {
+      "cal_correct": 1148,
+      "fit": {
+        "ceiling": 226,
+        "conflicts": 2,
+        "distinct": 8
+      },
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 166,
+      "phase": "base",
+      "rows": [],
+      "wrong_read": 148
+    },
+    {
+      "cal_correct": 1296,
+      "decision": "accept",
+      "fit": {
+        "ceiling": 258,
+        "conflicts": 0,
+        "distinct": 19
+      },
+      "forgotten": 0,
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 198,
+      "phase": "grow",
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          -1,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "wrong_read": 0
+    },
+    {
+      "cal_correct": 1296,
+      "decision": "accept",
+      "fit": {
+        "ceiling": 258,
+        "conflicts": 0,
+        "distinct": 15
+      },
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 182,
+      "phase": "prune",
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          -1,
+          0,
+          1
+        ]
+      ],
+      "wrong_read": 0
+    },
+    {
+      "cal_correct": 1268,
+      "decision": "retain_previous",
+      "fit": {
+        "ceiling": 256,
+        "conflicts": 2,
+        "distinct": 15
+      },
+      "legacy_errors": 0,
+      "missed_reject": 0,
+      "parameters": 182,
+      "phase": "prune",
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "wrong_read": 0
+    }
+  ],
+  "selected_rows": [
+    [
+      0,
+      0,
+      0,
+      -1,
+      0,
+      1
+    ]
+  ],
+  "test": {
+    "aliased": {
+      "abstentions": 2828,
+      "confusion": [
+        [
+          412,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          412,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          3376,
+          0
+        ],
+        [
+          374,
+          374,
+          0,
+          2828
+        ]
+      ],
+      "correct": 7028,
+      "correct_abstentions": 2828,
+      "missed_reject": 0,
+      "n": 7776,
+      "read": 1572,
+      "reject_as_read": 0,
+      "wrong_read": 748
+    },
+    "aliased_stream_bound": 7472,
+    "base": {
+      "abstentions": 2828,
+      "confusion": [
+        [
+          412,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          412,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          3376,
+          0
+        ],
+        [
+          374,
+          374,
+          0,
+          2828
+        ]
+      ],
+      "correct": 7028,
+      "correct_abstentions": 2828,
+      "missed_reject": 0,
+      "n": 7776,
+      "read": 1572,
+      "reject_as_read": 0,
+      "wrong_read": 748
+    },
+    "base_bound": {
+      "ceiling": 7028,
+      "conflicts": 2,
+      "distinct": 8
+    },
+    "selected": {
+      "abstentions": 3576,
+      "confusion": [
+        [
+          412,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          412,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          3376,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3576
+        ]
+      ],
+      "correct": 7776,
+      "correct_abstentions": 3576,
+      "missed_reject": 0,
+      "n": 7776,
+      "read": 824,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    },
+    "selected_bound": {
+      "ceiling": 7776,
+      "conflicts": 0,
+      "distinct": 16
+    },
+    "written": {
+      "abstentions": 3576,
+      "confusion": [
+        [
+          412,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          412,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          3376,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3576
+        ]
+      ],
+      "correct": 7776,
+      "correct_abstentions": 3576,
+      "missed_reject": 0,
+      "n": 7776,
+      "read": 824,
+      "reject_as_read": 0,
+      "wrong_read": 0
+    }
+  }
+}
