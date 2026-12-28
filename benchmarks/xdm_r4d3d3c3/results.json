@@ -1,0 +1,397 @@
+{
+  "baseline": {
+    "correct": 7028,
+    "forgotten": 0,
+    "legacy": 3125,
+    "long": 40,
+    "missed_reject": 0,
+    "new": 3903,
+    "wrong_read": 748
+  },
+  "batch": 32,
+  "fit_new": 103,
+  "fit_old": 155,
+  "long_n": 64,
+  "max_expansion_error": 0.0,
+  "restart_identical": true,
+  "runs": [
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 41,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "scratch_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 42,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "scratch_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 43,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "scratch_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 41,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_new_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 42,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_new_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 43,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_new_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 41,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "new_row_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 42,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "new_row_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 43,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "new_row_only"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 41,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 42,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 43,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_uniform"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 41,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_disagreement"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 42,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_disagreement"
+    },
+    {
+      "cal_base": 1148,
+      "cal_candidate": 1296,
+      "candidate": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "phase": "stable",
+      "seed": 43,
+      "selected": {
+        "correct": 7776,
+        "forgotten": 0,
+        "legacy": 3125,
+        "long": 64,
+        "missed_reject": 0,
+        "new": 4651,
+        "wrong_read": 0
+      },
+      "strategy": "inherit_disagreement"
+    }
+  ],
+  "test_new": 4651,
+  "test_old": 3125,
+  "updates": 400
+}
