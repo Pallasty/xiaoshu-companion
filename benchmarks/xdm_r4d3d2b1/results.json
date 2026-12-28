@@ -1,0 +1,250 @@
+{
+  "all_attempts": {
+    "off": {
+      "attempted": 8,
+      "completed": 8,
+      "completion_tokens": {
+        "median": 12.5,
+        "n": 8,
+        "sum": 156
+      },
+      "correct": 4,
+      "latency_ms": {
+        "median": 2559.0,
+        "n": 8,
+        "sum": 22706
+      },
+      "outcomes": {
+        "final": 8
+      },
+      "prompt_tokens": {
+        "median": 99.5,
+        "n": 8,
+        "sum": 984
+      }
+    },
+    "on": {
+      "attempted": 8,
+      "completed": 8,
+      "completion_tokens": {
+        "median": 139.0,
+        "n": 8,
+        "sum": 1586
+      },
+      "correct": 7,
+      "latency_ms": {
+        "median": 7057.0,
+        "n": 8,
+        "sum": 73955
+      },
+      "outcomes": {
+        "final": 8
+      },
+      "prompt_tokens": {
+        "median": 98.5,
+        "n": 8,
+        "sum": 976
+      }
+    }
+  },
+  "build": "qwen4-35b-a3b-gsq-rco-iq3xxs-6a72ead-32f281fe8dda",
+  "cells": {
+    "both_correct": 4,
+    "both_wrong": 1,
+    "gain": 3,
+    "regression": 0
+  },
+  "mode": "pilot_only",
+  "paired": {
+    "correct": {
+      "off": 4,
+      "on": 7
+    },
+    "delta_completion_tokens": {
+      "median": 125.5,
+      "n": 8,
+      "positive": 8,
+      "sum": 1430
+    },
+    "delta_latency_ms": {
+      "median": 4489.5,
+      "n": 8,
+      "positive": 8,
+      "sum": 51249
+    },
+    "extra_ms_by_cell": {
+      "both_correct": 21898,
+      "both_wrong": 16439,
+      "gain": 12912
+    },
+    "n": 8,
+    "unavailable": 0
+  },
+  "plan": {
+    "calls": 16,
+    "order_sha256": "913c718076c154cc980344b7b665c7fa152edf6329ac93e369cd5253086ff308",
+    "partition": "pilot",
+    "profile_sha256": "54cb8f6c3b9a04a3f7f1aba56a0f88c9c660ba107928e8becc0ebc4673662d0f",
+    "schema": "xdm-d3d2a-v1"
+  },
+  "review_flags": [],
+  "rows": [
+    {
+      "cell": "both_correct",
+      "family": "plan",
+      "first": "off",
+      "off": {
+        "completion_tokens": 12,
+        "correct": true,
+        "latency_ms": 2551,
+        "prompt_tokens": 84,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 123,
+        "correct": true,
+        "latency_ms": 6171,
+        "prompt_tokens": 83,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "gain",
+      "family": "extraction",
+      "first": "off",
+      "off": {
+        "completion_tokens": 11,
+        "correct": false,
+        "diagnostic": "set_mismatch",
+        "latency_ms": 2253,
+        "prompt_tokens": 108,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 91,
+        "correct": true,
+        "latency_ms": 5055,
+        "prompt_tokens": 107,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "both_wrong",
+      "family": "tool",
+      "first": "on",
+      "off": {
+        "completion_tokens": 24,
+        "correct": false,
+        "diagnostic": "action_only",
+        "latency_ms": 2956,
+        "prompt_tokens": 109,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 480,
+        "correct": false,
+        "diagnostic": "action_only",
+        "latency_ms": 19395,
+        "prompt_tokens": 108,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "both_correct",
+      "family": "structure",
+      "first": "on",
+      "off": {
+        "completion_tokens": 14,
+        "correct": true,
+        "latency_ms": 2677,
+        "prompt_tokens": 86,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 150,
+        "correct": true,
+        "latency_ms": 7413,
+        "prompt_tokens": 85,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "gain",
+      "family": "condition",
+      "first": "on",
+      "off": {
+        "completion_tokens": 13,
+        "correct": false,
+        "diagnostic": "wrapped_match",
+        "latency_ms": 2458,
+        "prompt_tokens": 78,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 128,
+        "correct": true,
+        "latency_ms": 6701,
+        "prompt_tokens": 77,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "gain",
+      "family": "math",
+      "first": "off",
+      "off": {
+        "completion_tokens": 8,
+        "correct": false,
+        "diagnostic": "wrapped_mismatch",
+        "latency_ms": 2270,
+        "prompt_tokens": 91,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 168,
+        "correct": true,
+        "latency_ms": 8137,
+        "prompt_tokens": 90,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "both_correct",
+      "family": "dag",
+      "first": "on",
+      "off": {
+        "completion_tokens": 64,
+        "correct": true,
+        "latency_ms": 4974,
+        "prompt_tokens": 302,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 350,
+        "correct": true,
+        "latency_ms": 15355,
+        "prompt_tokens": 301,
+        "reason": "final"
+      }
+    },
+    {
+      "cell": "both_correct",
+      "family": "evidence",
+      "first": "off",
+      "off": {
+        "completion_tokens": 10,
+        "correct": true,
+        "latency_ms": 2567,
+        "prompt_tokens": 126,
+        "reason": "final"
+      },
+      "on": {
+        "completion_tokens": 96,
+        "correct": true,
+        "latency_ms": 5728,
+        "prompt_tokens": 125,
+        "reason": "final"
+      }
+    }
+  ]
+}
