@@ -1,0 +1,229 @@
+// Two independent Chrome contexts against an ephemeral FastAPI household. No live service.
+'use strict';
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const {mkdtempSync, rmSync, mkdirSync, writeFileSync, utimesSync} = require('node:fs');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
+const server = `
+import socket, uvicorn, io, wave
+from unittest.mock import AsyncMock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading, pathlib, os, json
+class FixtureHA(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        if self.path!='/api/states/light.study' or self.headers.get('Authorization')!='Bearer fake':
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"entity_id":"light.study","state":"on"}')
+ha=ThreadingHTTPServer(('127.0.0.1',0),FixtureHA)
+threading.Thread(target=ha.serve_forever,daemon=True).start()
+config=pathlib.Path.home()/'synthetic.json'
+config.write_text(json.dumps(dict(url='http://127.0.0.1:'+str(ha.server_port),token='fake',
+  entities=[dict(entity_id='light.study',room='study',name='台灯',aliases=['阅读灯'])])))
+config.chmod(0o600)
+os.environ['XIAOSHU_HA_READ_CONFIG']=str(config)
+registry=pathlib.Path.home()/'media.json'
+registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
+  dict(profile='apple_tv3',room='房间待确认'),dict(profile='huawei_box',room='客厅'),
+  dict(profile='onkyo_cast',room='房间待确认')])))
+registry.chmod(0o600)
+os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
+from server import app as api
+from server.ab_bridge import AbStatus
+api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
+api.RUNTIME.router.check_fast_llm_health = AsyncMock(return_value=True)
+from server.freehand_sessions import FreehandSessions
+api.RUNTIME.freehand_sessions = FreehandSessions(pathlib.Path.home(), {'/demo'})
+buffer = io.BytesIO()
+with wave.open(buffer,'wb') as wav:
+    wav.setparams((1,2,16000,0,'NONE','NONE'))
+    wav.writeframes(bytes(6400))
+api.RUNTIME.tts.synthesize = AsyncMock(return_value=(buffer.getvalue(),1))
+sock = socket.socket()
+sock.bind(('127.0.0.1',0))
+sock.listen()
+print(sock.getsockname()[1],flush=True)
+uvicorn.Server(uvicorn.Config(api.app, lifespan='off', log_level='error')).run(sockets=[sock])
+`;
+async function main() {
+  const tmp = mkdtempSync(join(tmpdir(),'xs-broadcast-'));
+  const py = process.env.XIAOSHU_TEST_PYTHON || '/4TNVMe3/xiaoshu-companion-runtime/venv/bin/python';
+  const app = spawn(py,['-B','-c',server],{cwd:join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
+    env:{HOME:tmp,PATH:'/usr/bin:/bin',XIAOSHU_RUNTIME_DIR:tmp,XIAOSHU_SKIP_WARMUP:'1',XIAOSHU_DEFAULT_MEMBER_ID:'dad',
+      XIAOSHU_ONKYO_HOST:'127.0.0.1',XIAOSHU_AB_CLI_BIN:'/bin/false',XIAOSHU_AB_HTTP_URL:'http://127.0.0.1:1'}});
+  let browser;
+  try {
+    const [port] = await once(app.stdout,'data',{signal:AbortSignal.timeout(20000)});
+    assert.match(port.toString().trim(),/^\d+$/);
+    const base='http://127.0.0.1:'+port.toString().trim();
+    browser=await chromium.launch({channel:'chrome',chromiumSandbox:true});
+    async function terminal(room,width) {
+      const page=await browser.newPage({viewport:{width,height:820},serviceWorkers:'block'});
+      page.setDefaultTimeout(6000);
+      await page.route('**/*', route=>{
+        const url=new URL(route.request().url());
+        const allowed=/^\/(?:$|static\/|api\/household\/broadcast|api\/parent\/device-directory|api\/parent\/freehand\/(sessions|focus)|api\/parent\/advanced\/(setup_passcode|unlock))/;
+        return url.origin===base && allowed.test(url.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
+      });
+      await page.addInitScript(()=>localStorage.setItem('xiaoshu_member_id','dad'));
+      await page.goto(base+'/?kind='+(width===390?'phone':'desktop')+'&room='+room);
+      await page.waitForFunction(()=>document.querySelector('#connText').textContent.includes('·'));
+      return page;
+    }
+    const parent=await terminal('study',1280), pad=await terminal('kitchen',390);
+    parent.on('dialog',dialog=>dialog.accept());
+    let power = 'unknown';
+    await parent.route('**/api/home/onkyo', route => route.fulfill({json:{model:'demo', reachable:true,
+      tcp_responding:power !== 'unknown', zones:[{wired:true, room_name:'客厅',power}]}}));
+    for (const [value, label] of [['unknown','电源未确认'],['standby','待机'],['on','开机']]) {
+      power = value;
+      await parent.evaluate(()=>document.querySelector('#parentToggle').click());
+      await parent.waitForFunction(expected=>document.querySelector('#onkyoLine').textContent.includes(expected), label);
+      await parent.evaluate(()=>document.querySelector('#parentToggle').click());
+    }
+    console.log('Onkyo: unknown, standby and on rendered separately');
+    await parent.evaluate(()=>{
+      document.querySelector('#advancedSetupCode1').value=document.querySelector('#advancedSetupCode2').value='128456';
+      document.querySelector('#advancedSetupForm').requestSubmit();
+    });
+    await parent.waitForFunction(()=>!document.querySelector('#advancedConfigPanel').classList.contains('hidden'));
+    async function send(room,message) {
+      await parent.evaluate(({room,message})=>{
+        document.querySelector('#broadcastRoom').value=room;
+        document.querySelector('#broadcastInput').value=message;
+        document.querySelector('#broadcastSend').click();
+      },{room,message});
+    }
+    await send('kitchen','测试一');
+    await pad.waitForFunction(()=>document.querySelector('#broadcastText').textContent==='测试一');
+    await parent.waitForFunction(()=>document.querySelector('#broadcastResult').textContent==='已显示 1');
+    assert.equal(await parent.locator('#broadcastText').textContent(),'');
+    await pad.evaluate(()=>{
+      document.querySelector('#advancedPasscodeInput').value='128456';
+      document.querySelector('#advancedPasscodeForm').requestSubmit();
+    });
+    await pad.waitForFunction(()=>!document.querySelector('#advancedConfigPanel').classList.contains('hidden'));
+    for (const device of [parent, pad]) {
+      await device.evaluate(()=>document.querySelector('#deviceRefresh').click());
+      await device.waitForFunction(()=>document.querySelector('#deviceList').textContent.includes('安桥功放'));
+      const listing = device.locator('#deviceList');
+      assert.match(await listing.textContent(), /台灯.*开启/);
+      assert.doesNotMatch(await listing.textContent(), /light\.study|Bearer/);
+      assert.match(await device.locator('#deviceNote').textContent(), /HA 实体只读：已配置/);
+      assert.match(await listing.textContent(), /厨房/);
+      assert.match(await listing.textContent(), /书房/);
+      assert.match(await device.locator('#deviceNote').textContent(), /影音登记快照：2023-/);
+      assert.match(await listing.textContent(), /影音登记（非实时）/);
+      for (const [alias, label] of [['苹果电视','房间待确认 · Apple TV 3'],
+          ['DLNA','客厅 · 华为机顶盒'],['Google Cast','安桥功放'],['Onkyo','安桥功放']]) {
+        await device.evaluate(alias=>{
+          const filter=document.querySelector('#deviceSearch');
+          filter.value=alias; filter.dispatchEvent(new Event('input'));
+        },alias);
+        const results = listing.locator('strong');
+        assert.equal(await results.count(),1);
+        assert.ok((await results.textContent()).includes(label));
+        if (alias==='苹果电视'||alias==='DLNA') assert.match(await listing.textContent(),/未读取在线或播放状态/);
+      }
+      assert.match(await listing.textContent(), /安桥功放/);
+      assert.doesNotMatch(await listing.textContent(), /厨房|书房|MQTT/);
+    }
+    console.log('Desktop and phone: authenticated rooms, media snapshot and Cast alias passed');
+    const chunks=[], ended=[];
+    for (const [page,label] of [[parent,'desktop'],[pad,'phone']]) {
+      // Count protocol events only; never keep audio or tokens.
+      await page.evaluate(()=>{
+        window.receipts=[];
+        const send=WebSocket.prototype.send;
+        WebSocket.prototype.send=function(data){
+          const type=JSON.parse(data).type;
+          if(type.startsWith('playback_')) window.receipts.push(type);
+          return send.call(this,data);
+        };
+      });
+      const cdp=await page.context().newCDPSession(page);
+      await cdp.send('Network.enable');
+      cdp.on('Network.webSocketFrameReceived',({response})=>{
+        const frame=JSON.parse(response.payloadData);
+        if(frame.type==='audio_chunk') chunks.push(label);
+        if(frame.type==='turn_done') ended.push(label);
+      });
+    }
+    await pad.evaluate(()=>document.querySelector('#relayReceive').click());
+    await pad.waitForFunction(()=>document.querySelector('#relayStatus').textContent.includes('接力码'));
+    const code=(await pad.locator('#relayStatus').textContent()).match(/[a-f0-9]{10}/)[0];
+    await parent.evaluate(code=>{
+      document.querySelector('#relayCode').value=code;
+      document.querySelector('#relayPair').click();
+    },code);
+    await parent.waitForFunction(()=>document.querySelector('#relayStatus').textContent.includes('已配对'));
+    await parent.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='检查 Freehand 任务进度'; input.form.requestSubmit();
+    });
+    await parent.waitForFunction(()=>document.querySelector('#relayStatus').textContent.includes('已交接'));
+    await pad.waitForFunction(()=>document.body.textContent.includes('Freehand 可见 0 个会话') && window.receipts.includes('playback_ended'));
+    assert.deepEqual(ended.sort(),['desktop','phone']);
+    assert.ok(chunks.length>0 && chunks.every(label=>label==='phone'));
+    assert.deepEqual(await parent.evaluate(()=>window.receipts),[]);
+    console.log('Paired Chrome clients: independent unlock, one destination, phone-only audio and playback receipt passed');
+    // Synthetic journal B stays behind A in the list, even after B changes.
+    const sid='20261227-100000-abcdef';
+    function create(id, stamp) {
+      const folder=join(tmp,'sessions',id), journal=join(folder,'log','journal.jsonl');
+      mkdirSync(join(folder,'log'),{recursive:true});
+      writeFileSync(join(folder,'session.json'),JSON.stringify({id,cwd:'/demo',title:id,interactive:true}));
+      writeFileSync(journal,JSON.stringify({kind:'user',text:'合成任务'})+'\n');
+      utimesSync(journal,stamp,stamp);
+      return journal;
+    }
+    create('20261227-120000-bbbbbb',1700000900);
+    const journal=create(sid,1700000000);
+    await parent.evaluate(()=>document.querySelector('#fhOpen').click());
+    await parent.locator('#fhSession').selectOption(sid);
+    await parent.locator('#fhFocus').click();
+    await parent.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
+    await parent.locator('#fhClose').click();
+    utimesSync(journal,1700000200,1700000200);
+    await pad.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='刚才那个任务现在怎么样了？'; input.form.requestSubmit();
+    });
+    await pad.waitForFunction(()=>document.body.textContent.includes('自关注后有新记录'));
+    await pad.evaluate(()=>document.querySelector('#fhOpen').click());
+    await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
+    assert.equal(await pad.locator('#fhSession').inputValue(),sid);
+    await pad.locator('#fhFocus').click();
+    await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='false');
+    await pad.locator('#fhClose').click();
+    console.log('Desktop focus, phone live follow-up, correct history and clear passed');
+    await pad.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='阅读灯开着吗？'; input.form.requestSubmit();
+    });
+    await pad.waitForFunction(()=>document.body.textContent.includes('书房台灯：开启'));
+    console.log('Real loopback REST: scoped entity, directory and phone alias passed');
+    await pad.evaluate(()=>{const mode=document.querySelector('#broadcastMode');mode.value='muted';mode.dispatchEvent(new Event('change'));});
+    await pad.reload();
+    await pad.waitForFunction(()=>document.querySelector('#connText').textContent.includes('·'));
+    await send('','测试二');
+    await parent.waitForFunction(()=>document.querySelector('#broadcastResult').textContent.includes('已跳过 1'));
+    assert.equal(await parent.locator('#broadcastText').textContent(),'测试二');
+    assert.equal(await pad.locator('#broadcastText').textContent(),'');
+    await parent.evaluate(()=>document.querySelector('#advancedLockNowBtn').click());
+    assert.equal(await parent.locator('#deviceList').textContent(),'');
+    assert.equal(await parent.locator('#deviceSearch').inputValue(),'');
+    console.log('Two Chrome clients: admin send, room isolation, displayed receipt, DND after reconnect and skip count passed');
+  } finally {
+    if(browser) await browser.close();
+    if(app.exitCode===null) {app.kill(); await once(app,'exit',{signal:AbortSignal.timeout(5000)});}
+    rmSync(tmp,{recursive:true,force:true});
+  }
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

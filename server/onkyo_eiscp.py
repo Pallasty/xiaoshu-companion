@@ -94,7 +94,7 @@ class ZoneState:
     role: str
     wired: bool
     max_volume_cap: int
-    power: str = "standby"  # "on" | "standby" | "unknown"
+    power: str = "unknown"  # "on" | "standby" | "unknown"
     volume: int | None = None
     muted: bool | None = None
     source: str = ""
@@ -126,6 +126,7 @@ class OnkyoSnapshot:
     zones: list[ZoneState] = field(default_factory=list)
     checked_at: float = field(default_factory=time.time)
     note: str = ""
+    tcp_status: str = "not_checked"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -135,6 +136,7 @@ class OnkyoSnapshot:
             "model": self.model,
             "mac": self.mac,
             "tcp_responding": self.tcp_responding,
+            "tcp_status": self.tcp_status,
             "cinema_active": self.cinema_active,
             "control_enabled": self.control_enabled,
             "note": self.note,
@@ -150,7 +152,7 @@ def build_eiscp_packet(command: str, destination: str = "1") -> bytes:
     return header + payload
 
 
-def parse_eiscp_frames(raw: bytes) -> list[str]:
+def parse_eiscp_frames(raw: bytes, *, discovery: bool = False) -> list[str]:
     """Extract clean ASCII command strings (without '!1' prefix) from binary ISCP bytes."""
     frames: list[str] = []
     i = 0
@@ -163,11 +165,12 @@ def parse_eiscp_frames(raw: bytes) -> list[str]:
         end = i + hdr_sz + data_sz
         if hdr_sz < 16 or end > n:
             break
-        text = raw[i + hdr_sz : end].decode("ascii", errors="ignore").strip("\r\n\x1a\x00 ")
-        if text.startswith("!") and len(text) > 2:
-            frames.append(text[2:])
-        elif text:
-            frames.append(text)
+        payload = raw[i + hdr_sz : end]
+        valid_destination = payload.startswith(b"!1") or (discovery and payload.startswith(b"!xECN"))
+        if raw[i + 12] == 1 and valid_destination and payload.isascii():
+            text = payload[2:].decode("ascii").rstrip("\r\n\x1a\x00")
+            if text:
+                frames.append(text)
         i = end
     return frames
 
@@ -293,14 +296,14 @@ class OnkyoEiscpClient:
             snap.note = "未配置 Onkyo IP"
             return snap
 
-        # 1. Read-only UDP eISCP discovery beacon (always replies even in Network Standby).
+        # Discovery confirms identity and reachability, never power.
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.settimeout(0.8)
         try:
             udp.sendto(build_eiscp_packet("ECNQSTN", destination="x"), (self.host, self.port))
             data, _ = udp.recvfrom(1024)
-            frames = parse_eiscp_frames(data)
-            if frames:
+            frames = parse_eiscp_frames(data, discovery=True)
+            if frames and frames[0].startswith("ECN"):
                 snap.reachable = True
                 snap.model, snap.mac = parse_discovery_payload(frames[0])
         except Exception:
@@ -308,48 +311,52 @@ class OnkyoEiscpClient:
         finally:
             udp.close()
 
-        # 2. Read-only TCP QSTN query for all 3 zones (silently times out if AVR is in standby).
+        # A connected socket is not a state response. Keep complete frames even
+        # if the receiver resets the stream before the end of the read window.
+        buf = bytearray()
+        snap.tcp_status = "connect_error"
         try:
             with socket.create_connection((self.host, self.port), timeout=0.6) as tcp:
                 snap.reachable = True
+                snap.tcp_status = "io_error"
                 tcp.settimeout(0.35)
-                qcmds = (
-                    "PWRQSTN",
-                    "MVLQSTN",
-                    "AMTQSTN",
-                    "SLIQSTN",
-                    "ZPWQSTN",
-                    "ZVLQSTN",
-                    "PW3QSTN",
-                    "VL3QSTN",
-                )
-                for cmd in qcmds:
-                    tcp.sendall(build_eiscp_packet(cmd, destination="1"))
-                buf = b""
+                for cmd in ("PWR", "MVL", "AMT", "SLI", "ZPW", "ZVL", "PW3", "VL3"):
+                    tcp.sendall(build_eiscp_packet(cmd + "QSTN"))
+                snap.tcp_status = "timeout"
                 deadline = time.monotonic() + 0.55
-                while time.monotonic() < deadline:
+                while len(buf) < 65536:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    tcp.settimeout(remaining)
                     try:
                         chunk = tcp.recv(4096)
-                        if not chunk:
-                            break
-                        buf += chunk
                     except socket.timeout:
                         break
-                frames = parse_eiscp_frames(buf)
-                if frames:
-                    snap.tcp_responding = True
-                    apply_eiscp_frames_to_zones(frames, snap.zones)
-        except Exception:
-            pass
+                    if not chunk:
+                        snap.tcp_status = "closed"
+                        break
+                    buf.extend(chunk)
+        except OSError:
+            if snap.tcp_status != "connect_error":
+                snap.tcp_status = "io_error"
 
-        main_zone = snap.zones[0]
-        snap.cinema_active = main_zone.power == "on"
-        if snap.reachable and not snap.tcp_responding:
-            snap.note = "网络待机中（已发现设备，开机后自动同步主区/2区/3区实时音量与信源）"
-        elif snap.reachable:
-            snap.note = "实时在线（eISCP L0 只读模式）"
-        else:
+        frames = parse_eiscp_frames(bytes(buf))
+        if frames:
+            snap.tcp_status = "responding"
+            snap.tcp_responding = True
+            apply_eiscp_frames_to_zones(frames, snap.zones)
+        elif buf:
+            snap.tcp_status = "incomplete"
+
+        power = snap.zones[0].power
+        snap.cinema_active = power == "on"
+        if not snap.reachable:
             snap.note = "局域网暂未响应"
+        elif power == "unknown":
+            snap.note = "设备可达，主区电源未确认"
+        else:
+            snap.note = "主区开机" if power == "on" else "主区待机"
         return snap
 
     async def get_status(self, force: bool = False, l1_enabled: bool = False) -> OnkyoSnapshot:
@@ -419,7 +426,9 @@ class OnkyoEiscpClient:
         elif action in ("volume_up", "volume_down"):
             snap = await self.get_status(force=True, l1_enabled=True)
             zstate = next((z for z in snap.zones if z.zone_id == zone_id), None)
-            if zstate is None or zstate.power != "on":
+            if zstate is None or zstate.power == "unknown":
+                return OnkyoControlResult(False, action, zone_id, f"{zdef.room_name}功放电源未确认，未调音量。")
+            if zstate.power != "on":
                 return OnkyoControlResult(
                     ok=False,
                     action=action,

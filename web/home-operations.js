@@ -1,0 +1,181 @@
+// Native dialog, untrusted journal content rendered strictly as text nodes.
+window.setupHomeOperations = function setupHomeOperations(getGrant) {
+  const el = id => document.getElementById(id);
+  const dialog = el('fhDialog'), select = el('fhSession'), log = el('fhLog');
+  const status = el('fhStatus'), note = el('fhNote'), input = el('fhInput');
+  const focus = el('fhFocus');
+  let focused = null;
+  const path = '/api/parent/freehand/sessions';
+  const activity = { running: '运行中', idle: '空闲', unknown: '状态未知' };
+  let version = 0, cursor = 0, canSend = false, sending = false;
+
+  function node(tag, text) {
+    const n = document.createElement(tag);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function inline(parent, text) {
+    for (const part of text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)) {
+      if (part.startsWith('**') && part.endsWith('**')) parent.append(node('strong', part.slice(2, -2)));
+      else if (part.length > 1 && part.startsWith('`') && part.endsWith('`')) parent.append(node('code', part.slice(1, -1)));
+      else parent.append(part);
+    }
+  }
+  function message(row) {
+    const box = node('article');
+    box.className = row.role === 'user' ? 'fh-user' : 'fh-say';
+    if (row.role === 'user') {
+      box.textContent = row.text;
+      return box;
+    }
+    let code, table;
+    for (const line of row.text.split('\n')) {
+      if (line.startsWith('```')) {
+        if (code) code = null;
+        else { code = node('pre'); box.append(code); }
+        table = null;
+      } else if (code) code.append(`${line}\n`);
+      else if (/^\|.+\|\s*$/.test(line)) {
+        if (/^\|[\s:|-]+\|\s*$/.test(line)) continue;
+        const isHeader = !table;
+        if (!table) { table = node('table'); box.append(table); }
+        const tr = table.insertRow();
+        for (const part of line.trim().slice(1, -1).split('|')) {
+          const cell = node(isHeader ? 'th' : 'td'); inline(cell, part.trim()); tr.append(cell);
+        }
+      } else {
+        table = null;
+        const h = line.match(/^(#{1,6})\s+/);
+        const block = node(h ? (h[1].length === 1 ? 'h2' : 'h3') : 'div');
+        inline(block, line.slice(h?.[0].length || 0).replace(/^[-*] /, '• ') || '\u00a0');
+        box.append(block);
+      }
+    }
+    return box;
+  }
+  async function api(url, data) {
+    const token = getGrant();
+    if (!token) throw Error('请重新解锁高级配置');
+    const res = await fetch(url, {
+      cache: 'no-store', method: data ? 'POST' : 'GET',
+      headers: { 'X-Advanced-Token': token, 'Content-Type': 'application/json' },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    if (res.status === 403) { clear(); throw Error('需要管理员及对应权限'); }
+    if (!res.ok) throw Error('操作不可用，请检查服务或授权');
+    return res.json();
+  }
+  function showFocus(ready) {
+    const active = !!focused && focused === select.value;
+    focus.disabled = !ready || sending || !select.value;
+    focus.setAttribute('aria-pressed', String(active));
+    focus.textContent = active ? '已关注 · 取消' : '跨端关注 · 30 分钟';
+  }
+  focus.onclick = async () => {
+    const v = version, sid = select.value, token = getGrant();
+    if (!sid || !token || focus.disabled) return;
+    focus.disabled = true;
+    el('fhSend').disabled = true;
+    try {
+      const data = await api('/api/parent/freehand/focus', focused === sid ? {clear:sid} : {sid});
+      if (version !== v || token !== getGrant()) return;
+      focused = data.sid;
+      showFocus(true);
+      el('fhSend').disabled = !canSend || sending;
+      note.textContent = focused ? '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”' : '已取消跨端关注';
+    } catch (_) {
+      if (version === v) note.textContent = '关注状态未确认，请刷新核对。';
+    }
+  };
+  function clear() {
+    version++;
+    if (dialog.open) dialog.close();
+    select.replaceChildren(); log.replaceChildren(); input.value = '';
+    focused = null; showFocus(false);
+    note.textContent = status.textContent = '';
+    el('fhSend').disabled = true;
+  }
+  async function load(older = false) {
+    const v = ++version;
+    const sid = select.value;
+    if (!sid) return;
+    if (!older) log.replaceChildren();
+    showFocus(false);
+    status.textContent = '正在读取…';
+    el('fhMore').hidden = true;
+    el('fhSend').disabled = true;
+    try {
+      const data = await api(`${path}/${encodeURIComponent(sid)}?before=${older ? cursor : 0}`);
+      if (v !== version) return;
+      status.textContent = `${activity[data.activity]} · ${data.turns} 轮 · ${new Date(data.updated * 1000).toLocaleString()}`;
+      showFocus(true);
+      cursor = data.before;
+      el('fhMore').hidden = !cursor;
+      const height = log.scrollHeight;
+      log.prepend(...data.messages.map(message));
+      log.scrollTop = older ? log.scrollHeight - height : log.scrollHeight;
+      el('fhSend').disabled = !canSend || sending;
+    } catch (e) { if (v === version) status.textContent = e.message; }
+  }
+  async function refresh() {
+    const v = ++version, previous = select.value;
+    showFocus(false);
+    status.textContent = '正在读取…';
+    el('fhSend').disabled = true;
+    try {
+      const data = await api(path);
+      if (v !== version) return;
+      focused = data.focus || null;
+      canSend = data.can_send;
+      input.disabled = !canSend;
+      note.textContent = canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
+      select.replaceChildren(...data.sessions.map(s => new Option(`${s.project} · ${s.title} · ${s.id}`, s.id)));
+      if (data.focus_unavailable) {
+        select.selectedIndex = -1;
+        input.value = '';
+      } else if (data.sessions.some(s => s.id === previous)) select.value = previous;
+      else {
+        input.value = '';
+        if (focused) select.value = focused;
+      }
+      if (select.value) await load();
+      else { log.replaceChildren(); status.textContent = data.focus_unavailable ? '关注的会话不在列表中，请手动选择。' : '暂无已授权的会话'; }
+    } catch (e) { if (v === version) status.textContent = e.message; }
+  }
+  el('fhOpen').onclick = () => { dialog.showModal(); refresh(); };
+  el('fhClose').onclick = clear;
+  dialog.addEventListener('cancel', clear);
+  el('fhRefresh').onclick = refresh;
+  select.onchange = () => { input.value = ''; load(); };
+  el('fhMore').onclick = () => load(true);
+  el('fhSend').onclick = async () => {
+    const v = version, text = input.value.trim(), grant = getGrant();
+    if (!text || sending || !select.value || !canSend) return;
+    const url = `${path}/${encodeURIComponent(select.value)}/message`;
+    sending = true; focus.disabled = true; el('fhSend').disabled = true;
+    try {
+      const { ticket } = await api(`${url}/prepare`, { text });
+      if (v !== version || getGrant() !== grant || text !== input.value.trim()) return;
+      if (!confirm(`发送至 ${select.selectedOptions[0].textContent}？可能触发任务执行。\n\n${text}`)) return;
+      const { result } = await api(url, { text, ticket, confirm: true });
+      if (v !== version) return;
+      if (result === 'started' || result === 'queued') {
+        if (input.value.trim() === text) input.value = '';
+        note.textContent = result === 'started' ? '已启动，刷新查看进度' : '已入队，刷新查看进度';
+      } else note.textContent = result === 'rejected' ? '服务拒绝消息' : '结果未知，请先核实，不要重复发送';
+    } catch (_) { if (v === version) note.textContent = '未确认送达，请先核实，不要重复发送'; }
+    finally { sending = false; if (v === version) { showFocus(true); el('fhSend').disabled = !canSend; } }
+  };
+  el('routerReboot').onclick = async () => {
+    const url = '/api/parent/router/reboot', grant = getGrant(), result = el('routerResult');
+    el('routerReboot').disabled = true;
+    try {
+      const { ticket } = await api(`${url}/prepare`, {});
+      if (!grant || grant !== getGrant() || !confirm('重启 Internet 路由器将中断全家网络。确定立即重启吗？')) return;
+      const data = await api(url, { ticket, confirm: true });
+      result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
+    } catch (_) { result.textContent = '无法确认，请核实授权、冷却时间和网络状态'; }
+    finally { el('routerReboot').disabled = false; }
+  };
+  return clear;
+};

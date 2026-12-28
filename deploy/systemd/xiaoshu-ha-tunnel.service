@@ -1,0 +1,15 @@
+[Unit]
+Description=Xiaoshu HA loopback SSH forwarding
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%h/.xiaoshu-ha/tunnel.env
+ExecStart=/usr/bin/ssh -F /dev/null -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o IdentityAgent=none -o ForwardAgent=no -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:18123:127.0.0.1:18123 ${HA_SSH_TARGET}
+Restart=always
+RestartSec=12
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target
