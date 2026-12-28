@@ -583,6 +583,17 @@
               </div>
               <div class="meta-line" id="routerResult" role="status"></div>
             </div>
+            <div class="advanced-section" id="relayPanel">
+              <strong>跨端接力 · 一次状态答复</strong>
+              <p class="meta-line">两端以同一成员分别解锁。先在个人手机上生成接力码，再在原端输入。仅接续 Freehand 进度或家庭状态未下发的语音，请保持页面在前台。</p>
+              <div class="drawer-row">
+                <button class="mini-btn" type="button" id="relayReceive">本机接收</button>
+                <input aria-label="接收端接力码" type="text" id="relayCode" autocomplete="off" maxlength="10" size="10" placeholder="10 位接力码" />
+                <button class="mini-btn" type="button" id="relayPair">转到该设备</button>
+                <button class="mini-btn" type="button" id="relayCancel">取消接力</button>
+              </div>
+              <div class="meta-line" id="relayStatus" role="status"></div>
+            </div>
             <div class="advanced-section" id="broadcastPanel">
               <strong>家庭广播</strong>
               <label>房间标识（留空发全屋）<input id="broadcastRoom" maxlength="40" placeholder="例如 living_room" /></label>
@@ -1046,6 +1057,7 @@
     <strong>家庭广播</strong><button class="mini-btn" type="button" id="broadcastDismiss">关闭</button>
     <div id="broadcastText" role="status"></div>
   </aside>
+  <script src="/static/status-relay.js"></script>
   <script src="/static/broadcast.js"></script>
   <script src="/static/home-operations.js"></script>
   <script src="/static/app.js"></script>

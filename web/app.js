@@ -148,6 +148,7 @@
 
   const advancedModalMsg = document.getElementById("advancedModalMsg");
   let advancedUnlockToken = "";
+  let relay;
   let experienceStudio = null;
   let personalKey = "";
   let personalTimer;
@@ -2852,6 +2853,7 @@
     skillCatalog.textContent = "";
     skillResources.textContent = "";
     if (historyList) historyList.replaceChildren();
+    relay?.cancel();
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
     if (advancedUnlockTimer) {
@@ -3475,6 +3477,10 @@
   const satelliteBodyId = loadSatelliteBodyId(satelliteKind);
   const satelliteRoom = loadSatelliteRoom(satelliteKind);
 
+  relay = window.setupStatusRelay?.({
+    token: () => advancedUnlockToken, send: sendJson, unlock: unlockPlaybackAudio,
+    busy: () => recording || startingRecording || enrollVoiceprintBtn?.disabled || isPlaybackActive(),
+  });
   broadcasts = window.setupBroadcast?.({
     getToken: () => advancedUnlockToken,
     send: sendJson,
@@ -3524,6 +3530,9 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
+        case "status_relay":
+          relay?.receive(msg);
+          break;
         case "household_broadcast":
           broadcasts?.receive(msg);
           break;
@@ -3823,6 +3832,10 @@
           break;
         }
         case "assistant_text": {
+          if (msg.decision === "status_relay") {
+            relay?.reset();
+            beginNewUserTurn("跨端接力 · 状态摘要");
+          }
           activeTurnId = Math.max(activeTurnId, msg.turn_id || 0);
           clearReplyFallbackTimer();
           currentReply = {

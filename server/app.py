@@ -29,7 +29,7 @@ from .ab_bridge import (
     allowed_scopes_for,
     is_valid_family_scope,
 )
-from . import xacr
+from . import status_relay, xacr
 from .asr import LocalAsrEngine, correct_household_terms
 from .avatars import AVATARS_BY_ID, AVATAR_CATALOG
 from .cloud_agent import (
@@ -297,6 +297,7 @@ class SessionRecord:
     satellite_dnd: bool = False
     satellite_idle_screensaver: bool = False
     satellite: SatelliteRecord | None = field(default=None, repr=False, compare=False)
+    relay: status_relay.Relay | None = field(default=None, repr=False, compare=False)
     playback_receipts: bool = False
     playback: TurnPlayback | None = field(default=None, repr=False, compare=False)
     turn: TurnScope = field(init=False, repr=False, compare=False)
@@ -758,7 +759,7 @@ async def serve_index(request: Request):
     exp_js_v = _asset_version("experience-ui.js")
     html = html.replace('href="/static/experience-ui.css"', f'href="/static/experience-ui.css?v={exp_css_v}"')
     html = html.replace('src="/static/experience-ui.js"', f'src="/static/experience-ui.js?v={exp_js_v}"')
-    for asset in ("home-operations.js", "home-operations.css", "broadcast.js"):
+    for asset in ("home-operations.js", "home-operations.css", "broadcast.js", "status-relay.js"):
         html = html.replace(f'"/static/{asset}"', f'"/static/{asset}?v={_asset_version(asset)}"')
     role_js_v = _asset_version("role-workflows.js")
     html = html.replace('src="/static/role-workflows.js"', f'src="/static/role-workflows.js?v={role_js_v}"')
@@ -2699,7 +2700,8 @@ def _admit_turn_playback(
     if playback is None or playback.turn is not turn:
         if playback is not None:
             playback.abort()
-        private = bool(not session.satellite_public_only and session.authorized())
+        private = bool(not session.satellite_public_only and (session.authorized() or (
+            session.relay and session.relay.receiver is session and session.relay.consumed)))
         playback = TurnPlayback(
             RUNTIME.speech(),
             session.satellite,
@@ -2750,6 +2752,80 @@ def _abort_turn_playback(session: SessionRecord, turn: TurnScope) -> str | None:
     return None
 
 
+def _relay_eligible(session, token):
+    return bool(session.terminal_registered and not session.satellite_public_only
+                and not session.satellite_dnd and not session.satellite_idle_screensaver
+                and RUNTIME.satellite_sockets.get(session.body_id) is session.socket
+                and _session_auto_speak(session)
+                and RUNTIME.verify_advanced_token(token) == session.member_id
+                and _resolve_admin_member(session.member_id))
+
+
+async def _relay_output(pair, turn, text, tools):
+    dst = pair.receiver
+    ws = dst.socket
+
+    def permitted():
+        return (dst.owns(turn) and _is_personal_terminal(dst) and pair.current(_relay_eligible)
+                and tools <= role_workflows.effective_tools(load_role_workflow(dst.member_role))
+                and ("parent_node_tasks" not in tools or _can_access_freehand(_resolve_admin_member(dst.member_id))))
+
+    try:
+        if not permitted():
+            return
+        await _send_json(ws, {"type": "assistant_text", "turn_id": turn.turn_id, "text": text,
+                              "decision": "status_relay", "phase": "direct", "route": "local",
+                              "emotion": "gentle", "card": None})
+        if permitted():
+            await _stream_tts_reply(ws, dst, turn.turn_id, text, "gentle", relay_guard=permitted)
+        if permitted():
+            _seal_turn_playback(dst, turn)
+    except WebSocketDisconnect:
+        pass  # Unknown delivery; never retry a send.
+    finally:
+        pair.cancel()
+        await _finish_turn_scope(ws, dst, turn)
+        if dst.turn is turn:
+            dst.state = "idle"
+            await _send_json(ws, {"type": "turn_done", "turn_id": turn.turn_id})
+
+
+async def _try_status_relay(src, turn, grant, text, tools):
+    pair = src.relay
+    if not pair or pair.sender is not src or pair.consumed:
+        return False
+    dst = pair.receiver
+    if (grant != pair.sender_token or not pair.current(_relay_eligible) or not status_relay.idle(dst)
+            or not tools <= role_workflows.effective_tools(load_role_workflow(src.member_role))):
+        pair.cancel()
+        await _send_json(src.socket, {"type": "status_relay", "status": "unavailable"})
+        return False
+    # Never overlap or replay dispatched segments. Drain only the acknowledged prefix.
+    pb = src.playback
+    if pb and pb.turn is turn:
+        pb.seal()
+        if not await pb.wait_played():
+            pair.cancel()
+            await _send_json(src.socket, {"type": "status_relay", "status": "unavailable"})
+            return True  # original playback interrupted: no speech on either device
+    if not src.owns(turn) or not pair.current(_relay_eligible) or not status_relay.idle(dst):
+        pair.cancel()
+        if src.owns(turn):
+            await _send_json(src.socket, {"type": "status_relay", "status": "unavailable"})
+        return True
+    pair.consumed = True
+    dst.advance_turn()
+    dst.active_task = asyncio.create_task(_relay_output(pair, dst.turn, text, tools))
+    await _send_json(src.socket, {"type": "status_relay", "status": "transferred"})
+    return True
+
+
+async def _speak_status(ws, session, turn, text, emotion, grant, tools):
+    if await _try_status_relay(session, turn, grant, text, tools):
+        return
+    await _stream_tts_reply(ws, session, turn.turn_id, text, emotion, relay_status=(grant, tools))
+
+
 async def _stream_tts_reply(
     ws: WebSocket,
     session: SessionRecord,
@@ -2758,6 +2834,8 @@ async def _stream_tts_reply(
     emotion: str,
     *,
     force: bool = False,
+    relay_status=None,
+    relay_guard=None,
 ) -> None:
     turn = session.turn
     if turn.turn_id != turn_id or not session.owns(turn):
@@ -2809,6 +2887,12 @@ async def _stream_tts_reply(
             if not session.owns(turn):
                 return
 
+            if relay_guard and not relay_guard():
+                return
+            if relay_status and session.relay:
+                grant, tools = relay_status
+                if await _try_status_relay(session, turn, grant, "".join(chunks[idx:]), tools):
+                    return
             if session.satellite is not None:
                 pb = _admit_turn_playback(ws, session, turn)
                 if pb is None or pb.state.value != "dispatched":
@@ -2844,6 +2928,8 @@ async def _stream_tts_reply(
                 "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
                 "elapsed_ms": tts_ms,
             }
+            if relay_guard and not relay_guard():
+                return
             if not _prepare_turn_audio(ws, session, turn, audio_payload):
                 return
 
@@ -3191,6 +3277,8 @@ def _is_personal_terminal(session: SessionRecord) -> bool:
 def _clear_personal(session: SessionRecord, reason: str = "") -> None:
     if reason:
         _record_lock_event(session, reason)
+    if session.relay:
+        session.relay.cancel()
     session.clear_draft()
     session.public_lesson = ""
     session.set_observation(None)
@@ -3707,7 +3795,10 @@ async def _handle_turn(
                               "请在高级配置的 Freehand 窗口查看任务进展或确认发送消息。")
             await send({"type": "assistant_text", "text": reply_text, "route": "local", "phase": "direct",
                         "decision": "freehand_sessions", "emotion": "gentle", "card": None, "turn_id": turn_id})
-            await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle")
+            if rows is not None and allowed():
+                await _speak_status(ws, session, turn, reply_text, "gentle", grant, {"parent_node_tasks"})
+            else:
+                await _stream_tts_reply(ws, session, turn_id, reply_text, "gentle")
             if session.owns(turn):
                 session.state = "idle"
                 await send({"type": "turn_done", "turn_id": turn_id})
@@ -4447,7 +4538,11 @@ async def _handle_turn(
                     "turn_id": turn_id,
                 },
             )
-            await _stream_tts_reply(ws, session, turn_id, reply_text, fast_decision.emotion)
+            if checks and not identity_restricted and set(checks) <= current:
+                await _speak_status(ws, session, turn, reply_text, fast_decision.emotion,
+                                    admin_token or session.admin_header, set(checks))
+            else:
+                await _stream_tts_reply(ws, session, turn_id, reply_text, fast_decision.emotion)
             if not session.owns(turn):
                 return
             if resource and resource.kind != "guide" and direct and direct.source != "resource_unavailable":
@@ -5249,6 +5344,17 @@ async def companion_ws(ws: WebSocket):
                 session.public_lesson = ""
             if mtype in {"stop", "set_member", "text_turn", "hello", "portrait"}:
                 session.set_observation(None)
+            if mtype == "status_relay":
+                if msg.get("action") == "receive" and (not _is_personal_terminal(session)
+                                                       or ws.state.broadcast_muted):
+                    await _send_json(ws, {"type": "status_relay", "status": "unavailable"})
+                    continue
+                response = status_relay.configure(RUNTIME.sessions.values(), session, msg, _relay_eligible)
+                await _send_json(ws, response)
+                continue
+            if session.relay and (mtype in {"hello", "set_member", "stop", "replay_tts", "identity"}
+                                  or (mtype in {"text_turn", "audio_turn", "interrupt"} and session.relay.receiver is session)):
+                session.relay.cancel()
             if mtype == "identity":
                 await _handle_identity(ws, session, msg)
                 continue
@@ -5330,6 +5436,8 @@ async def companion_ws(ws: WebSocket):
             if mtype == "broadcast_preferences":
                 if type(msg.get("muted")) is bool:
                     ws.state.broadcast_muted = msg["muted"]
+                    if msg["muted"] and session.relay and session.relay.receiver is session:
+                        session.relay.cancel()
                 continue
             if mtype == "broadcast_receipt":
                 if RUNTIME.satellite_sockets.get(session.body_id) is ws:

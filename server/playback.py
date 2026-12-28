@@ -27,6 +27,7 @@ class TurnPlayback:
         self._timer: asyncio.TimerHandle | None = None
         self._pending: set[str] = set()
         self._sealed = False
+        self._finished = asyncio.Event()
         self.state = Playback.CANCELLED
         if self._ticket is None:
             return
@@ -100,7 +101,13 @@ class TurnPlayback:
             self.state = Playback.UNKNOWN
             self._release()
 
+    async def wait_played(self) -> bool:
+        if self.state == Playback.DISPATCHED:
+            await self._finished.wait()  # bounded by the existing playback deadline
+        return self.state == Playback.PLAYED
+
     def _release(self) -> None:
+        self._finished.set()
         self._pending.clear()
         if self._timer:
             self._timer.cancel()
