@@ -182,7 +182,31 @@ def _presence(node: str, *, now: int) -> str:
     return f'AB 心跳有效（{age} 秒前）'
 
 
-async def _observe(profile, runtime, node=None):
+def _windows_snapshot(host: str, node: str, *, now: int) -> tuple[str, str] | None:
+    """Only the trusted local collector writes this file, never the web client."""
+    path = os.getenv('XIAOSHU_WINDOWS_SNAPSHOT')
+    if not path:
+        return None
+    try:
+        data = json.loads(_private(Path(path)), object_pairs_hook=_unique_object)
+        if (not host or not node or not isinstance(data, dict)
+                or set(data) != {'host', 'node', 'sampled_at', 'state', 'ab_process'}
+                or not isinstance(data['host'], str) or data['host'].lower() != host.lower()
+                or data['node'] != node or type(data['sampled_at']) is not int
+                or not 0 < data['sampled_at'] <= now):
+            return '系统状态未知', '系统快照未通过校验'
+        age = now - data['sampled_at']
+        if age > 60:
+            return '系统状态未知', '系统快照已过期'
+        if data['state'] != 'verified' or type(data['ab_process']) is not bool:
+            return '系统状态未知', '本次系统核验未成功'
+        process = '检测到 AB 进程' if data['ab_process'] else '未检测到 AB 进程'
+        return f'Windows 身份已核实（{age} 秒前）', process
+    except (OSError, ValueError, RecursionError):
+        return '系统状态未知', '系统快照不可用'
+
+
+async def _observe(profile, runtime, node=None, host=''):
     if profile == 'local':
         resources, ab, model = await asyncio.gather(
             _bounded(asyncio.to_thread(_resources)), _bounded(runtime.ab.get_status()),
@@ -195,8 +219,15 @@ async def _observe(profile, runtime, node=None):
         return '回环代理健康检查', '主机状态未知', [status or '隧道或代理未确认', 'HA 服务未单独核验']
     if profile == 'windows':
         if node:
-            signal = await _bounded(asyncio.to_thread(_presence, node, now=int(time.time())))
-            return 'AB 节点记录', '系统状态未知', [signal or 'AB 心跳未确认']
+            now = int(time.time())
+            signal, observation = await asyncio.gather(
+                _bounded(asyncio.to_thread(_presence, node, now=now)),
+                _bounded(asyncio.to_thread(_windows_snapshot, host, node, now=now)))
+            details = [signal or 'AB 心跳未确认']
+            if not observation:
+                return 'AB 节点记录', '系统状态未知', details
+            status, detail = observation
+            return 'AB 会话记录 / 系统核验', status, [*details, detail]
         return '家庭登记', '状态未知', ['未接入受信心跳']
     return '家庭预登记', '已登记 · 待配对', ['未接入，不探测']
 
@@ -215,7 +246,7 @@ async def snapshot(runtime, *, allow_presence=False):
         if host:
             name += ' · ' + host
         binding = node if allow_presence else None
-        source, status, details = await _observe(profile, runtime, binding)
+        source, status, details = await _observe(profile, runtime, binding, host)
         live = profile in ('local', 'automation') or bool(binding)
         return dict(key='node:' + profile, kind='satellite' if profile == 'iphone6s' else 'node',
                     name=name, aliases=aliases, addresses=addresses, management_ip=management,

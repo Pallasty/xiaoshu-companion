@@ -26,10 +26,28 @@
 
 除目录权限外，还须具有 `allow_node_tasks` 和 `parent_node_tasks` 权限才读取心跳。只查询最新的 Unix 秒时间戳，0 至 60 秒为有效，超过 60 秒为过期，未来时间为异常。该时间只代表一次 AB 记录，不是主机身份认证、开机证明或任务进度；目录中的检查时间是本次读取时间。若没有匹配记录，检查节点是否向同一库上报以及标识是否一致，不要绑定其他节点的会话。
 
+## Windows 身份快照（可选，操作员单次采集）
+
+仅在已授权、已配对的 Linux 采集端使用。私有档案中的 `windows.host` 必须同时是已配置的 SSH 别名和预期 Windows 计算机名（忽略大小写），`ab_node` 必须显式指定。先独立核对并固定 SSH 主机密钥，配置非交互只读权限；不能为通过核验而接受未知密钥。脚本不根据登记地址轮询，也不访问管理口。
+
+从仓库根目录使用应用 Python 环境执行，示例路径需换成实际私有路径：
+
+```sh
+export XIAOSHU_NODE_REGISTRY="$HOME/.xiaoshu-ha/nodes.json"
+export XIAOSHU_WINDOWS_SNAPSHOT="$HOME/.xiaoshu-ha/windows-snapshot.json"
+python -m scripts.windows_snapshot
+```
+
+采集端与服务应以同一用户使用相同的两个绝对路径；目录归该用户且权限 0700，档案与快照 0600，不使用符号链接。快照文件名固定，保留同目录的 `windows-snapshot.lock`。信任边界是本机账户和受信 SSH 配置，不允许 Web 客户端上传快照。服务未设置快照变量时沿用原行为。家长目录只在具备心跳读取权限时读取快照，刷新不会发起 SSH。
+
+采集取得互斥锁后，连接前先原子写入未确认记录；仅接受 Windows 平台、匹配主机名和布尔进程结果。退出码 0 为核验成功，1 为本次未确认（含超时），2 为配置、锁或输出不可用（可能未更新文件）。自采集开始 0–60 秒内有效，刷新时超过 60 秒、未来时间、绑定错配、失败或文件异常均不显示已核实。超时不能判为关机。
+
+验收时分别检查主机身份、同名 AB 进程是否可见、AB 会话自然上报的节点标签与数据库，以及过期后的目录降级。快照中的 `node` 来自档案，只用于防止串用，并非远端返回的真实标签。进程存在不证明会话心跳、系统健康、管理口状态或任务归属；不要为验收写入模拟心跳。
+
 ## 证据范围
 
 - `local` 是运行小舒的主机。读取 Linux CPU 短时占用、可用内存、应用所在盘、运行时间及支持 DRM 计数器的显卡；缺项不补零。AB 和当前模型复用现有健康检查，可达不等于任务成功。
 - `automation` 对应本机既有的 [HA 只读隧道](HA_PROXY.md)。仅向固定回环代理请求鉴权 `/healthz`，不使用登记地址、环境代理或重定向。映射数不是在线设备数，不能推断整机或 HA 服务状态。时间指本次检查时间，不是最近在线时间。
-- `windows` 没有受信心跳前为未知，`laptop` 和 `iphone6s` 为预登记。不会自动绑定在线浏览器，不扫描、唤醒或执行任务。普通语音和公共设备接口不包含这些档案。
+- `windows` 无有效系统快照时系统状态未知，`laptop` 和 `iphone6s` 为预登记。不会自动绑定在线浏览器，不扫描、唤醒或执行任务。普通语音和公共设备接口不包含这些档案。
 
-验证：`bash scripts/verify_memory.sh tests/test_workstation_status.py tests/test_node_directory.py tests/test_device_directory.py`，以及配置好 Playwright 后执行 `node tests/test_broadcast_loopback.cjs`。线上仅检查版本、匿名拒绝、回环健康和私有档案投影；家长正向交互使用隔离测试家庭或由家长在已解锁终端验收。
+验证：`bash scripts/verify_memory.sh tests/test_windows_snapshot.py tests/test_workstation_status.py tests/test_node_directory.py tests/test_device_directory.py`，以及配置好 Playwright 后执行 `node tests/test_broadcast_loopback.cjs`。线上仅检查版本、匿名拒绝、回环健康和私有档案投影；家长正向交互使用隔离测试家庭或由家长在已解锁终端验收。
