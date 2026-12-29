@@ -1,0 +1,377 @@
+//! Stable cell slots, same-tick DAG and recurrent edges. Each example starts at rest.
+use std::collections::VecDeque;
+
+pub type Node = usize;
+const CAP: usize = 64;
+const EDGES: usize = 256;
+const TICKS: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Input,
+    Now(Node),
+    Previous(Node),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Example {
+    pub bits: u8,
+    pub ticks: usize,
+    pub label: bool,
+}
+impl Example {
+    fn target(self) -> f64 {
+        if self.label {
+            1.
+        } else {
+            -1.
+        }
+    }
+    fn input(self, t: usize) -> f64 {
+        if self.bits & (1 << (self.ticks - t)) == 0 {
+            -1.
+        } else {
+            1.
+        }
+    }
+    fn valid(self) -> bool {
+        (1..=TICKS).contains(&self.ticks) && (self.bits as usize) < (1 << self.ticks)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Weight {
+    value: f64,
+    m: f64,
+    v: f64,
+    age: u32,
+    grad: f64,
+}
+impl Weight {
+    fn new(value: f64) -> Self {
+        Self {
+            value,
+            ..Self::default()
+        }
+    }
+    fn step(&mut self, n: f64) {
+        let g = self.grad / n;
+        self.grad = 0.;
+        self.age += 1;
+        self.m = 0.9 * self.m + 0.1 * g;
+        self.v = 0.999 * self.v + 0.001 * g * g;
+        let t = self.age as i32;
+        self.value -= 0.03 * (self.m / (1. - 0.9_f64.powi(t)))
+            / ((self.v / (1. - 0.999_f64.powi(t))).sqrt() + 1e-8);
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Cell {
+    live: bool,
+    frozen: bool,
+    bias: Weight,
+    links: Vec<(Source, Weight)>,
+}
+
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Graph {
+    cells: Vec<Cell>,
+    order: Vec<Node>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Capacity,
+    InvalidNode,
+    InvalidData,
+    Frozen,
+    Duplicate,
+    Cycle,
+    Stale,
+    Invariant,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+type Trace = [[f64; CAP]; TICKS + 1];
+fn signal(s: Source, trace: &Trace, t: usize, row: Example) -> f64 {
+    match s {
+        Source::Input => row.input(t),
+        Source::Now(i) => trace[t][i],
+        Source::Previous(i) => trace[t - 1][i],
+    }
+}
+impl Graph {
+    pub fn size(&self) -> (usize, usize) {
+        (
+            self.order.len(),
+            self.cells.iter().map(|c| c.links.len()).sum(),
+        )
+    }
+    fn check(&self, id: Node) -> Result<()> {
+        if self.cells.get(id).is_some_and(|c| c.live) {
+            Ok(())
+        } else {
+            Err(Error::InvalidNode)
+        }
+    }
+    pub fn add(&mut self, bias: f64) -> Result<Node> {
+        if !bias.is_finite() {
+            return Err(Error::InvalidData);
+        }
+        let id = self.cells.len();
+        if id >= CAP {
+            return Err(Error::Capacity);
+        }
+        self.cells.push(Cell {
+            bias: Weight::new(bias),
+            live: true,
+            frozen: false,
+            links: Vec::new(),
+        });
+        self.order.push(id);
+        Ok(id)
+    }
+    pub fn freeze(&mut self) {
+        for c in &mut self.cells {
+            c.frozen = true;
+        }
+    }
+    pub fn connect(&mut self, dst: Node, source: Source, value: f64) -> Result<()> {
+        self.check(dst)?;
+        if let Source::Now(i) | Source::Previous(i) = source {
+            self.check(i)?;
+        }
+        if self.cells[dst].frozen {
+            return Err(Error::Frozen);
+        }
+        if !value.is_finite() {
+            return Err(Error::InvalidData);
+        }
+        if self.size().1 >= EDGES {
+            return Err(Error::Capacity);
+        }
+        if self.cells[dst].links.iter().any(|(s, _)| *s == source) {
+            return Err(Error::Duplicate);
+        }
+        self.cells[dst].links.push((source, Weight::new(value)));
+        if matches!(source, Source::Now(_)) && !self.reorder() {
+            self.cells[dst].links.pop();
+            return Err(Error::Cycle);
+        }
+        Ok(())
+    }
+    fn reorder(&mut self) -> bool {
+        let mut degree = [0; CAP];
+        let mut out = vec![Vec::new(); self.cells.len()];
+        for (id, c) in self.cells.iter().enumerate() {
+            for (s, _) in &c.links {
+                if let Source::Now(i) = s {
+                    degree[id] += 1;
+                    out[*i].push(id);
+                }
+            }
+        }
+        let mut ready: VecDeque<_> = self
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.live && degree[i] == 0).then_some(i))
+            .collect();
+        let mut sorted = vec![];
+        while let Some(i) = ready.pop_front() {
+            sorted.push(i);
+            for &j in &out[i] {
+                degree[j] -= 1;
+                if degree[j] == 0 {
+                    ready.push_back(j);
+                }
+            }
+        }
+        if sorted.len() != self.order.len() {
+            return false;
+        }
+        self.order = sorted;
+        true
+    }
+    /// Disconnect one incoming edge, sweep cells unreachable from the roots, never recycle IDs.
+    pub fn prune(&mut self, dst: Node, source: Source, roots: &[Node]) -> Result<()> {
+        self.check(dst)?;
+        if self.cells[dst].frozen {
+            return Err(Error::Frozen);
+        }
+        if roots.is_empty() {
+            return Err(Error::InvalidData);
+        }
+        for &i in roots {
+            self.check(i)?;
+        }
+        let links = &mut self.cells[dst].links;
+        let index = links
+            .iter()
+            .position(|(s, _)| *s == source)
+            .ok_or(Error::InvalidNode)?;
+        links.remove(index);
+        let mut stack = roots.to_vec();
+        stack.extend(self.order.iter().copied().filter(|&i| self.cells[i].frozen));
+        let mut keep = [false; CAP];
+        while let Some(i) = stack.pop() {
+            if keep[i] {
+                continue;
+            }
+            keep[i] = true;
+            for (src, _) in &self.cells[i].links {
+                if let Source::Now(j) | Source::Previous(j) = src {
+                    stack.push(*j);
+                }
+            }
+        }
+        for &id in &self.order {
+            if !keep[id] {
+                self.cells[id].live = false;
+                self.cells[id].links.clear();
+            }
+        }
+        self.order.retain(|&id| keep[id]);
+        Ok(())
+    }
+    fn forward(&self, row: Example, trace: &mut Trace) {
+        for t in 1..=row.ticks {
+            for &id in &self.order {
+                let c = &self.cells[id];
+                let mut sum = c.bias.value;
+                for (s, w) in &c.links {
+                    sum += w.value * signal(*s, trace, t, row);
+                }
+                trace[t][id] = sum.tanh();
+            }
+        }
+    }
+    pub fn output(&self, row: Example, head: Node) -> Result<f64> {
+        self.check(head)?;
+        if !row.valid() {
+            return Err(Error::InvalidData);
+        }
+        let mut trace = [[0.; CAP]; TICKS + 1];
+        self.forward(row, &mut trace);
+        Ok(trace[row.ticks][head])
+    }
+    fn accumulate(&mut self, row: Example, head: Node, trace: &Trace, adj: &mut Trace) {
+        adj[row.ticks][head] = trace[row.ticks][head] - row.target();
+        for t in (1..=row.ticks).rev() {
+            for &i in self.order.iter().rev() {
+                let g = adj[t][i] * (1. - trace[t][i] * trace[t][i]);
+                adj[t][i] = 0.;
+                if g == 0. {
+                    continue;
+                }
+                let c = &mut self.cells[i];
+                if !c.frozen {
+                    c.bias.grad += g;
+                }
+                for (s, w) in &mut c.links {
+                    if !c.frozen {
+                        w.grad += g * signal(*s, trace, t, row);
+                    }
+                    match *s {
+                        Source::Input => (),
+                        Source::Now(j) => adj[t][j] += g * w.value,
+                        Source::Previous(j) if t > 1 => adj[t - 1][j] += g * w.value,
+                        Source::Previous(_) => (),
+                    }
+                }
+            }
+        }
+    }
+    pub fn fit(&mut self, head: Node, rows: &[Example], steps: usize) -> Result<()> {
+        self.check(head)?;
+        if self.cells[head].frozen {
+            return Err(Error::Frozen);
+        }
+        if rows.is_empty() || !rows.iter().all(|e| e.valid()) || steps > 10000 {
+            return Err(Error::InvalidData);
+        }
+        let mut trace = [[0.; CAP]; TICKS + 1];
+        let mut adj = trace;
+        for _ in 0..steps {
+            for &row in rows {
+                self.forward(row, &mut trace);
+                self.accumulate(row, head, &trace, &mut adj);
+            }
+            for &id in &self.order {
+                let c = &mut self.cells[id];
+                if !c.frozen {
+                    c.bias.step(rows.len() as f64);
+                    for (_, w) in &mut c.links {
+                        w.step(rows.len() as f64);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Exact local restart comparison, including signed zero, moments and optimizer ages.
+    pub fn identical(&self, other: &Self) -> bool {
+        let bits = |w: &Weight| {
+            [
+                w.value.to_bits(),
+                w.m.to_bits(),
+                w.v.to_bits(),
+                w.grad.to_bits(),
+            ]
+        };
+        self == other
+            && self.cells.iter().zip(&other.cells).all(|(a, b)| {
+                bits(&a.bias) == bits(&b.bias)
+                    && a.links
+                        .iter()
+                        .zip(&b.links)
+                        .all(|(x, y)| bits(&x.1) == bits(&y.1))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bptt_matches_differences() -> Result<()> {
+        let mut g = Graph::default();
+        let h = g.add(-0.13)?;
+        let a = g.add(0.19)?;
+        g.connect(a, Source::Input, 0.42)?;
+        g.connect(h, Source::Now(a), -0.8)?;
+        g.connect(a, Source::Previous(h), 0.3)?;
+        g.connect(a, Source::Previous(a), -0.2)?;
+        let row = Example {
+            bits: 11,
+            ticks: 5,
+            label: true,
+        };
+        let mut trace = [[0.; CAP]; TICKS + 1];
+        let mut adj = trace;
+        g.forward(row, &mut trace);
+        g.accumulate(row, h, &trace, &mut adj);
+        for (i, c) in g.cells.iter().enumerate() {
+            for j in 0..=c.links.len() {
+                let get = |m: &mut Graph, d: f64| -> f64 {
+                    let cell = &mut m.cells[i];
+                    let w = if j == 0 {
+                        &mut cell.bias
+                    } else {
+                        &mut cell.links[j - 1].1
+                    };
+                    w.value += d;
+                    w.grad
+                };
+                let mut p = g.clone();
+                let mut n = g.clone();
+                let analytic = get(&mut p, 1e-6);
+                get(&mut n, -1e-6);
+                let derivative =
+                    ((p.output(row, h)? - 1.).powi(2) - (n.output(row, h)? - 1.).powi(2)) / 4e-6;
+                assert!((derivative - analytic).abs() < 1e-8);
+            }
+        }
+        Ok(())
+    }
+}
