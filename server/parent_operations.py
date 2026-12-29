@@ -48,22 +48,29 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             raise HTTPException(403, 'parent_grant_required')
         return grant
 
-    def send_enabled(grant: str) -> bool:
+    def send_enabled(grant: str, *, rehearsal=False) -> bool:
         member = resolve_admin(runtime.verify_advanced_token(grant))
-        return bool(member and runtime.freehand_sessions.can_send() and member_policy(
+        fh = runtime.freehand_sessions
+        enabled = getattr(fh, 'rehearsal', False) if rehearsal else fh.can_send()
+        return bool(member and enabled and member_policy(
             member.member_id, member.display_name, member.role)['desktop_agent_enabled'])
 
     @router.get('/freehand/sessions')
     async def sessions(request: Request):
         authorize(request, node=True)
         fh = runtime.freehand_sessions
-        rows = await asyncio.to_thread(fh.sessions)
+        try:
+            rows = await asyncio.to_thread(fh.sessions)
+        except (OSError, ValueError):
+            authorize(request, node=True)
+            raise HTTPException(503, 'sessions_unavailable') from None
         grant = authorize(request, node=True)
         member = runtime.verify_advanced_token(grant)
         focus = fh.focus.get(member)
         # The current allowlist and list window take precedence over a saved reference.
         visible = next((row['id'] for row in rows if focus and row['id'] == focus.sid), None)
         return {'sessions': rows, 'can_send': send_enabled(grant), 'focus': visible,
+                'can_rehearse': send_enabled(grant, rehearsal=True),
                 'focus_unavailable': bool(focus and not visible)}
 
     @router.post('/freehand/focus')
@@ -127,6 +134,52 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         except (httpx.HTTPError, ValueError, OSError):
             result = 'unknown'
         return {'result': result}
+
+    def rehearsal_action(request, sid, data):
+        grant = authorize(request, node=True)
+        if not send_enabled(grant, rehearsal=True):
+            raise HTTPException(403, 'rehearsal_disabled')
+        text = data.get('text')
+        if (not isinstance(text, str) or not 1 <= len(text) <= 2000 or text.strip() != text
+                or text.startswith(('/', '!'))):
+            raise HTTPException(400, 'plain_message_required')
+        fh = runtime.freehand_sessions
+        ref = fh.focus.get(runtime.verify_advanced_token(grant))
+        return grant, ('freehand-rehearsal', sid, text, ref, fh.path)
+
+    @router.post('/freehand/sessions/{sid}/rehearsal/prepare')
+    async def prepare_simulation(request: Request, sid: str, data: dict = Body(...)):
+        grant, action = rehearsal_action(request, sid, data)
+        if set(data) != {'text'}:
+            raise HTTPException(400, 'unexpected_fields')
+        prepared = tickets.prepare(grant, action)
+        ticket = prepared['ticket']
+        try:
+            result = await asyncio.to_thread(runtime.freehand_sessions.simulate, 'prepare', sid, action[2], ticket)
+            if (result != 'prepared' or (grant, action) != rehearsal_action(request, sid, data)
+                    or ticket not in tickets.pending):
+                raise HTTPException(409, 'rehearsal_changed')
+        except (OSError, ValueError):
+            tickets.pending.pop(ticket, None)
+            raise HTTPException(409, 'rehearsal_unavailable') from None
+        except BaseException:
+            tickets.pending.pop(ticket, None)
+            raise
+        return prepared
+
+    @router.post('/freehand/sessions/{sid}/rehearsal')
+    async def simulate(request: Request, sid: str, data: dict = Body(...)):
+        grant, action = rehearsal_action(request, sid, data)
+        if set(data) != {'ticket', 'text', 'confirm'}:
+            raise HTTPException(400, 'unexpected_fields')
+        tickets.consume(grant, action, data)
+        try:
+            result = await asyncio.to_thread(runtime.freehand_sessions.simulate, 'simulate', sid, action[2], data['ticket'])
+        except (OSError, ValueError):
+            result = 'unknown'
+        if (grant, action) != rehearsal_action(request, sid, data):
+            raise HTTPException(409, 'rehearsal_changed')
+        return {'result': result if result in ('simulated', 'rejected') else 'unknown'}
 
     def router_action(request, rehearsal):
         grant = authorize(request)

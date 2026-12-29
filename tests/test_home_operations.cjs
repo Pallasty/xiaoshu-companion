@@ -47,6 +47,30 @@ async function main() {
       await page.evaluate(()=>window.clearOps());
       assert.equal(await page.locator('#fhLog').textContent(),'');
       assert.equal(await page.locator('#fhDialog').isVisible(),false);
+      await page.evaluate(() => {
+        const previous = window.fetch;
+        window.calls = [];
+        window.fetch = async (url, options) => {
+          if (url.endsWith('sessions')) return {ok:true, json:async()=>({sessions:[{id:'demo', project:'test', title:'模拟'}], can_send:false, can_rehearse:true})};
+          return previous(url, options);
+        };
+        window.confirmed = false;
+        document.getElementById('fhOpen').click();
+      });
+      await page.locator('#fhLog table').waitFor();
+      assert.match(await page.locator('#fhSend').textContent(), /不会投递/);
+      await page.locator('#fhInput').fill('演练测试');
+      await page.locator('#fhSend').click();
+      assert.equal(await page.evaluate(()=>window.calls.some(u=>u.endsWith('/rehearsal'))),false);
+      await page.evaluate(async () => {
+        window.confirmed = true;
+        const b = document.getElementById('fhSend');
+        await Promise.all([b.onclick(), b.onclick()]);
+      });
+      assert.match(await page.locator('#fhNote').textContent(), /未向会话发送/);
+      assert.equal(await page.evaluate(()=>window.calls.some(u=>u.includes('/message'))),false);
+      assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),1);
+      await page.evaluate(()=>{window.clearOps(); window.calls=[];});
       const report = await page.evaluate(async () => {
         const button = document.getElementById('routerRehearsal');
         button.hidden = false;

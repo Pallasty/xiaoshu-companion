@@ -7,7 +7,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   let focused = null;
   const path = '/api/parent/freehand/sessions';
   const activity = { running: '运行中', idle: '空闲', unknown: '状态未知' };
-  let version = 0, cursor = 0, canSend = false, sending = false;
+  let version = 0, cursor = 0, canSend = false, sending = false, rehearse = false;
 
   function node(tag, text) {
     const n = document.createElement(tag);
@@ -89,6 +89,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   };
   function clear() {
     el('routerResult').textContent = '';
+    canSend = rehearse = false;
     version++;
     if (dialog.open) dialog.close();
     select.replaceChildren(); log.replaceChildren(); input.value = '';
@@ -116,7 +117,13 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       log.prepend(...data.messages.map(message));
       log.scrollTop = older ? log.scrollHeight - height : log.scrollHeight;
       el('fhSend').disabled = !canSend || sending;
-    } catch (e) { if (v === version) status.textContent = e.message; }
+    } catch (e) {
+      if (v === version) {
+        log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        canSend = false; input.disabled = true; el('fhSend').disabled = true;
+        el('fhMore').hidden = true; select.replaceChildren();
+      }
+    }
   }
   async function refresh() {
     const v = ++version, previous = select.value;
@@ -127,9 +134,11 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       const data = await api(path);
       if (v !== version) return;
       focused = data.focus || null;
-      canSend = data.can_send;
+      rehearse = data.can_rehearse === true && data.can_send === false;
+      canSend = rehearse || data.can_send === true;
+      el('fhSend').textContent = rehearse ? '演练发送（不会投递）…' : '确认发送…';
       input.disabled = !canSend;
-      note.textContent = canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
+      note.textContent = rehearse ? '仅演练，不会向真实会话发送内容' : canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
       select.replaceChildren(...data.sessions.map(s => new Option(`${s.project} · ${s.title} · ${s.id}`, s.id)));
       if (data.focus_unavailable) {
         select.selectedIndex = -1;
@@ -141,7 +150,13 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       }
       if (select.value) await load();
       else { log.replaceChildren(); status.textContent = data.focus_unavailable ? '关注的会话不在列表中，请手动选择。' : '暂无已授权的会话'; }
-    } catch (e) { if (v === version) status.textContent = e.message; }
+    } catch (e) {
+      if (v === version) {
+        log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        canSend = false; input.disabled = true; el('fhSend').disabled = true;
+        el('fhMore').hidden = true; select.replaceChildren();
+      }
+    }
   }
   el('fhOpen').onclick = () => { dialog.showModal(); refresh(); };
   el('fhClose').onclick = clear;
@@ -152,14 +167,22 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   el('fhSend').onclick = async () => {
     const v = version, text = input.value.trim(), grant = getGrant();
     if (!text || sending || !select.value || !canSend) return;
-    const url = `${path}/${encodeURIComponent(select.value)}/message`;
+    const dry = rehearse, sid = select.value;
+    const url = `${path}/${encodeURIComponent(sid)}/${dry ? 'rehearsal' : 'message'}`;
     sending = true; focus.disabled = true; el('fhSend').disabled = true;
     try {
       const { ticket } = await api(`${url}/prepare`, { text });
       if (v !== version || getGrant() !== grant || text !== input.value.trim()) return;
-      if (!confirm(`发送至 ${select.selectedOptions[0].textContent}？可能触发任务执行。\n\n${text}`)) return;
+      const label = select.selectedOptions[0].textContent;
+      const prompt = dry ? `仅演练向 ${label} 发送，不会实际投递。` : `发送至 ${label}？可能触发任务执行。`;
+      if (!confirm(`${prompt}\n\n${text}`) || v !== version || getGrant() !== grant
+          || select.value !== sid || text !== input.value.trim()) return;
       const { result } = await api(url, { text, ticket, confirm: true });
       if (v !== version) return;
+      if (dry) {
+        note.textContent = result === 'simulated' ? '演练完成，未向会话发送消息' : '演练未确认，不会自动重试';
+        return;
+      }
       if (result === 'started' || result === 'queued') {
         if (input.value.trim() === text) input.value = '';
         note.textContent = result === 'started' ? '已启动，刷新查看进度' : '已入队，刷新查看进度';

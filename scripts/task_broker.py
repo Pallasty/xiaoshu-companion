@@ -1,0 +1,147 @@
+"""Bounded foreground task view. No real send operation and no daemon credentials."""
+import argparse
+from contextlib import closing
+import hashlib
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import sqlite3
+import stat
+import time
+
+from server.freehand_sessions import FreehandSessions, _SID
+from server.router_executor import private_folder, same_user
+from server.task_broker import encode, receive
+
+
+def clock():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+class Broker:
+    def __init__(self, root: Path, projects: set[str]):
+        private_folder(root)
+        if not 1 <= len(projects) <= 16 or any(not Path(p).is_absolute() or '..' in Path(p).parts
+                or not Path(p).name or str(Path(p)) != p for p in projects):
+            raise ValueError('absolute project roots required')
+        if len({Path(p).name for p in projects}) != len(projects):
+            raise ValueError('ambiguous project name')
+        self.projects = tuple(sorted(projects))
+        self.db = root / 'tasks.db'
+        self.sessions = FreehandSessions(root, set(projects), allow_send=False)
+        self.pending = {}
+        self.used = set()
+
+    def tasks(self, limit):
+        if type(limit) is not int or not 1 <= limit <= 30 or not stat.S_ISREG(self.db.lstat().st_mode):
+            raise ValueError
+        slots = ','.join('?' for _ in self.projects)
+        now = int(time.time())
+        with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True, timeout=.4)) as db:
+            db.execute('PRAGMA trusted_schema=OFF')
+            db.execute('BEGIN')
+            if db.execute("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('sessions','agent_presence')").fetchone() != (2,):
+                raise ValueError('invalid source')
+            # The plans table has no authoritative project binding. Do not infer one.
+            rows = db.execute(f'''SELECT cwd, started_at, ended_at FROM sessions
+                WHERE cwd COLLATE BINARY IN ({slots}) AND typeof(started_at)='integer'
+                ORDER BY started_at DESC LIMIT ?''', (*self.projects, limit)).fetchall()
+            presence = db.execute(f'''SELECT cwd, last_heartbeat_at FROM agent_presence
+                WHERE cwd COLLATE BINARY IN ({slots}) AND typeof(last_heartbeat_at)='integer'
+                AND last_heartbeat_at BETWEEN ? AND ? ORDER BY last_heartbeat_at DESC LIMIT ?''',
+                                  (*self.projects, now - 60, now, limit)).fetchall()
+        recent = [dict(project=Path(cwd).name, started_at=start, open=end in (None, 0, ''))
+                  for cwd, start, end in rows]
+        return dict(ok=True, scoped=True, active_sessions=[r for r in recent if r['open']],
+                    recent_sessions=recent, recent_plans=[], plans_available=False,
+                    online_presence=[dict(project=Path(cwd).name, last_heartbeat_at=ts) for cwd, ts in presence])
+
+    def handle(self, data):
+        if type(data) is not dict:
+            raise ValueError
+        op, sid = data.get('op'), data.get('sid')
+        if op == 'tasks' and set(data) == {'op', 'limit'}:
+            return self.tasks(data['limit'])
+        if op == 'sessions' and set(data) == {'op'}:
+            return self.sessions.sessions()
+        if not isinstance(sid, str) or not _SID.fullmatch(sid):
+            raise ValueError
+        if op == 'info' and set(data) == {'op', 'sid'}:
+            return self.sessions.session_info(sid)
+        if op == 'history' and set(data) == {'op', 'sid', 'before'}:
+            before = data['before']
+            if type(before) is not int or not 0 <= before <= 2**31 - 1:
+                raise ValueError
+            result = self.sessions.history(sid, before)
+            current = self.sessions.session_info(sid)
+            if any(current[key] != result[key] for key in ('id', 'project', 'updated')):
+                raise ValueError('session changed')
+            return result
+        if op not in ('prepare', 'simulate') or set(data) != {'op', 'sid', 'ref', 'text'}:
+            raise ValueError
+        text, ref = data['text'], data['ref']
+        if (not isinstance(text, str) or not 1 <= len(text) <= 2000 or text.strip() != text
+                or text.startswith(('/', '!')) or not isinstance(ref, str) or not re.fullmatch('[0-9a-f]{64}', ref)):
+            raise ValueError
+        if op == 'prepare':
+            info = self.sessions.session_info(sid)
+            identity = (sid, info['project'], hashlib.sha256(text.encode()).digest())
+            if ref in self.used or len(self.used) >= 64:
+                raise ValueError
+            self.used.add(ref)
+            self.pending[ref] = (clock() + 45, identity)
+            return 'prepared'
+        # One serial consumer. Never contact Freehand or retry a lost acknowledgement.
+        deadline, original = self.pending.pop(ref, (0, None))
+        info = self.sessions.session_info(sid)
+        identity = (sid, info['project'], hashlib.sha256(text.encode()).digest())
+        return 'simulated' if clock() < deadline and identity == original else 'rejected'
+
+
+def serve(root, projects):
+    broker = Broker(root, projects)
+    folder = root / 'view'
+    private_folder(folder)
+    if any(folder.iterdir()):
+        raise ValueError
+    path = folder / f'tasks-{secrets.token_hex(16)}.sock'
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        try:
+            path.chmod(0o600)
+            listener.listen(4)
+            deadline = clock() + 90
+            print('ready', flush=True)
+            for _ in range(128):
+                if clock() >= deadline:
+                    break
+                listener.settimeout(deadline - clock())
+                try:
+                    peer, _ = listener.accept()
+                except TimeoutError:
+                    break
+                with peer:
+                    try:
+                        if not same_user(peer):
+                            continue
+                        data = receive(peer, 16384)
+                        if clock() >= deadline:
+                            break
+                        payload = encode({'result': broker.handle(data)})
+                        if len(payload) <= 8 * 1024 * 1024:
+                            peer.sendall(payload)
+                    except (OSError, ValueError, KeyError, TypeError, RecursionError, sqlite3.Error):
+                        continue
+        finally:
+            path.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--project', action='append', required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    serve(args.root, set(args.project))

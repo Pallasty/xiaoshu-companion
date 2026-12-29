@@ -194,6 +194,12 @@ def query_node_tasks(db_path: Path | None = None, *, limit: int = 10) -> dict[st
     """Read-only snapshot of running/recent Agent-Bridge computer-node sessions, plans, and presence."""
     path = db_path or DEFAULT_AB_STATE_DB
     lim = max(1, min(30, int(limit)))
+    if 'XIAOSHU_TASK_VIEW' in os.environ:
+        from .task_broker import TaskClient, call
+        try:
+            return call(TaskClient().path, 'tasks', limit=lim)
+        except (OSError, RuntimeError, ValueError):
+            return {'ok': False, 'error': '任务代理不可用'}
     if not path.is_file():
         return {
             "ok": False,

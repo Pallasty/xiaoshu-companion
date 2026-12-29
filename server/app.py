@@ -1322,23 +1322,24 @@ async def update_member_agent_policy(member_id: str, payload: dict[str, Any] = B
 
 
 @app.get("/api/parent/node_tasks")
-async def get_parent_node_tasks(member_id: str | None = None, limit: int = 10):
-    """Read-only dashboard of Agent-Bridge computer-node sessions, online agents, and active plans."""
-    if member_id:
-        member = RUNTIME.store.get_member(member_id)
-        if member is None:
-            return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
-        if member.role != "parent":
-            return JSONResponse(
-                {"ok": False, "error": "仅家长角色可查看电脑端节点任务"},
-                status_code=403,
-            )
-        if not member.effective_agent_policy().get("allow_node_tasks"):
-            return JSONResponse(
-                {"ok": False, "error": "该家长成员已关闭电脑端任务查看权限"},
-                status_code=403,
-            )
-    snap = query_node_tasks(limit=limit)
+async def get_parent_node_tasks(request: Request, member_id: str | None = None, limit: int = 10):
+    grant = request.headers.get("X-Advanced-Token")
+
+    def authorized():
+        member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
+        if not _can_access_freehand(member) or (member_id is not None and member.member_id != member_id):
+            return None
+        return member.member_id
+
+    owner = authorized()
+    if not owner:
+        return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
+    snap = await asyncio.to_thread(query_node_tasks, limit=limit)
+    if authorized() != owner:
+        return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
+    snap.pop('db_path', None)
+    if not snap.get('ok'):
+        snap = {'ok': False, 'error': '节点任务暂不可用'}
     return JSONResponse(snap)
 
 
@@ -3880,7 +3881,11 @@ async def _handle_turn(
                         else:
                             reply_text = task_focus.describe(ref, info)
             elif allowed():
-                rows = await asyncio.to_thread(RUNTIME.freehand_sessions.sessions)
+                try:
+                    rows = await asyncio.to_thread(RUNTIME.freehand_sessions.sessions)
+                except (OSError, ValueError):
+                    if allowed():
+                        reply_text = 'Freehand 会话暂不可用，未确认运行状态。'
                 if not session.owns(turn):
                     return
             if rows is not None and allowed():
