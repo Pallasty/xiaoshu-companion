@@ -22,7 +22,7 @@
 
 `local` 和 `windows` 可各自登记一个 `management_ip`，须为独立的 RFC1918 IPv4 地址，不可与任何主机路径或其他管理口重合。仅用于家长目录显示和搜索，不是系统地址，应用不会向它发送请求或凭据。管理口可访问不表示操作系统在线。接入硬件读数前要通过可信渠道核验证书并使用专用只读账户，不把密码放进档案。
 
-仅 `windows` 可配置 `ab_node`，该值与 AB 的 `agent_presence.node` 区分大小写精确匹配，不从 IP、主机名或任务标题推断。另将 `XIAOSHU_PRESENCE_DB` 指向经确认的本机 AB 运行库绝对路径。不要改动其他功能的数据库配置。未配置或源异常时不创建或回退到旧库。
+仅 `windows` 可配置 `ab_node`，该值与 AB 的 `agent_presence.node` 区分大小写精确匹配，不从 IP、主机名或任务标题推断。仅旧版非配对模式可将 `XIAOSHU_PRESENCE_DB` 指向经确认的本机 AB 运行库绝对路径。不要改动其他功能的数据库配置。未配置或源异常时不创建或回退到旧库。
 
 除目录权限外，还须具有 `allow_node_tasks` 和 `parent_node_tasks` 权限才读取心跳。只查询最新的 Unix 秒时间戳，0 至 60 秒为有效，超过 60 秒为过期，未来时间为异常。该时间只代表一次 AB 记录，不是主机身份认证、开机证明或任务进度；目录中的检查时间是本次读取时间。若没有匹配记录，检查节点是否向同一库上报以及标识是否一致，不要绑定其他节点的会话。
 
@@ -90,3 +90,12 @@ python -m scripts.windows_snapshot
 - 先以隔离家庭完成 `bash scripts/verify_memory.sh tests/test_windows_boundary.py tests/test_windows_node.py tests/test_home_operations.py`，并令 `XIAOSHU_TEST_W3=1` 执行 Chromium 回环测试。真实采集、生产配对、定时运行与 Web 切换均需另行授权。回退时先停止受管采集、撤销相应配对，按原发布方案恢复上一版本及其环境，禁止将未隔离的旧服务与新配对配置混用。
 
 若路由器暂没有受信专用授权，可在隔离候选使用[单向路由器状态](HOME_OPERATIONS.md)，与代理模式互斥。没有专用身份及可验证的确认式控制路径前，不能将此只读候选当作保留全部生产能力的替代版本。候选验收只开放网络命名空间内部回环；空白测试家庭与真实回执分开，禁止复制生产家庭数据库、密钥、浏览器授权或操作员 SSH 环境。
+
+
+## W4 隔离候选：AB 心跳只读投影
+
+配对模式不允许配置 `XIAOSHU_PRESENCE_DB`。需要 AB 心跳时，显式提供 `XIAOSHU_PRESENCE_VIEW` 指向只读目录，仅含 `presence.json`；未提供时仍可展示有效的 Windows 节点采样，不凭资源推断会话。目录和文件须为本用户所有，分别 0700/0600。完整源库、WAL、发布锁与临时文件均不可挂入 Web。挂载整个目录而不是旧文件 inode。不要用 `AGENT_BRIDGE_DB` 或其他别名绕过隔离；家长任务页面的会话和计划需要另行最小授权。
+
+只有获得一次读取授权且映射已复核后，才由 Web 外部操作员用应用虚拟环境前台执行 `python -B -m scripts.presence_view "$private_root" "$registry" "$source_db"`。预先创建独立的 0700 私有根和空的 0700 `view/` 子目录，三个参数均为绝对路径。该工具不创建数据库，不写 `agent_presence`，不设置调度。读取前先发布空投影，以 `mode=ro` 仅查询 `windows.ab_node` 精确匹配的最大心跳时间，不读取对话、会话标识或计划。发布文件只含节点标识、心跳和时效校验元数据，故障不回退至原始库。时间以源时间为准，发布不能刷新过期心跳；同启动周期内按墙钟与 BOOTTIME 双重限制，超过 60 秒即不可继续报告有效。无绑定时不运行发布器，也不伪造心跳。
+
+见[上线准入记录](RELEASE_ADMISSION.md)。

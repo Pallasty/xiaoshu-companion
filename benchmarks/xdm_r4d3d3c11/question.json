@@ -1,0 +1,75 @@
+{
+  "protocol": "c3976cff09b11fe45e5140d8a2131fb22e33d094d68e0b45ee90a2c2cc72fb6e",
+  "scores": {
+    "11": {
+      "determined": 360,
+      "gained": 192,
+      "lost": 208,
+      "queries": 225,
+      "released": 360,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 545
+    },
+    "13": {
+      "determined": 360,
+      "gained": 183,
+      "lost": 197,
+      "queries": 225,
+      "released": 360,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 543
+    },
+    "14": {
+      "determined": 360,
+      "gained": 182,
+      "lost": 192,
+      "queries": 225,
+      "released": 360,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 539
+    },
+    "7": {
+      "determined": 360,
+      "gained": 128,
+      "lost": 69,
+      "queries": 225,
+      "released": 329,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 470
+    },
+    "active": {
+      "determined": 324,
+      "gained": 194,
+      "lost": 144,
+      "queries": 225,
+      "released": 293,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 479
+    },
+    "reverse": {
+      "determined": 324,
+      "gained": 234,
+      "lost": 225,
+      "queries": 225,
+      "released": 324,
+      "released_wrong": 0,
+      "ties": 189,
+      "wrong": 520
+    }
+  },
+  "uniform_expectation": {
+    "determined": 360.0,
+    "gained": 171.25,
+    "lost": 166.5,
+    "queries": 225.0,
+    "released": 352.25,
+    "released_wrong": 0.0,
+    "ties": 189.0,
+    "wrong": 524.25
+  }
+}

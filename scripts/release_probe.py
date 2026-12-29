@@ -46,14 +46,17 @@ def configure(phase):
     os.environ.update(XIAOSHU_HOUSEHOLD_DB='/state/household.db', XIAOSHU_SKIP_WARMUP='1',
                       XIAOSHU_RUNTIME_DIR='/tmp/runtime', XIAOSHU_AB_CLI_BIN='/bin-agent',
                       XIAOSHU_AB_DB='/state/migrated.db' if migrated else '/state/family.db',
-                      XIAOSHU_PRESENCE_DB='/run/profiles/presence.db',
                       XIAOSHU_NODE_REGISTRY='/run/profiles/nodes.json',
                       XIAOSHU_MEDIA_REGISTRY='/run/profiles/media.json', XIAOSHU_ONKYO_HOST='',
                       FREEHAND_HOME='/run/freehand', XIAOSHU_FREEHAND_PROJECTS='/demo', OPENBLAS_NUM_THREADS='1')
     if phase in ('upgrade', 'degraded', 'invalid'):
-        os.environ.update(XIAOSHU_WINDOWS_BINDING='1' * 32, XIAOSHU_WINDOWS_PRIVATE_ROOT='/hidden',
+        assert not Path('/run/legacy.db').exists() and not Path('/run/profiles/presence.db').exists()
+        assert {p.name for p in Path('/run/presence').iterdir()} == {'presence.json'}
+        os.environ.update(XIAOSHU_PRESENCE_VIEW='/run/presence', XIAOSHU_WINDOWS_BINDING='1' * 32, XIAOSHU_WINDOWS_PRIVATE_ROOT='/hidden',
                           XIAOSHU_WINDOWS_NODE='/run/windows/windows-node.json',
                           XIAOSHU_ROUTER_RECEIPT='/run/router/router-status.json')
+    else:
+        os.environ['XIAOSHU_PRESENCE_DB'] = '/run/legacy.db'
     if phase == 'upgrade':
         from scripts.migrate_family_memory import migrate, rows
         old, new = Path('/state/family.db'), Path('/state/migrated.db')
@@ -149,7 +152,7 @@ def check_web(api, phase, calls):
             assert get('/api/home/devices')['adapters']['internet_router']['uptime_s'] == 123
         if phase == 'degraded':
             assert windows['status'] == '系统状态未知' and '节点配对已撤销' in metrics
-            assert 'CPU' not in metrics and '心跳源未配置或不可用' in metrics
+            assert 'CPU' not in metrics and '心跳源不可用' in metrics
             assert get('/api/home/devices')['adapters']['internet_router']['reachable'] is None
             assert not any(r['source'] == 'HA REST · 只读' for r in entries)
         else:

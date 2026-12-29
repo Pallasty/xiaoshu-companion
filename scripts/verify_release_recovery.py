@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import time
 
+from server import presence_view
 from .verify_router_boundary import sandbox
 
 BASE = '68600ebe5e3d94513ccb59699a9367cc500be649'
@@ -68,9 +69,10 @@ def fixtures(root):
     stamp = int(time.time())
     for name in ('state', 'profiles', 'windows', 'router', 'freehand'):
         (root / name).mkdir(mode=0o700)
+    (root / 'presence/view').mkdir(parents=True, mode=0o700)
     profiles = root / 'profiles'
     write(profiles / 'nodes.json', {'windows': dict(host='demo-win', ab_node='sample-ab')})
-    with closing(sqlite3.connect(profiles / 'presence.db')) as db:
+    with closing(sqlite3.connect(root / 'presence.db')) as db:
         db.execute('CREATE TABLE agent_presence(node TEXT,last_heartbeat_at INTEGER)')
         db.execute('INSERT INTO agent_presence VALUES(?,?)', ('sample-ab', stamp))
         db.commit()
@@ -94,6 +96,10 @@ def probe(root, phase):
     cmd = sandbox(source=build) + ['--bind', str(state), '/state', '--ro-bind', str(cli), '/bin-agent',
                                   '--ro-bind', sysconfig.get_path('purelib'), '/packages',
                                   '--ro-bind', str(Path(__file__).with_name('release_probe.py')), '/probe.py']
+    if candidate:
+        cmd += ['--ro-bind', str(root / 'presence/view'), '/run/presence']
+    elif (root / 'presence.db').exists():
+        cmd += ['--ro-bind', str(root / 'presence.db'), '/run/legacy.db']
     for name in ('profiles', 'freehand', 'windows', 'router'):
         if phase == 'degraded' and name == 'freehand':
             continue
@@ -111,12 +117,19 @@ def run(candidate):
         probe(root, 'seed')
         snapshot(root / 'state', root / 'backup')
         before = {p.name: p.read_bytes() for p in (root / 'state').iterdir()}
+        presence_view.publish(root / 'presence', root / 'presence.db', root / 'profiles/nodes.json')
         probe(root, 'invalid')
         assert before == {p.name: p.read_bytes() for p in (root / 'state').iterdir()}
         probe(root, 'upgrade')
         write(root / 'windows/windows-node.json', {'schema': 'ab.windows.binding.v1', 'state': 'revoked'})
         write(root / 'router/router-status.json', {})
-        (root / 'profiles/presence.db').unlink()
+        (root / 'presence.db').unlink()
+        try:
+            presence_view.publish(root / 'presence', root / 'presence.db', root / 'profiles/nodes.json')
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError('missing source accepted')
         probe(root, 'degraded')
         probe(root, 'rollback')
         snapshot(root / 'backup', root / 'restored')

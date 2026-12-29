@@ -161,6 +161,14 @@ async def _bounded(probe):
 
 def _presence(node: str, *, now: int) -> str:
     """Read only the explicitly mapped AB label, never individual sessions or plans."""
+    if 'XIAOSHU_PRESENCE_VIEW' in os.environ:
+        from . import presence_view
+        try:
+            return presence_view.read(node, now)
+        except (ValueError, OSError, RuntimeError, KeyError):
+            return 'AB 心跳源不可用'
+    if _w3_configured():
+        return 'AB 心跳源未配置或不可用'
     path = Path(os.getenv('XIAOSHU_PRESENCE_DB', ''))
     if not path.is_absolute() or not path.is_file():
         return 'AB 心跳源未配置或不可用'
@@ -300,6 +308,14 @@ def _w3_configured():
 
 def check_windows_boundary():
     """Reject a visibly unsafe W3 reader before Web startup, including lifespan=off."""
+    try:
+        if 'XIAOSHU_PRESENCE_VIEW' in os.environ:
+            from . import presence_view
+            presence_view.mounted()
+        elif _w3_configured() and 'XIAOSHU_PRESENCE_DB' in os.environ:
+            raise ValueError
+    except (OSError, KeyError, ValueError, RuntimeError):
+        raise RuntimeError('presence_boundary_not_isolated') from None
     if not _w3_configured() and 'XIAOSHU_WINDOWS_PRIVATE_ROOT' not in os.environ:
         return
     try:
