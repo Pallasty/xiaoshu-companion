@@ -151,17 +151,24 @@ def test_reconcile_after_restart(tmp_path, gate, end):
     ref = 'e'*64
     db = Ledger(tmp_path / 'events.db')
     assert db.reserve(grant, ref)
-    assert db.record(ref, 1, 'accepted') == 'recorded'
+    assert db.record('queue', dict(db.binding(ref), sequence=1, event='accepted')) == 'recorded'
     db.db.close()
     db = Ledger(tmp_path / 'events.db')
     assert not db.reserve(grant, ref)
-    assert db.record(ref, 1, 'accepted') == 'duplicate'
+    assert db.record('queue', dict(db.binding(ref), sequence=1, event='accepted')) == 'duplicate'
     with pytest.raises(ValueError):
-        db.record(ref, 3, 'completed')
-    db.record(ref, 2, 'started')
-    db.record(ref, 3, end)
+        db.record('worker', dict(db.binding(ref), sequence=3, event='completed'))
+    db.record('worker', dict(db.binding(ref), sequence=2, event='started'))
+    packet = dict(db.binding(ref), sequence=3)
+    if end == 'completed':
+        db.record('worker', dict(packet, event='exited', code=0, peak=27))
+        db.record('verifier', dict(db.binding(ref), sequence=4, event='checked', peak=27))
+    elif end == 'failed':
+        db.record('worker', dict(packet, event='exited', code=1))
+    else:
+        db.record('worker', dict(packet, event='cancelled'))
     with pytest.raises(ValueError):
-        db.record(ref, 4, 'started')
+        db.record('worker', dict(db.binding(ref), sequence=4, event='started'))
     assert db.read(grant, ref)['state'] == end
     assert db.read(replace(grant, member='other'), ref)['state'] == 'unknown'
     db.db.close()
@@ -178,7 +185,7 @@ def test_latest_is_scoped_and_late_events_do_not_reorder(gate, tmp_path):
     first, last = '1' * 64, '2' * 64
     assert ledger.read(grant, 'latest')['empty'] is True
     assert ledger.reserve(grant, first) and ledger.reserve(grant, last)
-    ledger.record(first, 1, 'accepted')
+    ledger.record('queue', dict(ledger.binding(first), sequence=1, event='accepted'))
     for change in (dict(member='mom'), dict(project='/other'), dict(sid=OTHER)):
         other = replace(grant, **change)
         assert ledger.read(other, 'latest')['state'] == 'unknown'

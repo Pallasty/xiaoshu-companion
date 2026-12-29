@@ -91,9 +91,16 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   const card = el('fhReceipt'), outcome = el('fhOutcome'), evidence = el('fhEvidence');
   const results = new Map(Object.entries({
     not_sent: '演练已登记，尚未投递', accepted: '模拟接收端已确认', queued: '模拟排队中',
-    started: '模拟执行中，尚未完成', completed: '模拟执行完成', failed: '模拟执行失败',
+    started: '模拟执行中，尚未完成', awaiting_verification: '模拟进程已退出，结果待核验',
+    completed: '模拟执行完成，独立核验通过', failed: '模拟执行失败', verification_failed: '模拟结果核验不通过',
     cancelled: '模拟操作已取消', unknown: '结果未确认，请先核对，勿重复提交'
   }));
+  const receiptSources = new Map([
+    ['ledger', ['登记账本', 'not_sent']],
+    ['queue', ['接收队列', 'accepted', 'queued', 'cancelled']],
+    ['worker', ['模拟执行器', 'started', 'awaiting_verification', 'failed', 'cancelled']],
+    ['verifier', ['独立核验端', 'completed', 'verification_failed']]
+  ]);
   let tracked = null, checkNumber = 0;
   function forgetReceipt() {
     checkNumber++;
@@ -121,13 +128,16 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
         forgetReceipt();
         return;
       }
-      if (data.simulated === true && data.delivery === 'not_sent' && results.has(data.state)
+      const origin = receiptSources.get(data.source);
+      if (origin && origin.includes(data.state, 1) && data.verified === (data.state === 'completed')
+          && data.simulated === true && data.delivery === 'not_sent' && results.has(data.state)
           && data.state !== 'unknown' && Number.isSafeInteger(data.sequence) && data.sequence >= 0
           && (data.sequence > item.seq || (data.sequence === item.seq && data.state === item.state))) {
         if (item.ref === 'latest') {
           if (!/^[0-9a-f]{64}$/.test(data.operation || '')) throw Error('无效回执');
           item.ref = data.operation;
         }
+        item.source = origin[0];
         item.seq = data.sequence;
         item.state = state = data.state;
       }
@@ -137,7 +147,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     outcome.textContent = results.get(state);
     const source = item.restored ? '会话最近登记' : '本次操作';
     evidence.textContent = state === 'unknown' ? `${source} · 仅查询，不会重发`
-      : `${source} · 第 ${item.seq} 号回执 · ${new Date().toLocaleTimeString()} 核对`;
+      : `${source} · ${item.source} · 第 ${item.seq} 号回执 · ${new Date().toLocaleTimeString()} 核对`;
     el('fhCheck').disabled = false;
   }
   function track(sid, ref) {

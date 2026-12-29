@@ -1,11 +1,10 @@
 """Bounded foreground task view. No real send operation and no daemon credentials."""
-from contextlib import ExitStack
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import selectors
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing
 import hashlib
 import os
 from pathlib import Path
@@ -20,7 +19,7 @@ from server.freehand_sessions import FreehandSessions, _SID
 from server.router_executor import private_folder, same_user
 from server.task_broker import encode, receive
 from scripts.task_grants import Authority
-from scripts.task_receipts import Ledger
+from scripts.task_receipts import Ledger, ROLES
 
 
 def clock():
@@ -47,9 +46,6 @@ class Broker:
     def control(self, data):
         if data == {'op': 'pulse'}:
             return self.authority.pulse()
-        if isinstance(data, dict) and set(data) == {'op', 'ref', 'sequence', 'state'} and data['op'] == 'event':
-            self.authority.require_link()
-            return self.ledger.record(data['ref'], data['sequence'], data['state'])
         return self.authority.decide(data)
 
     def dispatch(self, packet):
@@ -153,6 +149,42 @@ class Broker:
         return 'simulated'
 
 
+def register_sources(root, selector, cleanup):
+    # Each synthetic writer receives ONLY its own directory, never the Web view or ledger.
+    private_folder(root)
+    for role in ROLES:
+        folder = root / role
+        private_folder(folder)
+        if any(folder.iterdir()):
+            raise ValueError('dedicated evidence view required')
+        path = folder / 'evidence.sock'
+        listener = cleanup.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        listener.bind(str(path))
+        cleanup.callback(path.unlink, missing_ok=True)
+        path.chmod(0o600)
+        listener.listen(2)
+        selector.register(listener, selectors.EVENT_READ, role)
+
+
+def ingest(broker, peer, deadline, role):
+    with peer:
+        try:
+            if not same_user(peer):
+                return
+            packet = receive(peer, 1024)
+            with broker.authority.lock:
+                if clock() >= deadline:
+                    return
+                broker.authority.require_link()
+                status = broker.ledger.record(role, packet)
+        except (OSError, TypeError, ValueError, RecursionError, sqlite3.Error):
+            status = 'rejected'
+        try:
+            peer.sendall(status.encode('ascii'))
+        except OSError:
+            pass  # a missing acknowledgement never replays a commit
+
+
 def exchange(broker, peer, deadline):
     with peer:
         try:
@@ -168,7 +200,7 @@ def exchange(broker, peer, deadline):
             pass
 
 
-def serve(root, projects):
+def serve(root, projects, evidence=False):
     private_folder(root / 'ledger')
     broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
     folder = root / 'view'
@@ -182,17 +214,22 @@ def serve(root, projects):
             path.chmod(0o600)
             listener.listen(4)
             deadline = clock() + 90
-            print('ready', flush=True)
             with selectors.DefaultSelector() as selector, ThreadPoolExecutor(max_workers=4) as pool, ExitStack() as cleanup:
+                if evidence:
+                    register_sources(root / 'evidence', selector, cleanup)
                 cleanup.callback(broker.authority.disconnect)
                 selector.register(listener, selectors.EVENT_READ)
                 selector.register(sys.stdin, selectors.EVENT_READ)
+                print('ready', flush=True)
                 for _ in range(128):
                     ready = selector.select(max(0, deadline - clock()))
                     if not ready or clock() >= deadline:
                         break
                     for event, _ in ready:
-                        if event.fileobj is listener:
+                        if event.data in ROLES:
+                            peer, _ = event.fileobj.accept()
+                            pool.submit(ingest, broker, peer, deadline, event.data)
+                        elif event.fileobj is listener:
                             peer, _ = listener.accept()
                             pool.submit(exchange, broker, peer, deadline)
                         else:
@@ -213,6 +250,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--project', action='append', required=True)
+    parser.add_argument('--synthetic-evidence', action='store_true')
     args = parser.parse_args()
     os.umask(0o077)
-    serve(args.root, set(args.project))
+    serve(args.root, set(args.project), args.synthetic_evidence)

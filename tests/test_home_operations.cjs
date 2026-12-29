@@ -49,7 +49,7 @@ async function main() {
       assert.equal(await page.locator('#fhDialog').isVisible(),false);
       await page.evaluate(() => {
         const previous = window.fetch;
-        window.outcome = 'completed'; window.seq = 4;
+        window.outcome = 'completed'; window.seq = 5;
         window.checks = [];
         window.calls = [];
         window.fetch = async (url, options) => {
@@ -58,6 +58,9 @@ async function main() {
             window.checks.push(url);
             if (window.delay) await new Promise(resolve=>{window.resume=resolve;});
             return {ok:true,json:async()=>({state:window.outcome,sequence:window.seq,delivery:'not_sent',
+              verified:window.outcome==='completed' && !window.unverified,
+              source:window.originOverride || (['verification_failed','completed'].includes(window.outcome)?'verifier':
+                ['queued','accepted'].includes(window.outcome)?'queue':'worker'),
               simulated:true,operation:url.endsWith('latest')?'a'.repeat(64):undefined})};
           }
           if (url.includes('/freehand/') && url.endsWith('/rehearsal/prepare')) return {ok:true,json:async()=>({operation:'b'.repeat(64),ticket:'stub'})};
@@ -72,7 +75,14 @@ async function main() {
       assert.match(await page.locator('#fhSend').textContent(), /不会投递/);
       await page.locator('#fhReceipt').waitFor();
       assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行完成/);
-      assert.match(await page.locator('#fhEvidence').textContent(), /会话最近登记/);
+      assert.match(await page.locator('#fhEvidence').textContent(), /会话最近登记.*独立核验端/);
+      await page.evaluate(()=>{window.unverified=true;});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /未确认/);
+      await page.evaluate(()=>{window.unverified=false;window.originOverride='worker';});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /未确认/);
+      await page.evaluate(()=>{window.originOverride=null;});
       assert.equal(await page.locator('#fhDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
       assert.equal(await page.locator('#fhReceipt').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
       await page.locator('#fhInput').fill('演练测试');
@@ -94,11 +104,17 @@ async function main() {
       await page.evaluate(()=>{window.outcome='started';window.seq=3;});
       await page.locator('#fhCheck').click();
       assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行中/);
+      await page.evaluate(()=>{window.outcome='awaiting_verification';window.seq=4;});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /结果待核验/);
+      await page.evaluate(()=>{window.outcome='verification_failed';window.seq=5;});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /核验不通过/);
       assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),1);
       await page.evaluate(async()=>{window.drop=true;window.outcome='failed';window.seq=4;
         await document.getElementById('fhSend').onclick();});
       assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行失败/);
-      assert.equal(await page.evaluate(()=>window.checks.slice(1).every(url=>url.endsWith('b'.repeat(64)))),true);
+      assert.equal(await page.evaluate(()=>window.checks.slice(3).every(url=>url.endsWith('b'.repeat(64)))),true);
       assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),2);
       await page.evaluate(()=>{window.delay=true; window.pending=document.getElementById('fhCheck').onclick();});
       await page.waitForFunction(()=>!!window.resume);

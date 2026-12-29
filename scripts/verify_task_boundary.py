@@ -47,6 +47,8 @@ def web(crash=False):
     assert not any(Path(p).exists() for p in ('/home', '/fixture', '/run/user', '/root', '/Media', '/4TNVMe3'))
     assert not {'SSH_AUTH_SOCK', 'AGENT_BRIDGE_DB', 'XIAOSHU_FREEHAND_SEND'} & os.environ.keys()
     assert os.statvfs('/run/tasks').f_flag & os.ST_RDONLY
+    assert not Path('/run/source').exists() and not Path('/run/evidence').exists()
+    assert all(p.name.startswith('tasks-v2-') for p in Path('/run/tasks').iterdir())
     sys.path[:0] = ['/app', '/packages']
     import tests.conftest
     import asyncio
@@ -123,7 +125,7 @@ def web(crash=False):
             print('reconciled', flush=True)
             assert input() == 'events'
             result = request(url + ref)
-            assert result == dict(state='completed', sequence=4, simulated=True, delivery='not_sent')
+            assert result == dict(state='completed', sequence=5, simulated=True, delivery='not_sent', verified=True, source='verifier')
             print('close', flush=True)
             assert input() == 'closed'
             assert request(url + ref)['state'] == 'unknown'
@@ -158,8 +160,12 @@ def web(crash=False):
         request(route, 409, approved)
         assert request(receipt)['state'] == 'not_sent'
         print(proposal['operation'], flush=True)
+        assert input() == 'exited'
+        waiting = request(receipt)
+        assert waiting['state'] == 'awaiting_verification' and not waiting['verified']
+        print('awaiting', flush=True)
         assert input() == 'recorded'
-        assert request(receipt) == dict(state='completed', simulated=True, delivery='not_sent', sequence=4)
+        assert request(receipt) == dict(state='completed', simulated=True, delivery='not_sent', sequence=5, verified=True, source='verifier')
         from types import SimpleNamespace
         asyncio.run(api._set_privacy_lock(SimpleNamespace(member_id='dad'), True))
         request(task, 403)
@@ -188,6 +194,36 @@ def web(crash=False):
         service.should_exit = True
         worker.join(6)
         assert not worker.is_alive()
+
+
+def evidence(root, ref, app=None):
+    from contextlib import closing
+    from scripts.verify_router_boundary import sandbox, line
+    # Fixture coordinator only: give each independent process the same synthetic run contract.
+    with closing(sqlite3.connect((root / 'ledger/simulations.db').as_uri() + '?mode=ro', uri=True)) as db:
+        run, target, task = db.execute('SELECT run,target,task FROM runs WHERE id=?', (ref,)).fetchone()
+
+    def emit(source, seq, kind, **patch):
+        packet = dict(ref=ref, run=run, target=target, task=task, sequence=seq, event=kind) | patch
+        cmd = sandbox() + ['--ro-bind', str(root / 'evidence' / source), '/run/source',
+                           '/python/bin/python3', '-I', '-S', '-B', '/app/scripts/fixture_evidence.py', source]
+        return sp.check_output(cmd, input=json.dumps(packet), text=True, timeout=5).strip()
+
+    assert emit('worker', 1, 'accepted') == 'rejected'
+    assert emit('queue', 1, 'accepted', target='different') == 'rejected'
+    assert emit('queue', 1, 'accepted') == 'recorded'
+    assert emit('queue', 2, 'queued') == 'recorded'
+    assert emit('worker', 3, 'started') == 'recorded'
+    assert emit('worker', 4, 'completed') == 'rejected'
+    assert emit('worker', 4, 'exited') == 'recorded'
+    assert emit('worker', 5, 'checked', peak=27) == 'rejected'
+    if app:
+        app.stdin.write('exited\n')
+        app.stdin.flush()
+        assert line(app) == 'awaiting'
+    assert emit('verifier', 5, 'checked') == 'recorded'
+    assert emit('verifier', 5, 'checked') == 'duplicate'
+    assert emit('queue', 2, 'queued') == 'rejected'
 
 
 def crash_recovery(broker, reader, view, ledger):
@@ -232,21 +268,24 @@ Ledger.reserve = lost_ack
         child = start(first)
         assert line(child) == 'ready'
         stale, = view.iterdir()
+        endpoints = list((view.parent / 'evidence').glob('*/evidence.sock'))
+        assert len(endpoints) == 3
         app = start(reader + ['crash'])
         previous = approve(child, app)
         ref = line(app)
         assert len(ref) == 64 and child.wait(5) == 71
         assert stale.is_socket()  # only the dead fixture process's exact socket may be removed
         stale.unlink()
+        for path in endpoints:
+            assert path.is_socket()
+            path.unlink()
         child = start(broker)
         assert line(child) == 'ready'
         send(app, 'restarted')
         assert approve(child, app) != previous
         assert line(app) == 'reconciled'
-        for seq, state in enumerate(('accepted', 'queued', 'started', 'completed'), 1):
-            assert instruction(child, op='event', ref=ref, sequence=seq, state=state) == 'recorded'
-        assert instruction(child, op='event', ref=ref, sequence=4, state='completed') == 'duplicate'
-        assert instruction(child, op='event', ref=ref, sequence=2, state='queued') == 'rejected'
+        assert instruction(child, op='event', ref=ref, sequence=1, state='accepted') == 'rejected'
+        evidence(view.parent, ref)
         send(app, 'events')
         assert line(app) == 'close'
         child.stdin.close()
@@ -254,13 +293,16 @@ Ledger.reserve = lost_ack
         send(app, 'closed')
         assert app.wait(8) == 0
     with closing(sqlite3.connect((ledger / 'simulations.db').as_uri() + '?mode=ro', uri=True)) as db:
-        assert db.execute('SELECT id,seq,state FROM simulations').fetchall() == [(ref, 4, 'completed')]
+        assert db.execute('SELECT id,seq,state FROM simulations').fetchall() == [(ref, 5, 'completed')]
     print('post-commit crash: one record, new approval, no resubmit, ordered simulation, EOF denied')
 
 
 def verify(root, crash=False):
     from scripts.verify_router_boundary import sandbox, line
     seed(root)
+    (root / 'evidence').mkdir(mode=0o700)
+    for role in ('queue', 'worker', 'verifier'):
+        (root / 'evidence' / role).mkdir(mode=0o700)
     ledger = root / 'ledger'
     ledger.mkdir(mode=0o700)
     view = root / 'view'
@@ -268,10 +310,11 @@ def verify(root, crash=False):
     before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
     base = sandbox() + ['--ro-bind', sysconfig.get_path('purelib'), '/packages',
                         '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'XIAOSHU_SKIP_WARMUP', '1']
-    broker = base + ['--ro-bind', str(root), '/fixture', '--bind', str(ledger), '/fixture/ledger', '--bind', str(view), '/fixture/view',
+    broker = base + ['--ro-bind', str(root), '/fixture', '--bind', str(ledger), '/fixture/ledger',
+                     '--bind', str(root / 'evidence'), '/fixture/evidence', '--bind', str(view), '/fixture/view',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '-c',
                      "import runpy,sys;sys.path[:0]=['/app','/packages'];runpy.run_module('scripts.task_broker',run_name='__main__')",
-                     '/fixture', '--project', '/demo']
+                     '/fixture', '--project', '/demo', '--synthetic-evidence']
     reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
     if crash:
@@ -296,10 +339,7 @@ def verify(root, crash=False):
                                      rights=rights, reference=reference), 'approved')
                         if index == 1:
                             ref = line(app)
-                            for seq, state in enumerate(('accepted', 'queued', 'started', 'completed'), 1):
-                                child.stdin.write(json.dumps(dict(op='event', ref=ref, sequence=seq, state=state)) + '\n')
-                                child.stdin.flush()
-                                assert line(child) == 'recorded'
+                            evidence(root, ref, app)
                             app.stdin.write('recorded\n')
                             app.stdin.flush()
                     assert line(app) == 'revoke'

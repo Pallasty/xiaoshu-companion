@@ -136,6 +136,50 @@ impl Graph {
             c.frozen = true;
         }
     }
+    // Used only to release a previously frozen, random relay in the joint control.
+    pub(crate) fn release(&mut self, node: Node) -> Result<()> {
+        self.check(node)?;
+        self.cells[node].frozen = false;
+        Ok(())
+    }
+    /// Return live IDs and state one or more ticks into this fresh sequence.
+    pub fn states(&self, row: Example, tick: usize) -> Result<Vec<(Node, f64)>> {
+        if !row.valid() || tick == 0 || tick > row.ticks {
+            return Err(Error::InvalidData);
+        }
+        let mut trace = [[0.; CAP]; TICKS + 1];
+        self.forward(row, &mut trace);
+        Ok(self.order.iter().map(|&i| (i, trace[tick][i])).collect())
+    }
+    /// List (destination, source) of delayed synapses in deterministic order.
+    pub fn delays(&self) -> Vec<(Node, Node)> {
+        let mut edges = vec![];
+        for &dst in &self.order {
+            for (s, _) in &self.cells[dst].links {
+                if let Source::Previous(src) = *s {
+                    edges.push((dst, src));
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges
+    }
+    /// A diagnostic copy; never mutate the frozen subject or expose a trainable cut.
+    pub fn silenced(&self, edges: &[(Node, Node)]) -> Result<Self> {
+        let mut copy = self.clone();
+        for &(dst, src) in edges {
+            self.check(dst)?;
+            self.check(src)?;
+            let (_, w) = copy.cells[dst]
+                .links
+                .iter_mut()
+                .find(|(s, _)| *s == Source::Previous(src))
+                .ok_or(Error::InvalidNode)?;
+            w.value = 0.;
+        }
+        copy.freeze();
+        Ok(copy)
+    }
     pub fn connect(&mut self, dst: Node, source: Source, value: f64) -> Result<()> {
         self.check(dst)?;
         if let Source::Now(i) | Source::Previous(i) = source {

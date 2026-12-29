@@ -28,7 +28,7 @@
 #fhBinding { overflow-wrap:anywhere; min-width:0; user-select:text; }
 
 #fhReceipt:not([hidden]) { display:flex; flex:none; align-items:center; gap:10px; margin:8px 12px 0; padding:10px 12px; border:1px solid #b5c7ea; border-radius:12px; background:#eff5ff; }
-#fhReceipt[data-state="unknown"],#fhReceipt[data-state="failed"] { background:#fff7ea; border-color:#e7ca98; }
+#fhReceipt[data-state="verification_failed"],#fhReceipt[data-state="unknown"],#fhReceipt[data-state="failed"] { background:#fff7ea; border-color:#e7ca98; }
 #fhReceipt .fh-receipt-copy { flex:1; min-width:0; overflow-wrap:anywhere; }
 #fhReceipt .fh-receipt-label { font-size:12px; font-weight:650; color:#39496c; }
 #fhOutcome { font-size:15px; font-weight:650; }
