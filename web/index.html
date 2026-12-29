@@ -1072,6 +1072,14 @@
       <div id="fhStatus" role="status"></div>
       <div id="fhBinding" class="meta-line" hidden></div>
     </header>
+    <section id="fhReceipt" hidden aria-label="任务演练回执">
+      <div class="fh-receipt-copy">
+        <div class="fh-receipt-label">仅演练 · 未实际投递</div>
+        <div id="fhOutcome" role="status" aria-live="polite"></div>
+        <div id="fhEvidence"></div>
+      </div>
+      <button id="fhCheck" type="button">刷新回执</button>
+    </section>
     <section id="fhLog" aria-label="任务记录" tabindex="0"></section>
     <footer>
       <textarea rows="2" id="fhInput" aria-label="给此会话留言" maxlength="2000" placeholder="给此会话发送一条消息…" disabled></textarea>

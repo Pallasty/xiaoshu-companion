@@ -82,12 +82,72 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       focused = data.sid;
       showFocus(true);
       el('fhSend').disabled = !canSend || sending;
+      if (!older && rehearse) await track(sid, 'latest');
       note.textContent = focused ? '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”' : '已取消跨端关注';
     } catch (_) {
       if (version === v) note.textContent = '关注状态未确认，请刷新核对。';
     }
   };
+  const card = el('fhReceipt'), outcome = el('fhOutcome'), evidence = el('fhEvidence');
+  const results = new Map(Object.entries({
+    not_sent: '演练已登记，尚未投递', accepted: '模拟接收端已确认', queued: '模拟排队中',
+    started: '模拟执行中，尚未完成', completed: '模拟执行完成', failed: '模拟执行失败',
+    cancelled: '模拟操作已取消', unknown: '结果未确认，请先核对，勿重复提交'
+  }));
+  let tracked = null, checkNumber = 0;
+  function forgetReceipt() {
+    checkNumber++;
+    tracked = null;
+    card.hidden = true;
+    delete card.dataset.state;
+    outcome.textContent = evidence.textContent = '';
+    el('fhCheck').disabled = false;
+  }
+  async function checkReceipt() {
+    const item = tracked, check = ++checkNumber, grant = getGrant();
+    if (!item || !rehearse || !grant || !dialog.open || select.value !== item.sid) return;
+    const current = () => check === checkNumber && item === tracked && dialog.open &&
+      rehearse && getGrant() === grant && select.value === item.sid;
+    card.hidden = false;
+    card.dataset.state = 'loading';
+    outcome.textContent = '正在核对演练回执…';
+    evidence.textContent = '';
+    el('fhCheck').disabled = true;
+    let state = 'unknown';
+    try {
+      const data = await api(`${path}/${encodeURIComponent(item.sid)}/receipts/${item.ref}`);
+      if (!current()) return;
+      if (item.ref === 'latest' && data.empty === true && data.simulated === true && data.delivery === 'not_sent') {
+        forgetReceipt();
+        return;
+      }
+      if (data.simulated === true && data.delivery === 'not_sent' && results.has(data.state)
+          && data.state !== 'unknown' && Number.isSafeInteger(data.sequence) && data.sequence >= 0
+          && (data.sequence > item.seq || (data.sequence === item.seq && data.state === item.state))) {
+        if (item.ref === 'latest') {
+          if (!/^[0-9a-f]{64}$/.test(data.operation || '')) throw Error('无效回执');
+          item.ref = data.operation;
+        }
+        item.seq = data.sequence;
+        item.state = state = data.state;
+      }
+    } catch (_) { /* No fallback to another operation or automatic resubmission. */ }
+    if (!current()) return;
+    card.dataset.state = state;
+    outcome.textContent = results.get(state);
+    const source = item.restored ? '会话最近登记' : '本次操作';
+    evidence.textContent = state === 'unknown' ? `${source} · 仅查询，不会重发`
+      : `${source} · 第 ${item.seq} 号回执 · ${new Date().toLocaleTimeString()} 核对`;
+    el('fhCheck').disabled = false;
+  }
+  function track(sid, ref) {
+    forgetReceipt();
+    tracked = {sid, ref, seq:-1, state:null, restored:ref === 'latest'};
+    return checkReceipt();
+  }
+  el('fhCheck').onclick = checkReceipt;
   function clear() {
+    forgetReceipt();
     el('routerResult').textContent = '';
     canSend = rehearse = false;
     el('fhBinding').textContent = ''; el('fhBinding').hidden = true;
@@ -102,7 +162,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     const v = ++version;
     const sid = select.value;
     if (!sid) return;
-    if (!older) log.replaceChildren();
+    if (!older) { log.replaceChildren(); forgetReceipt(); }
     showFocus(false);
     status.textContent = '正在读取…';
     el('fhMore').hidden = true;
@@ -118,15 +178,17 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       log.prepend(...data.messages.map(message));
       log.scrollTop = older ? log.scrollHeight - height : log.scrollHeight;
       el('fhSend').disabled = !canSend || sending;
+      if (!older && rehearse) await track(sid, 'latest');
     } catch (e) {
       if (v === version) {
-        log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        forgetReceipt(); log.replaceChildren(); input.value = ''; status.textContent = e.message;
         canSend = false; input.disabled = true; el('fhSend').disabled = true;
         el('fhMore').hidden = true; select.replaceChildren();
       }
     }
   }
   async function refresh() {
+    forgetReceipt();
     const v = ++version, previous = select.value, grant = getGrant();
     const binding = el('fhBinding');
     binding.hidden = true; binding.textContent = '';
@@ -155,7 +217,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       else { log.replaceChildren(); status.textContent = data.focus_unavailable ? '关注的会话不在列表中，请手动选择。' : '暂无已授权的会话'; }
     } catch (e) {
       if (v === version) {
-        log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        forgetReceipt(); log.replaceChildren(); input.value = ''; status.textContent = e.message;
         canSend = false; input.disabled = true; el('fhSend').disabled = true;
         el('fhMore').hidden = true; select.replaceChildren();
         try {
@@ -181,23 +243,29 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     const url = `${path}/${encodeURIComponent(sid)}/${dry ? 'rehearsal' : 'message'}`;
     sending = true; focus.disabled = true; el('fhSend').disabled = true;
     try {
-      const { ticket } = await api(`${url}/prepare`, { text });
+      const { ticket, operation } = await api(`${url}/prepare`, { text });
+      if (dry && !/^[0-9a-f]{64}$/.test(operation || '')) throw Error('无效演练标识');
       if (v !== version || getGrant() !== grant || text !== input.value.trim()) return;
       const label = select.selectedOptions[0].textContent;
       const prompt = dry ? `仅演练向 ${label} 发送，不会实际投递。` : `发送至 ${label}？可能触发任务执行。`;
       if (!confirm(`${prompt}\n\n${text}`) || v !== version || getGrant() !== grant
           || select.value !== sid || text !== input.value.trim()) return;
-      const { result } = await api(url, { text, ticket, confirm: true });
-      if (v !== version) return;
       if (dry) {
-        note.textContent = result === 'simulated' ? '演练完成，未向会话发送消息' : '演练未确认，不会自动重试';
+        forgetReceipt();
+        let result = 'unknown';
+        try { ({ result } = await api(url, { text, ticket, confirm: true })); } catch (_) { /* reconcile only */ }
+        if (v !== version || getGrant() !== grant || select.value !== sid) return;
+        note.textContent = result === 'simulated' ? '演练已登记，未向会话发送消息' : '提交未确认，只核对本次回执';
+        await track(sid, operation);
         return;
       }
+      const { result } = await api(url, { text, ticket, confirm: true });
+      if (v !== version) return;
       if (result === 'started' || result === 'queued') {
         if (input.value.trim() === text) input.value = '';
         note.textContent = result === 'started' ? '已启动，刷新查看进度' : '已入队，刷新查看进度';
       } else note.textContent = result === 'rejected' ? '服务拒绝消息' : '结果未知，请先核实，不要重复发送';
-    } catch (_) { if (v === version) note.textContent = '未确认送达，请先核实，不要重复发送'; }
+    } catch (_) { if (v === version) note.textContent = dry ? '演练暂不可用，未实际投递' : '未确认送达，请先核实，不要重复发送'; }
     finally { sending = false; if (v === version) { showFocus(true); el('fhSend').disabled = !canSend; } }
   };
   async function routerOperation(rehearsal) {

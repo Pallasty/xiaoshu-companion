@@ -9,7 +9,7 @@ const html = asset('index.html').replace(/<script[^>]*><\/script>/g, '').replace
 async function main() {
   const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
   try {
-    for (const width of [390,1280]) {
+    for (const width of [320,375,390,430,1280]) {
       const page = await browser.newPage({viewport:{width,height:820}});
       page.setDefaultTimeout(3500);
       await page.route('**/*', route => route.abort());
@@ -49,8 +49,19 @@ async function main() {
       assert.equal(await page.locator('#fhDialog').isVisible(),false);
       await page.evaluate(() => {
         const previous = window.fetch;
+        window.outcome = 'completed'; window.seq = 4;
+        window.checks = [];
         window.calls = [];
         window.fetch = async (url, options) => {
+          if (url.includes('/receipts/')) {
+            if (options.method !== 'GET') throw Error('not a read');
+            window.checks.push(url);
+            if (window.delay) await new Promise(resolve=>{window.resume=resolve;});
+            return {ok:true,json:async()=>({state:window.outcome,sequence:window.seq,delivery:'not_sent',
+              simulated:true,operation:url.endsWith('latest')?'a'.repeat(64):undefined})};
+          }
+          if (url.includes('/freehand/') && url.endsWith('/rehearsal/prepare')) return {ok:true,json:async()=>({operation:'b'.repeat(64),ticket:'stub'})};
+          if (window.drop && url.includes('/freehand/') && url.endsWith('/rehearsal')) {window.calls.push(url); throw Error('lost');}
           if (url.endsWith('sessions')) return {ok:true, json:async()=>({sessions:[{id:'demo', project:'test', title:'模拟'}], can_send:false, can_rehearse:true})};
           return previous(url, options);
         };
@@ -59,18 +70,41 @@ async function main() {
       });
       await page.locator('#fhLog table').waitFor();
       assert.match(await page.locator('#fhSend').textContent(), /不会投递/);
+      await page.locator('#fhReceipt').waitFor();
+      assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行完成/);
+      assert.match(await page.locator('#fhEvidence').textContent(), /会话最近登记/);
+      assert.equal(await page.locator('#fhDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+      assert.equal(await page.locator('#fhReceipt').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
       await page.locator('#fhInput').fill('演练测试');
       await page.locator('#fhSend').click();
       assert.equal(await page.evaluate(()=>window.calls.some(u=>u.endsWith('/rehearsal'))),false);
       await page.evaluate(async () => {
-        window.confirmed = true;
+        window.confirmed = true; window.outcome='queued'; window.seq=2;
         const b = document.getElementById('fhSend');
         await Promise.all([b.onclick(), b.onclick()]);
       });
       assert.match(await page.locator('#fhNote').textContent(), /未向会话发送/);
       assert.equal(await page.evaluate(()=>window.calls.some(u=>u.includes('/message'))),false);
       assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),1);
-      await page.evaluate(()=>{window.clearOps(); window.calls=[];});
+      assert.match(await page.locator('#fhOutcome').textContent(), /模拟排队中/);
+      assert.match(await page.locator('#fhEvidence').textContent(), /本次操作/);
+      await page.evaluate(()=>{window.outcome='accepted';window.seq=1;});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /未确认/);
+      await page.evaluate(()=>{window.outcome='started';window.seq=3;});
+      await page.locator('#fhCheck').click();
+      assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行中/);
+      assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),1);
+      await page.evaluate(async()=>{window.drop=true;window.outcome='failed';window.seq=4;
+        await document.getElementById('fhSend').onclick();});
+      assert.match(await page.locator('#fhOutcome').textContent(), /模拟执行失败/);
+      assert.equal(await page.evaluate(()=>window.checks.slice(1).every(url=>url.endsWith('b'.repeat(64)))),true);
+      assert.equal(await page.evaluate(()=>window.calls.filter(u=>u.endsWith('/rehearsal')).length),2);
+      await page.evaluate(()=>{window.delay=true; window.pending=document.getElementById('fhCheck').onclick();});
+      await page.waitForFunction(()=>!!window.resume);
+      await page.evaluate(async()=>{window.clearOps();window.resume();await window.pending;window.calls=[];window.drop=false;});
+      assert.equal(await page.locator('#fhReceipt').isVisible(),false);
+      assert.equal(await page.locator('#fhOutcome').textContent(),'');
       const report = await page.evaluate(async () => {
         const button = document.getElementById('routerRehearsal');
         button.hidden = false;

@@ -145,5 +145,8 @@ async def member_call(runtime, grant, method, *args, **kwargs):
         member = runtime.verify_advanced_token(grant)
         if not member:
             raise ValueError('expired grant')
-        return await asyncio.to_thread(client.bound, member, grant.strip(), method, *args, **kwargs)
+        result = await asyncio.to_thread(client.bound, member, grant.strip(), method, *args, **kwargs)
+        if runtime.freehand_sessions is not client:
+            raise ValueError('stale broker generation')
+        return result
     return await asyncio.to_thread(method, *args, **kwargs)

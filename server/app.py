@@ -1359,7 +1359,10 @@ async def get_parent_node_tasks(request: Request, member_id: str | None = None, 
     owner = authorized()
     if not owner:
         return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
-    snap = await member_call(RUNTIME, grant, query_node_tasks, limit=limit)
+    try:
+        snap = await member_call(RUNTIME, grant, query_node_tasks, limit=limit)
+    except (OSError, ValueError):
+        snap = {'ok': False}
     if authorized() != owner:
         return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
     snap.pop('db_path', None)

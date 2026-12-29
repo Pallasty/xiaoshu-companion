@@ -42,7 +42,7 @@ def seed(root):
             ('old', 'HIDDEN', '/demo', now - 61), ('future', 'HIDDEN', '/demo', now + 60)])
 
 
-def web():
+def web(crash=False):
     assert {name for _, name in socket.if_nameindex()} == {'lo'}
     assert not any(Path(p).exists() for p in ('/home', '/fixture', '/run/user', '/root', '/Media', '/4TNVMe3'))
     assert not {'SSH_AUTH_SOCK', 'AGENT_BRIDGE_DB', 'XIAOSHU_FREEHAND_SEND'} & os.environ.keys()
@@ -103,6 +103,32 @@ def web():
             assert input() == 'approved'
 
         decision(grant)
+        if crash:
+            route = session + '/rehearsal'
+            assert request(session + '/receipts/latest')['empty'] is True
+            proposal = request(route + '/prepare', body={'text': 'fixture'})
+            confirmed = dict(text='fixture', ticket=proposal['ticket'], confirm=True)
+            ref = proposal['operation']
+            url = session + '/receipts/'
+            assert request(route, body=confirmed) == {'result': 'unknown', 'delivery': 'not_sent'}
+            assert request(url + ref)['state'] == 'unknown'
+            print(ref, flush=True)
+            assert input() == 'restarted'
+            request(sessions, 503)
+            assert request(url + ref)['state'] == 'unknown'
+            decision(grant)  # same Web process; operator must separately approve the new reference
+            assert request(url + 'latest')['operation'] == ref
+            assert request(url + ref)['state'] == 'not_sent'
+            request(route, 409, confirmed)
+            print('reconciled', flush=True)
+            assert input() == 'events'
+            result = request(url + ref)
+            assert result == dict(state='completed', sequence=4, simulated=True, delivery='not_sent')
+            print('close', flush=True)
+            assert input() == 'closed'
+            assert request(url + ref)['state'] == 'unknown'
+            request(sessions, 503)
+            return
         request(sessions, 503, headers=alternate)
         decision(alternate)
         assert not request(sessions, headers=alternate)['can_rehearse']
@@ -164,7 +190,75 @@ def web():
         assert not worker.is_alive()
 
 
-def verify(root):
+def crash_recovery(broker, reader, view, ledger):
+    from contextlib import ExitStack, closing
+    from scripts.verify_router_boundary import line
+
+    # Fault injection exists only in this isolated fixture, never in the service.
+    inject = """
+import os
+from scripts.task_receipts import Ledger
+reserve = Ledger.reserve
+def lost_ack(self, grant, ref):
+    assert reserve(self, grant, ref)
+    os._exit(71)
+Ledger.reserve = lost_ack
+"""
+    first = broker.copy()
+    i = first.index('-c') + 1
+    first[i] = first[i].replace('runpy.run_module', inject + '\nrunpy.run_module')
+    with ExitStack() as cleanup:
+        def start(cmd):
+            proc = cleanup.enter_context(sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, text=True))
+            cleanup.callback(lambda: proc.kill() if proc.poll() is None else None)
+            return proc
+
+        def send(proc, data):
+            proc.stdin.write(data + '\n')
+            proc.stdin.flush()
+
+        def instruction(proc, **data):
+            send(proc, json.dumps(data))
+            return line(proc)
+
+        def approve(proc, app):
+            reference = line(app)
+            assert len(reference) == 64
+            assert instruction(proc, op='approve', member='dad', project='/demo', sid=SID,
+                               rights=['sessions', 'simulate'], ttl=45, reference=reference) == 'approved'
+            send(app, 'approved')
+            return reference
+
+        child = start(first)
+        assert line(child) == 'ready'
+        stale, = view.iterdir()
+        app = start(reader + ['crash'])
+        previous = approve(child, app)
+        ref = line(app)
+        assert len(ref) == 64 and child.wait(5) == 71
+        assert stale.is_socket()  # only the dead fixture process's exact socket may be removed
+        stale.unlink()
+        child = start(broker)
+        assert line(child) == 'ready'
+        send(app, 'restarted')
+        assert approve(child, app) != previous
+        assert line(app) == 'reconciled'
+        for seq, state in enumerate(('accepted', 'queued', 'started', 'completed'), 1):
+            assert instruction(child, op='event', ref=ref, sequence=seq, state=state) == 'recorded'
+        assert instruction(child, op='event', ref=ref, sequence=4, state='completed') == 'duplicate'
+        assert instruction(child, op='event', ref=ref, sequence=2, state='queued') == 'rejected'
+        send(app, 'events')
+        assert line(app) == 'close'
+        child.stdin.close()
+        assert child.wait(5) == 0
+        send(app, 'closed')
+        assert app.wait(8) == 0
+    with closing(sqlite3.connect((ledger / 'simulations.db').as_uri() + '?mode=ro', uri=True)) as db:
+        assert db.execute('SELECT id,seq,state FROM simulations').fetchall() == [(ref, 4, 'completed')]
+    print('post-commit crash: one record, new approval, no resubmit, ordered simulation, EOF denied')
+
+
+def verify(root, crash=False):
     from scripts.verify_router_boundary import sandbox, line
     seed(root)
     ledger = root / 'ledger'
@@ -180,6 +274,8 @@ def verify(root):
                      '/fixture', '--project', '/demo']
     reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
+    if crash:
+        return crash_recovery(broker, reader, view, ledger)
     with sp.Popen(broker, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as child:
         try:
             assert line(child) == 'ready'
@@ -227,8 +323,9 @@ if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('assertions required')
     if Path(__file__) == Path('/app/scripts/verify_task_boundary.py') and sys.flags.isolated:
-        web()
+        web(sys.argv[1:] == ['crash'])
     else:
         argparse.ArgumentParser(description=__doc__).parse_args()
-        with tempfile.TemporaryDirectory(dir='/tmp') as base:
-            verify(Path(base))
+        for crash in (False, True):
+            with tempfile.TemporaryDirectory(dir='/tmp') as base:
+                verify(Path(base), crash)

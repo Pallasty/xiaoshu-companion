@@ -165,3 +165,26 @@ def test_reconcile_after_restart(tmp_path, gate, end):
     assert db.read(grant, ref)['state'] == end
     assert db.read(replace(grant, member='other'), ref)['state'] == 'unknown'
     db.db.close()
+
+
+def test_latest_is_scoped_and_late_events_do_not_reorder(gate, tmp_path):
+    from scripts.task_receipts import Ledger
+    from dataclasses import replace
+    broker, auth, allow = gate
+    broker.control(allow)
+    grant = broker.authority.entries[allow['reference']]
+    ledger = Ledger(tmp_path / 'receipts.db')
+    broker.ledger = ledger
+    first, last = '1' * 64, '2' * 64
+    assert ledger.read(grant, 'latest')['empty'] is True
+    assert ledger.reserve(grant, first) and ledger.reserve(grant, last)
+    ledger.record(first, 1, 'accepted')
+    for change in (dict(member='mom'), dict(project='/other'), dict(sid=OTHER)):
+        other = replace(grant, **change)
+        assert ledger.read(other, 'latest')['state'] == 'unknown'
+        assert ledger.read(other, last)['state'] == 'unknown'
+    snap = broker.dispatch(dict(op='receipt', sid=SID, ref='latest', **auth))
+    assert snap['operation'] == last and snap['state'] == 'not_sent'
+    assert ledger.read(grant, first)['state'] == 'accepted'
+    assert ledger.read(grant, '3' * 64)['state'] == 'unknown'
+    ledger.db.close()

@@ -26,6 +26,17 @@ class Ledger:
                                    (ref, self.owner(grant), 'not_sent')).rowcount == 1
 
     def read(self, grant, ref):
+        if ref == 'latest':
+            # Append-only rows. Late state updates never promote an older operation.
+            with self.lock:
+                latest = self.db.execute('SELECT id FROM simulations WHERE owner=? ORDER BY rowid DESC LIMIT 1',
+                                         (self.owner(grant),)).fetchone()
+                if not latest:
+                    return dict(simulated=True, delivery='not_sent', sequence=None, state='unknown', empty=True)
+                operation, = latest
+                if not isinstance(operation, str) or not re.fullmatch('[a-f0-9]{64}', operation):
+                    raise ValueError
+                return dict(self.read(grant, operation), operation=operation)
         if not isinstance(ref, str) or not re.fullmatch('[a-f0-9]{64}', ref):
             raise ValueError
         with self.lock:

@@ -64,6 +64,14 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         client = runtime.freehand_sessions
         if not isinstance(client, TaskClient):
             return {'independent': False}
+        # Only an explicitly requested binding can attach a fresh generation.
+        try:
+            current = TaskClient()
+        except RuntimeError:
+            raise HTTPException(503, 'broker_unavailable') from None
+        if current.path != client.path:
+            client.focus.reset()
+            runtime.freehand_sessions = client = current
         owner = runtime.verify_advanced_token(grant)
         return {'independent': True, 'reference': client.reference(owner, grant.strip()), 'member': owner}
 
