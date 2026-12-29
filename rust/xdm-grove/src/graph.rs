@@ -19,7 +19,28 @@ pub struct Example {
     pub ticks: usize,
     pub label: bool,
 }
+/// A separate input type keeps the original 8-tick contract intact.
+#[derive(Clone, Copy, Debug)]
+pub struct Sequence {
+    pub bits: u64,
+    pub ticks: usize,
+    pub label: bool,
+}
+impl From<Example> for Sequence {
+    fn from(e: Example) -> Self {
+        Self {
+            bits: e.bits.into(),
+            ticks: e.ticks,
+            label: e.label,
+        }
+    }
+}
 impl Example {
+    fn valid(self) -> bool {
+        self.ticks <= TICKS && Sequence::from(self).valid()
+    }
+}
+impl Sequence {
     fn target(self) -> f64 {
         if self.label {
             1.
@@ -35,7 +56,7 @@ impl Example {
         }
     }
     fn valid(self) -> bool {
-        (1..=TICKS).contains(&self.ticks) && (self.bits as usize) < (1 << self.ticks)
+        (1..=64).contains(&self.ticks) && self.bits.leading_zeros() as usize >= 64 - self.ticks
     }
 }
 
@@ -92,8 +113,8 @@ pub enum Error {
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
-type Trace = [[f64; CAP]; TICKS + 1];
-fn signal(s: Source, trace: &Trace, t: usize, row: Example) -> f64 {
+type Trace = [[f64; CAP]];
+fn signal(s: Source, trace: &Trace, t: usize, row: Sequence) -> f64 {
     match s {
         Source::Input => row.input(t),
         Source::Now(i) => trace[t][i],
@@ -148,6 +169,14 @@ impl Graph {
             return Err(Error::InvalidData);
         }
         let mut trace = [[0.; CAP]; TICKS + 1];
+        self.forward(row.into(), &mut trace);
+        Ok(self.order.iter().map(|&i| (i, trace[tick][i])).collect())
+    }
+    pub fn sequence_states(&self, row: Sequence, tick: usize) -> Result<Vec<(Node, f64)>> {
+        if !row.valid() || tick == 0 || tick > row.ticks {
+            return Err(Error::InvalidData);
+        }
+        let mut trace = vec![[0.; CAP]; row.ticks + 1];
         self.forward(row, &mut trace);
         Ok(self.order.iter().map(|&i| (i, trace[tick][i])).collect())
     }
@@ -278,7 +307,7 @@ impl Graph {
         self.order.retain(|&id| keep[id]);
         Ok(())
     }
-    fn forward(&self, row: Example, trace: &mut Trace) {
+    fn forward(&self, row: Sequence, trace: &mut Trace) {
         for t in 1..=row.ticks {
             for &id in &self.order {
                 let c = &self.cells[id];
@@ -296,10 +325,10 @@ impl Graph {
             return Err(Error::InvalidData);
         }
         let mut trace = [[0.; CAP]; TICKS + 1];
-        self.forward(row, &mut trace);
+        self.forward(row.into(), &mut trace);
         Ok(trace[row.ticks][head])
     }
-    fn accumulate(&mut self, row: Example, head: Node, trace: &Trace, adj: &mut Trace) {
+    fn accumulate(&mut self, row: Sequence, head: Node, trace: &Trace, adj: &mut Trace) {
         adj[row.ticks][head] = trace[row.ticks][head] - row.target();
         for t in (1..=row.ticks).rev() {
             for &i in self.order.iter().rev() {
@@ -327,15 +356,30 @@ impl Graph {
         }
     }
     pub fn fit(&mut self, head: Node, rows: &[Example], steps: usize) -> Result<()> {
+        if !rows.iter().all(|e| e.valid()) {
+            return Err(Error::InvalidData);
+        }
+        self.fit_sequences(
+            head,
+            &rows.iter().copied().map(Sequence::from).collect::<Vec<_>>(),
+            steps,
+        )
+    }
+    pub fn fit_sequences(&mut self, head: Node, rows: &[Sequence], steps: usize) -> Result<()> {
         self.check(head)?;
         if self.cells[head].frozen {
             return Err(Error::Frozen);
         }
-        if rows.is_empty() || !rows.iter().all(|e| e.valid()) || steps > 10000 {
+        if !rows.iter().all(|e| e.valid()) || steps > 10000 {
             return Err(Error::InvalidData);
         }
-        let mut trace = [[0.; CAP]; TICKS + 1];
-        let mut adj = trace;
+        let ticks = rows
+            .iter()
+            .map(|r| r.ticks)
+            .max()
+            .ok_or(Error::InvalidData)?;
+        let mut trace = vec![[0.; CAP]; ticks + 1];
+        let mut adj = trace.clone();
         for _ in 0..steps {
             for &row in rows {
                 self.forward(row, &mut trace);
@@ -393,8 +437,8 @@ mod tests {
         };
         let mut trace = [[0.; CAP]; TICKS + 1];
         let mut adj = trace;
-        g.forward(row, &mut trace);
-        g.accumulate(row, h, &trace, &mut adj);
+        g.forward(row.into(), &mut trace);
+        g.accumulate(row.into(), h, &trace, &mut adj);
         for (i, c) in g.cells.iter().enumerate() {
             for j in 0..=c.links.len() {
                 let get = |m: &mut Graph, d: f64| -> f64 {
@@ -414,6 +458,74 @@ mod tests {
                 let derivative =
                     ((p.output(row, h)? - 1.).powi(2) - (n.output(row, h)? - 1.).powi(2)) / 4e-6;
                 assert!((derivative - analytic).abs() < 1e-8);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gradient_crosses_all_63_delays() -> Result<()> {
+        let mut g = Graph::default();
+        for i in 0..64 {
+            let n = g.add(0.)?;
+            g.connect(
+                n,
+                if i == 0 {
+                    Source::Input
+                } else {
+                    Source::Previous(i - 1)
+                },
+                if i == 0 { 0.07 } else { 1. },
+            )?;
+        }
+        let r = Sequence {
+            bits: 1 << 63,
+            ticks: 64,
+            label: true,
+        };
+        let mut trace = vec![[0.; CAP]; 65];
+        let mut adj = trace.clone();
+        g.forward(r, &mut trace);
+        g.accumulate(r, 63, &trace, &mut adj);
+        let grad = g.cells[0].links[0].1.grad;
+        let loss = |delta: f64| {
+            let mut m = g.clone();
+            m.cells[0].links[0].1.value += delta;
+            let mut forward = vec![[0.; CAP]; 65];
+            m.forward(r, &mut forward);
+            (forward[64][63] - 1.).powi(2) / 2.
+        };
+        assert!(grad.abs() > 0.1);
+        assert!((grad - (loss(1e-6) - loss(-1e-6)) / 2e-6).abs() < 1e-8);
+        Ok(())
+    }
+
+    #[test]
+    fn local_patch_breaks_compensating_descendants() -> Result<()> {
+        use crate::{archive::Archive, horizon::noise};
+        for seed in 41..=43 {
+            let snapshot = |inverted| -> Result<Graph> {
+                let a = Archive::train(seed, inverted)?;
+                a.snapshot_for_test(32)
+            };
+            let clean = snapshot(None)?;
+            let mut local = snapshot(Some(16))?;
+            assert!(clean.cells[17].links[0].1.value > 0.);
+            assert!(local.cells[17].links[0].1.value < 0.);
+            local.cells[16] = clean.cells[16].clone();
+            for i in 0..256 {
+                let x = noise(seed * 100_000 + i);
+                for bits in [x, x ^ (1 << 32)] {
+                    let row = Sequence {
+                        bits,
+                        ticks: 64,
+                        label: false,
+                    };
+                    let states = local.sequence_states(row, 64)?;
+                    assert_eq!(states[16].0, 16);
+                    assert_eq!(states[16].1 >= 0., bits & (1 << 16) != 0);
+                    assert_ne!(states[32].1 >= 0., bits & (1 << 32) != 0);
+                }
             }
         }
         Ok(())

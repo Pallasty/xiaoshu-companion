@@ -311,6 +311,66 @@ pub enum Retention {
     Wire,
     Novel,
     Chain,
+    Random,
+    General,
+    Stages,
+}
+
+// Minimum sign decoding errors among new cells, independently at three lags.
+fn transfer(net: &Network, rows: &[Example]) -> Result<[usize; 3]> {
+    let mut errors = [[0; 3]; 4];
+    for &row in rows {
+        if row.ticks < 4 {
+            return Err(Error::InvalidData);
+        }
+        for (id, x) in net.graph.states(row, row.ticks)? {
+            if id < 2 {
+                continue;
+            }
+            let counts = errors.get_mut(id - 2).ok_or(Error::InvalidNode)?;
+            for (i, count) in counts.iter_mut().enumerate() {
+                *count += usize::from((x >= 0.) != (row.bits & (2 << i) != 0));
+            }
+        }
+    }
+    let mut result = [rows.len(); 3];
+    for counts in errors.iter().take(net.graph.size().0 - 2) {
+        for (best, &n) in result.iter_mut().zip(counts) {
+            *best = (*best).min(n.min(rows.len() - n));
+        }
+    }
+    Ok(result)
+}
+
+fn protected(
+    mut trials: Vec<(Score, Network, String)>,
+    rows: &[Example],
+    policy: Retention,
+) -> Result<Vec<(Network, String)>> {
+    let (_, first, wire) = trials.remove(0);
+    let mut kept = vec![(first, wire)];
+    let mut ranks = trials
+        .iter()
+        .map(|(_, m, _)| transfer(m, rows))
+        .collect::<Result<Vec<_>>>()?;
+    for i in 0..2 {
+        let pick = (0..trials.len())
+            .min_by_key(|&j| {
+                if policy == Retention::Stages {
+                    (false, ranks[j][i])
+                } else {
+                    (
+                        kept.iter().any(|(_, w)| *w == trials[j].2),
+                        ranks[j].iter().sum(),
+                    )
+                }
+            })
+            .ok_or(Error::Invariant)?;
+        ranks.remove(pick);
+        let (_, m, w) = trials.remove(pick);
+        kept.push((m, w));
+    }
+    Ok(kept)
 }
 
 fn signature(net: &Network) -> Result<u64> {
@@ -396,6 +456,23 @@ pub fn search_buds(
         trials.sort_by(|a, b| a.0.compare(&b.0));
         if trials[0].0.compare(&best.0).is_lt() {
             best = trials[0].clone();
+        }
+        if policy == Retention::Random {
+            let mut rng = Rng(seed.wrapping_add(701 + round as u64));
+            for i in (1..trials.len()).rev() {
+                let j = ((rng.draw() + 1.) * 0.5 * (i + 1) as f64) as usize;
+                trials.swap(i, j);
+            }
+            parents = trials
+                .into_iter()
+                .take(width)
+                .map(|(_, m, w)| (m, w))
+                .collect();
+            continue;
+        }
+        if width == 3 && matches!(policy, Retention::General | Retention::Stages) {
+            parents = protected(trials, rows, policy)?;
+            continue;
         }
         if policy == Retention::Novel {
             parents = diverse(trials, width)?;
