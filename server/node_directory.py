@@ -298,6 +298,49 @@ def _w3_configured():
     return 'XIAOSHU_WINDOWS_NODE' in os.environ or 'XIAOSHU_WINDOWS_BINDING' in os.environ
 
 
+def check_windows_boundary():
+    """Reject a visibly unsafe W3 reader before Web startup, including lifespan=off."""
+    if not _w3_configured() and 'XIAOSHU_WINDOWS_PRIVATE_ROOT' not in os.environ:
+        return
+    try:
+        import pwd
+        path = Path(os.environ['XIAOSHU_WINDOWS_NODE'])
+        private = Path(os.environ['XIAOSHU_WINDOWS_PRIVATE_ROOT'])
+        binding = os.environ['XIAOSHU_WINDOWS_BINDING']
+        uid = os.geteuid()
+        folder = path.parent
+        if (not re.fullmatch('[a-f0-9]{32}', binding) or uid == 0
+                or not private.is_absolute() or private.resolve() != private
+                or not path.is_absolute() or path.name != 'windows-node.json'
+                or path.resolve(strict=True) != path or 'SSH_AUTH_SOCK' in os.environ
+                or not os.statvfs(folder).f_flag & os.ST_RDONLY
+                or not os.statvfs(path).f_flag & os.ST_RDONLY
+                or set(folder.iterdir()) != {path}):
+            raise ValueError
+        for item, mode in ((folder, 0o700), (path, 0o600)):
+            info = item.lstat()
+            if info.st_uid != uid or stat.S_IMODE(info.st_mode) != mode:
+                raise ValueError
+        if not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError
+        # A missing home or an inaccessible SSH directory is expected in the reader.
+        for hidden in (private, Path.home() / '.ssh', Path(pwd.getpwuid(uid).pw_dir) / '.ssh'):
+            try:
+                hidden.lstat()
+            except (FileNotFoundError, PermissionError):
+                continue
+            raise ValueError
+    except (OSError, KeyError, ValueError, RuntimeError):
+        raise RuntimeError('windows_boundary_not_isolated') from None
+    if os.environ.get('XIAOSHU_ROUTER_SSH'):
+        from .internet_router import isolated_options
+        import subprocess
+        try:
+            isolated_options()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            raise RuntimeError('router_boundary_not_isolated') from None
+
+
 async def _observe(profile, runtime, node=None, host='', *, paired=False):
     if profile == 'local':
         resources, ab, model = await asyncio.gather(

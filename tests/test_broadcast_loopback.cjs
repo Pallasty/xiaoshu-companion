@@ -42,7 +42,7 @@ nodes.chmod(0o600)
 os.environ['XIAOSHU_NODE_REGISTRY']=str(nodes)
 os.environ['XIAOSHU_WINDOWS_SNAPSHOT']=str(nodes.with_name('windows-snapshot.json'))
 if os.getenv('XIAOSHU_TEST_W3')=='1':
-    os.environ['XIAOSHU_WINDOWS_NODE']=str(nodes.with_name('windows-node.json'))
+    os.environ['XIAOSHU_WINDOWS_NODE']='/run/w3/windows-node.json'
     os.environ['XIAOSHU_WINDOWS_BINDING']='1'*32
 from server import app as api
 api.node_directory._resources = lambda: ['内存可用 4 GiB']
@@ -66,8 +66,21 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='off', log_level='error')).run(s
 async function main() {
   const tmp = mkdtempSync(join(tmpdir(),'xs-broadcast-'));
   const py = process.env.XIAOSHU_TEST_PYTHON || '/4TNVMe3/xiaoshu-companion-runtime/venv/bin/python';
-  const app = spawn(py,['-B','-c',server],{cwd:join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
-    env:{HOME:tmp,XIAOSHU_TEST_W3:w3?'1':'0',PATH:'/usr/bin:/bin',XIAOSHU_RUNTIME_DIR:tmp,XIAOSHU_SKIP_WARMUP:'1',XIAOSHU_DEFAULT_MEMBER_ID:'dad',
+  const privateRoot=w3?mkdtempSync(join(tmpdir(),'xs-w3-')):null;
+  const view=w3?join(privateRoot,'view'):null;
+  const args=['-B','-c',server];
+  if(w3){
+    mkdirSync(view,{mode:0o700});
+    writeFileSync(join(view,'windows-node.json'),'{}',{mode:0o600});
+    writeFileSync(join(privateRoot,'observer.key'),'synthetic',{mode:0o600});
+    const uv=join(process.env.HOME,'.local/share/uv');
+    args.unshift('--die-with-parent','--new-session','--unshare-user','--disable-userns',
+      '--unshare-pid','--cap-drop','ALL','--ro-bind','/','/','--proc','/proc','--dev','/dev',
+      '--tmpfs','/run','--tmpfs','/tmp','--tmpfs','/home','--ro-bind',uv,uv,
+      '--bind',tmp,tmp,'--ro-bind',view,'/run/w3',py);
+  }
+  const app = spawn(w3?'/usr/bin/bwrap':py,args,{cwd:join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
+    env:{...(w3?{XIAOSHU_WINDOWS_PRIVATE_ROOT:privateRoot}:{}),HOME:tmp,XIAOSHU_TEST_W3:w3?'1':'0',PATH:'/usr/bin:/bin',XIAOSHU_RUNTIME_DIR:tmp,XIAOSHU_SKIP_WARMUP:'1',XIAOSHU_DEFAULT_MEMBER_ID:'dad',
       XIAOSHU_ONKYO_HOST:'127.0.0.1',XIAOSHU_AB_CLI_BIN:'/bin/false',XIAOSHU_AB_HTTP_URL:'http://127.0.0.1:1'}});
   let browser;
   try {
@@ -244,7 +257,7 @@ async function main() {
           received_ns:Math.floor((stamp-age)*1e9),boot_id:fs.readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim(),
           resources_v1:{cpu_pct:13,disk_mib:[512,102400],gpus:[[0,42,6144,8192]]}
         });
-        writeFileSync(join(tmp,'windows-node.json'),JSON.stringify(record),{mode:0o600});
+        writeFileSync(join(view,'windows-node.json'),JSON.stringify(record),{mode:0o600});
         return;
       }
       writeFileSync(join(tmp,'windows-snapshot.json'),JSON.stringify({
@@ -316,6 +329,7 @@ async function main() {
     if(browser) await browser.close();
     if(app.exitCode===null) {app.kill(); await once(app,'exit',{signal:AbortSignal.timeout(5000)});}
     rmSync(tmp,{recursive:true,force:true});
+    if(privateRoot)rmSync(privateRoot,{recursive:true,force:true});
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

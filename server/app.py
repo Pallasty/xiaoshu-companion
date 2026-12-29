@@ -548,11 +548,13 @@ class CompanionRuntime:
         )
 
 
+node_directory.check_windows_boundary()
 RUNTIME = CompanionRuntime()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    node_directory.check_windows_boundary()
     if SETTINGS.web_dir.exists():
         logger.info("Serving mobile PWA from %s", SETTINGS.web_dir)
     # Optional eager warmup (skip in unit tests via env var).
