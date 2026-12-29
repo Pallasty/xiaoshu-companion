@@ -1,6 +1,7 @@
 //! Candidate generation and selection receive only the designated support examples.
 use crate::graph::{Error, Example, Graph, Node, Result, Source};
 use std::cmp::Ordering;
+pub mod relay;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Task {
@@ -302,6 +303,68 @@ pub fn buds(
     seed: u64,
     width: usize,
 ) -> Result<(Network, String, Cost)> {
+    search_buds(base, rows, seed, width, Retention::Wire)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retention {
+    Wire,
+    Novel,
+    Chain,
+}
+
+fn signature(net: &Network) -> Result<u64> {
+    let mut bits = 0u64;
+    for x in 0..16 {
+        let row = Example {
+            ticks: 4,
+            bits: x,
+            label: false,
+        };
+        for (id, v) in net.graph.states(row, 4)? {
+            if id >= 2 {
+                bits |= u64::from(v >= 0.) << (16 * (id - 2) + x as usize);
+            }
+        }
+    }
+    Ok(bits)
+}
+
+fn diverse(trials: Vec<(Score, Network, String)>, width: usize) -> Result<Vec<(Network, String)>> {
+    let mut pool = trials
+        .into_iter()
+        .map(|(_, m, w)| Ok((signature(&m)?, m, w)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut kept = Vec::new();
+    let mut signatures: Vec<u64> = Vec::new();
+    for _ in 0..width {
+        let mut pick = 0;
+        let mut best = 0;
+        for (i, (sig, _, _)) in pool.iter().enumerate() {
+            let distance = signatures
+                .iter()
+                .map(|s| (s ^ sig).count_ones())
+                .min()
+                .unwrap_or(0);
+            if distance > best {
+                best = distance;
+                pick = i;
+            }
+        }
+        let (sig, model, wire) = pool.remove(pick);
+        signatures.push(sig);
+        kept.push((model, wire));
+    }
+    Ok(kept)
+}
+
+pub fn search_buds(
+    base: &Network,
+    rows: &[Example],
+    seed: u64,
+    width: usize,
+    policy: Retention,
+) -> Result<(Network, String, Cost)> {
     if !matches!(width, 1 | 3) || base.graph.size() != (2, 2) || base.old != 0 || base.head != 1 {
         return Err(Error::InvalidData);
     }
@@ -315,7 +378,14 @@ pub fn buds(
                 let mut rng = Rng(seed.wrapping_add((1000 * round + 100 * rank + j) as u64));
                 let mut next = parent.clone();
                 let h = next.graph.add(0.5 * rng.draw())?;
-                let src = (seed as usize % (h + 1) + round + j) % (h + 1);
+                if h != round + 2 {
+                    return Err(Error::InvalidData);
+                }
+                let src = if policy == Retention::Chain {
+                    [0, 2, 3, 3][round]
+                } else {
+                    (seed as usize % (h + 1) + round + j) % (h + 1)
+                };
                 next.graph.connect(h, Source::Input, rng.draw())?;
                 next.graph.connect(h, Source::Previous(src), rng.draw())?;
                 next.graph.connect(parent.head, Source::Now(h), 0.)?;
@@ -326,6 +396,10 @@ pub fn buds(
         trials.sort_by(|a, b| a.0.compare(&b.0));
         if trials[0].0.compare(&best.0).is_lt() {
             best = trials[0].clone();
+        }
+        if policy == Retention::Novel {
+            parents = diverse(trials, width)?;
+            continue;
         }
         parents.clear();
         let mut repeats = vec![];
