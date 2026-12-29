@@ -1,0 +1,26 @@
+{
+  "fit": {
+    "all_determined": 12,
+    "determined": 402,
+    "unknown": 78,
+    "wrong": 0
+  },
+  "fit_and_dev": {
+    "all_determined": 48,
+    "determined": 480,
+    "unknown": 0,
+    "wrong": 0
+  },
+  "partial": {
+    "determined": 1944,
+    "facts_and_rule": 4280,
+    "missing_facts": 920,
+    "unsettled_rule": 632,
+    "veto": 3888
+  },
+  "pins": {
+    "AUDIT.md": "9be7cda325cc7419c36dbd3f6ce667223223d8361b6344da3ffc37b20c3b00b0",
+    "history.json": "73c4723a083784b30abe7d9baf8126b004d1074c3f56fc4194412242416eaa40",
+    "questions.json": "fce96333f0024281cd6bfcdd275134e1757121c6dde485523cffef889fcfee71"
+  }
+}
