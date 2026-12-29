@@ -251,7 +251,54 @@ def _windows_snapshot(host: str, node: str, *, now: int) -> tuple[str, list[str]
         return '系统状态未知', ['系统快照不可用']
 
 
-async def _observe(profile, runtime, node=None, host=''):
+def _windows_node(host: str, *, now_ns: int | None = None) -> tuple[str, list[str]]:
+    """Linux receiver receipt; never infer W3 from session presence or the legacy snapshot."""
+    unknown = '系统状态未知'
+    invalid = (unknown, ['节点响应未通过校验'])
+    try:
+        path = Path(os.environ['XIAOSHU_WINDOWS_NODE'])
+        binding = os.environ['XIAOSHU_WINDOWS_BINDING']
+        if (not host or not re.fullmatch('[0-9a-f]{32}', binding)
+                or path.name != 'windows-node.json' or not path.is_absolute() or path.resolve() != path):
+            return invalid
+        folder = path.parent.lstat()
+        if folder.st_uid != os.geteuid() or stat.S_IMODE(folder.st_mode) != 0o700:
+            return invalid
+        data = json.loads(_private(path), object_pairs_hook=_unique_object)
+        if not isinstance(data, dict) or data.get('schema') != 'ab.windows.binding.v1':
+            return invalid
+        if data == {'schema': 'ab.windows.binding.v1', 'state': 'revoked'}:
+            return unknown, ['节点配对已撤销']
+        base = {'schema', 'host', 'binding', 'pin', 'state'}
+        if (not isinstance(data.get('host'), str) or not data['host'].isascii()
+                or data['host'].lower() != host.lower() or data.get('binding') != binding
+                or not isinstance(data.get('pin'), str)
+                or not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}', data['pin'])):
+            return invalid
+        if set(data) == base and data['state'] in ('paired', 'unknown'):
+            return unknown, ['已配对 · 待采样' if data['state'] == 'paired' else '节点响应未确认']
+        if (set(data) != base | {'received_ns', 'boot_id', 'resources_v1'} or data['state'] != 'fresh'
+                or type(data['received_ns']) is not int or data['received_ns'] <= 0
+                or data['boot_id'] != Path('/proc/sys/kernel/random/boot_id').read_text().strip()):
+            return invalid
+        if now_ns is None:
+            now_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        elapsed = now_ns - data['received_ns']
+        if elapsed < 0:
+            return invalid
+        if elapsed > 60_000_000_000:
+            return unknown, ['节点响应已过期']
+        resources = _windows_resources(data['resources_v1'])
+        return f'Windows 节点已响应（{elapsed // 1_000_000_000} 秒前）', resources or ['资源未确认']
+    except (KeyError, OSError, ValueError, RecursionError, RuntimeError):
+        return unknown, ['节点记录不可用']
+
+
+def _w3_configured():
+    return 'XIAOSHU_WINDOWS_NODE' in os.environ or 'XIAOSHU_WINDOWS_BINDING' in os.environ
+
+
+async def _observe(profile, runtime, node=None, host='', *, paired=False):
     if profile == 'local':
         resources, ab, model = await asyncio.gather(
             _bounded(asyncio.to_thread(_resources)), _bounded(runtime.ab.get_status()),
@@ -263,6 +310,14 @@ async def _observe(profile, runtime, node=None, host=''):
         status = await _bounded(_proxy_status())
         return '回环代理健康检查', '主机状态未知', [status or '隧道或代理未确认', 'HA 服务未单独核验']
     if profile == 'windows':
+        if paired:
+            signal = 'AB 会话未绑定'
+            if node:
+                value = await _bounded(asyncio.to_thread(_presence, node, now=int(time.time())))
+                signal = (value or 'AB 心跳未确认').replace('AB ', 'AB 会话', 1)
+            item = await _bounded(asyncio.to_thread(_windows_node, host))
+            status, samples = item or ('系统状态未知', ['节点记录不可用'])
+            return 'Windows 节点 / AB 会话', status, [signal, *samples]
         if node:
             now = int(time.time())
             signal, observation = await asyncio.gather(
@@ -275,6 +330,26 @@ async def _observe(profile, runtime, node=None, host=''):
             return 'AB 会话记录 / 系统核验', status, [*details, *samples]
         return '家庭登记', '状态未知', ['未接入受信心跳']
     return '家庭预登记', '已登记 · 待配对', ['未接入，不探测']
+
+
+async def recheck_windows(rows):
+    """Re-project after waiting for other devices so a revoked receipt cannot survive."""
+    if not _w3_configured():
+        return
+    row = next((entry for entry in rows if entry['key'] == 'node:windows'), None)
+    if not row:
+        return
+
+    def recheck():
+        host, routes, management, _ = _registry(Path(os.environ['XIAOSHU_NODE_REGISTRY']))['windows']
+        if (not host or row['name'] != _PROFILES['windows'][0] + ' · ' + host
+                or routes != row['addresses'] or management != row['management_ip']):
+            return None
+        return _windows_node(host)
+
+    result = await _bounded(asyncio.to_thread(recheck))
+    status, samples = result or ('系统状态未知', ['节点记录不可用'])
+    row.update(status=status, capabilities=row['capabilities'][:1] + samples)
 
 
 async def snapshot(runtime, *, allow_presence=False):
@@ -291,8 +366,9 @@ async def snapshot(runtime, *, allow_presence=False):
         if host:
             name += ' · ' + host
         binding = node if allow_presence else None
-        source, status, details = await _observe(profile, runtime, binding, host)
-        live = profile in ('local', 'automation') or bool(binding)
+        paired = profile == 'windows' and allow_presence and _w3_configured()
+        source, status, details = await _observe(profile, runtime, binding, host, paired=paired)
+        live = profile in ('local', 'automation') or bool(binding) or paired
         return dict(key='node:' + profile, kind='satellite' if profile == 'iphone6s' else 'node',
                     name=name, aliases=aliases, addresses=addresses, management_ip=management,
                     rooms=[], source=source,

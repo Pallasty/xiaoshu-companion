@@ -67,3 +67,16 @@ python -m scripts.windows_snapshot
 - `windows` 无有效系统快照时系统状态未知，`laptop` 和 `iphone6s` 为预登记。不会自动绑定在线浏览器，不扫描、唤醒或执行任务。普通语音和公共设备接口不包含这些档案。
 
 验证：`bash scripts/verify_memory.sh tests/test_windows_snapshot.py tests/test_workstation_status.py tests/test_node_directory.py tests/test_device_directory.py`，以及配置好 Playwright 后执行 `node tests/test_broadcast_loopback.cjs`。线上仅检查版本、匿名拒绝、回环健康和私有档案投影；家长正向交互使用隔离测试家庭或由家长在已解锁终端验收。
+
+## W3 · 已配对的 Windows 原生节点（可选）
+
+与 Agent Bridge `apps/windows-node/pairing.py` 配套。仅使用同一 Linux 主机、同一服务用户的本地私有文件；不通过 Web 登录或控制工作站。在受信 SSH 别名和主机公钥已独立核验后，由操作员显式配对。目录侧使用两个参数：
+
+- `XIAOSHU_WINDOWS_NODE`：配对目录下 `windows-node.json` 的绝对路径。父目录归当前用户且模式 0700，文件为用户私有普通文件，不使用软链接。
+- `XIAOSHU_WINDOWS_BINDING`：该次配对返回的 32 位小写十六进制代次编号。`windows.host` 必须匹配 Windows 计算机名；更换身份或重新配对需重新确认编号，不自动跟随文件切换。
+
+只要任一参数存在就进入 W3，配置残缺、未确认、过期、撤销或文件异常时不回退旧 SSH 快照。`ab_node` 此时只控制独立的会话查询，未配置时显示「AB 会话未绑定」，不是节点注册前置条件。仍需高级家长授权、未锁定、`home_status` 和原节点读取权限；向家长返回前再读一次 W3 状态并复核权限。目录不返回原始配对编号、指纹、启动标识或路径。
+
+同一启动周期内按 Linux `CLOCK_BOOTTIME` 判断（包括休眠）：0 至 60 秒显示上一次「Windows 节点已响应」与资源；未来、跨启动或过期不展示数值。按需刷新才重读；已经显示的页面不会推送更新。前台采集退出后仍可能在时效内，不表示进程常驻，更不是系统在线、AB 会话或任务完成。撤销后下次读取隐藏资源；撤销不删除 SSH 配对。回滚应先在 AB 侧撤销并让家长重锁，再经批准移除两个变量及不再使用的旧快照配置，按发布流程重载服务。
+
+隔离验证：`bash scripts/verify_memory.sh tests/test_windows_node.py`。另用 `XIAOSHU_TEST_W3=1 node tests/test_broadcast_loopback.cjs` 检查合成家庭在五档窗口下的有效、过期、撤销和重锁状态；不设置该变量仍验证旧快照路径。

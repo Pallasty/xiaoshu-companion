@@ -877,6 +877,8 @@ async def parent_device_directory(request: Request):
         extra = {"ha_readonly": RUNTIME.ha_readonly.status, "media_snapshot": media_registry.enrich(entries)}
         entries.extend(mapped)
         entries.extend(nodes)
+    if allow_presence:
+        await node_directory.recheck_windows(entries if scope == 'nodes' else nodes)
     current = authorized_member()
     if (not current or current.member_id != member.member_id
             or (allow_presence and not _can_access_freehand(current))):
