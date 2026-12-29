@@ -9,6 +9,8 @@ import httpx
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .task_broker import TaskClient, member_call
+
 
 def _confirmation_time():
     # Suspending the host must not extend a pending confirmation.
@@ -55,12 +57,21 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         return bool(member and enabled and member_policy(
             member.member_id, member.display_name, member.role)['desktop_agent_enabled'])
 
+    @router.get('/freehand/binding')
+    async def binding(request: Request):
+        grant = authorize(request, node=True)
+        client = runtime.freehand_sessions
+        if not isinstance(client, TaskClient):
+            return {'independent': False}
+        owner = runtime.verify_advanced_token(grant)
+        return {'independent': True, 'reference': client.reference(owner, grant.strip()), 'member': owner}
+
     @router.get('/freehand/sessions')
     async def sessions(request: Request):
-        authorize(request, node=True)
+        grant = authorize(request, node=True)
         fh = runtime.freehand_sessions
         try:
-            rows = await asyncio.to_thread(fh.sessions)
+            rows = await member_call(runtime, grant, fh.sessions)
         except (OSError, ValueError):
             authorize(request, node=True)
             raise HTTPException(503, 'sessions_unavailable') from None
@@ -70,7 +81,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         # The current allowlist and list window take precedence over a saved reference.
         visible = next((row['id'] for row in rows if focus and row['id'] == focus.sid), None)
         return {'sessions': rows, 'can_send': send_enabled(grant), 'focus': visible,
-                'can_rehearse': send_enabled(grant, rehearsal=True),
+                'can_rehearse': send_enabled(grant, rehearsal=True) and any(r.get('can_rehearse') is True for r in rows),
                 'focus_unavailable': bool(focus and not visible)}
 
     @router.post('/freehand/focus')
@@ -87,7 +98,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         if set(data) != {'sid'} or not isinstance(data['sid'], str):
             raise HTTPException(400, 'session_required')
         try:
-            info = await asyncio.to_thread(fh.session_info, data['sid'])
+            info = await member_call(runtime, grant, fh.session_info, data['sid'])
         except (OSError, ValueError):
             raise HTTPException(404, 'session_unavailable') from None
         authorize(request, node=True)
@@ -98,9 +109,9 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
 
     @router.get('/freehand/sessions/{sid}')
     async def history(request: Request, sid: str, before: int = 0):
-        authorize(request, node=True)
+        grant = authorize(request, node=True)
         try:
-            result = await asyncio.to_thread(runtime.freehand_sessions.history, sid, before)
+            result = await member_call(runtime, grant, runtime.freehand_sessions.history, sid, before)
         except (OSError, ValueError):
             raise HTTPException(404, 'history_unavailable') from None
         authorize(request, node=True)
@@ -155,7 +166,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         prepared = tickets.prepare(grant, action)
         ticket = prepared['ticket']
         try:
-            result = await asyncio.to_thread(runtime.freehand_sessions.simulate, 'prepare', sid, action[2], ticket)
+            result = await member_call(runtime, grant, runtime.freehand_sessions.simulate, 'prepare', sid, action[2], ticket)
             if (result != 'prepared' or (grant, action) != rehearsal_action(request, sid, data)
                     or ticket not in tickets.pending):
                 raise HTTPException(409, 'rehearsal_changed')
@@ -174,12 +185,12 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             raise HTTPException(400, 'unexpected_fields')
         tickets.consume(grant, action, data)
         try:
-            result = await asyncio.to_thread(runtime.freehand_sessions.simulate, 'simulate', sid, action[2], data['ticket'])
+            result = await member_call(runtime, grant, runtime.freehand_sessions.simulate, 'simulate', sid, action[2], data['ticket'])
         except (OSError, ValueError):
             result = 'unknown'
         if (grant, action) != rehearsal_action(request, sid, data):
             raise HTTPException(409, 'rehearsal_changed')
-        return {'result': result if result in ('simulated', 'rejected') else 'unknown'}
+        return {'result': result if result in ('simulated', 'rejected') else 'unknown', 'delivery': 'not_sent'}
 
     def router_action(request, rehearsal):
         grant = authorize(request)

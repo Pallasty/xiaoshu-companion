@@ -1,0 +1,131 @@
+"""No production grants, sessions, messages or project data."""
+from concurrent.futures import ThreadPoolExecutor
+import threading
+
+import pytest
+
+from scripts.verify_task_boundary import seed, SID, OTHER
+
+
+@pytest.fixture
+def gate(tmp_path):
+    from scripts.task_broker import Broker
+    from server.task_broker import credentials, fingerprint
+    seed(tmp_path)
+    broker = Broker(tmp_path, {'/demo', '/demo-private'})
+    auth = credentials('dad', 'fixture-parent-token', broker.generation)
+    proposal = dict(op='approve', member='dad', project='/demo', sid=SID,
+                    rights=['tasks', 'sessions', 'history', 'simulate'], ttl=30,
+                    reference=fingerprint(auth['proof'], broker.generation))
+    assert 'fixture-parent-token' not in str(auth)
+    return broker, auth, proposal
+
+
+def test_socket_cannot_grant_or_use_reference(gate):
+    broker, auth, allow = gate
+    with pytest.raises(ValueError):
+        broker.dispatch({'op':'sessions', **auth})
+    with pytest.raises(ValueError):
+        broker.dispatch({**allow, **auth})
+    broker.control(allow)
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='sessions', member='dad', proof=allow['reference']))
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='sessions', **dict(auth, member='mom')))
+    assert [r['id'] for r in broker.dispatch(dict(op='sessions', **auth))] == [SID]
+    assert len(broker.dispatch(dict(op='tasks', limit=10, **auth))['recent_sessions']) == 2
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='history', sid=OTHER, before=0, **auth))
+
+
+def test_minimal_rights_and_expiry(gate, monkeypatch):
+    import scripts.task_broker as module
+    broker, auth, allow = gate
+    now = [100]
+    monkeypatch.setattr(module, 'clock', lambda: now[0])
+    broker.control(dict(allow, rights=['sessions']))
+    assert not broker.dispatch(dict(op='sessions', **auth))[0]['can_rehearse']
+    for op in [dict(op='tasks', limit=1), dict(op='history', sid=SID, before=0),
+               dict(op='prepare', sid=SID, text='fixture', ref='a'*64)]:
+        with pytest.raises(ValueError):
+            broker.dispatch(dict(op, **auth))
+    now[0] += 30
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='sessions', **auth))
+    with pytest.raises(ValueError):
+        broker.control(allow)
+
+
+def test_inflight_page_cannot_outlive_revoke(gate, monkeypatch):
+    broker, auth, allow = gate
+    broker.control(allow)
+    entered, release = threading.Event(), threading.Event()
+    from server.freehand_sessions import FreehandSessions
+    original = FreehandSessions.history
+
+    def pause(*args):
+        result = original(*args)
+        entered.set()
+        assert release.wait(4)
+        return result
+
+    monkeypatch.setattr(FreehandSessions, 'history', pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(broker.dispatch, dict(op='history', sid=SID, before=0, **auth))
+        assert entered.wait(3)
+        broker.control(dict(op='revoke', reference=allow['reference']))
+        release.set()
+        with pytest.raises(ValueError):
+            future.result()
+    with pytest.raises(ValueError):
+        broker.control(allow)
+
+
+def test_revocation_blocks_pending_message(gate):
+    broker, auth, allow = gate
+    broker.control(allow)
+    item = dict(sid=SID, text='fixture', ref='c'*64, **auth)
+    assert broker.dispatch(dict(item, op='prepare')) == 'prepared'
+    assert broker.dispatch(dict(auth, op='revoke')) == 'revoked'
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(item, op='simulate'))
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='history', sid=SID, before=1, **auth))
+
+
+@pytest.mark.parametrize('patch', [dict(project='/other'), dict(rights=['send']), dict(ttl=True),
+                                   dict(ttl=46), dict(sid='../bad'), dict(extra='anything')])
+def test_invalid_local_decision(gate, patch):
+    broker, _, allow = gate
+    with pytest.raises(ValueError):
+        broker.control(dict(allow, **patch))
+
+
+def test_generation_and_session_are_not_transferable(gate):
+    broker, auth, allow = gate
+    broker.control(allow)
+    broker.generation = 'different'
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(op='sessions', **auth))
+
+
+def test_concurrent_submit_consumes_only_once(gate):
+    broker, auth, allow = gate
+    broker.control(allow)
+    item = dict(sid=SID, text='fixture', ref='b'*64, **auth)
+    assert broker.dispatch(dict(item, op='prepare')) == 'prepared'
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda _: broker.dispatch(dict(item, op='simulate')), range(2)))
+    assert sorted(replies) == ['rejected', 'simulated']
+
+
+def test_old_pending_not_usable_by_different_grant(gate):
+    from server.task_broker import credentials, fingerprint
+    broker, auth, allow = gate
+    broker.control(allow)
+    other = credentials('dad', 'second', broker.generation)
+    broker.control(dict(allow, reference=fingerprint(other['proof'], broker.generation)))
+    item = dict(sid=SID, text='fixture', ref='b'*64)
+    assert broker.dispatch(dict(item, op='prepare', **auth)) == 'prepared'
+    assert broker.dispatch(dict(item, op='simulate', **other)) == 'rejected'
+    assert broker.dispatch(dict(item, op='simulate', **auth)) == 'simulated'

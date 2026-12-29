@@ -90,6 +90,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   function clear() {
     el('routerResult').textContent = '';
     canSend = rehearse = false;
+    el('fhBinding').textContent = ''; el('fhBinding').hidden = true;
     version++;
     if (dialog.open) dialog.close();
     select.replaceChildren(); log.replaceChildren(); input.value = '';
@@ -126,7 +127,9 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     }
   }
   async function refresh() {
-    const v = ++version, previous = select.value;
+    const v = ++version, previous = select.value, grant = getGrant();
+    const binding = el('fhBinding');
+    binding.hidden = true; binding.textContent = '';
     showFocus(false);
     status.textContent = '正在读取…';
     el('fhSend').disabled = true;
@@ -155,6 +158,13 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
         log.replaceChildren(); input.value = ''; status.textContent = e.message;
         canSend = false; input.disabled = true; el('fhSend').disabled = true;
         el('fhMore').hidden = true; select.replaceChildren();
+        try {
+          const info = await api('/api/parent/freehand/binding');
+          if (v === version && grant === getGrant() && info.independent && /^[a-f0-9]{64}$/.test(info.reference)) {
+            binding.textContent = `本机独立授权待核实，请核对成员 ${info.member} 和关联码，批准后刷新：${info.reference}`;
+            binding.hidden = false;
+          }
+        } catch (_) { /* Keep the dialog cleared. */ }
       }
     }
   }

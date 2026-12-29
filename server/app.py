@@ -67,6 +67,7 @@ from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .freehand_sessions import FreehandSessions
+from .task_broker import TaskClient, member_call
 from . import task_focus
 from .broadcast_receipts import BroadcastReceipts
 from .parent_operations import build_operations
@@ -506,7 +507,9 @@ class CompanionRuntime:
 
     def issue_advanced_token(self, member_id: str) -> tuple[str, int]:
         now = time.time()
-        self.advanced_tokens = {k: v for k, v in self.advanced_tokens.items() if v[1] > now}
+        for expired, (_, until) in list(self.advanced_tokens.items()):
+            if until <= now:
+                self.revoke_advanced_token(expired)
         tok = secrets.token_urlsafe(24)
         self.advanced_tokens[tok] = (member_id, now + ADVANCED_TOKEN_TTL_S)
         return tok, int(ADVANCED_TOKEN_TTL_S)
@@ -521,14 +524,22 @@ class CompanionRuntime:
         member_id, expires_at = entry
         now = time.time()
         if expires_at <= now:
-            self.advanced_tokens.pop(tok, None)
+            self.revoke_advanced_token(tok)
             return None
         return member_id
 
-    def revoke_advanced_token(self, token: str | None) -> None:
+    def revoke_advanced_token(self, token: str | None):
+        """Remove the local token synchronously; notify the broker without blocking the event loop."""
         tok = str(token or "").strip()
-        if tok:
-            self.advanced_tokens.pop(tok, None)
+        entry = self.advanced_tokens.pop(tok, None)
+        if entry and isinstance(self.freehand_sessions, TaskClient):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self.freehand_sessions.revoke(entry[0], tok)
+            else:
+                return loop.run_in_executor(None, self.freehand_sessions.revoke, entry[0], tok)
+        return None
 
     async def warmup(self) -> None:
         logger.info("Warming up local ASR, speaker ID, Kokoro Mandarin TTS, and CPU vision lenses...")
@@ -1289,6 +1300,18 @@ async def get_member_agent_policy(member_id: str):
     )
 
 
+async def _withdraw_task_access(member_id: str):
+    client = RUNTIME.freehand_sessions
+    if not isinstance(client, TaskClient):
+        return
+    client.focus.clear(member_id)
+    # Clear the affected advanced grants locally before awaiting any external acknowledgement.
+    jobs = [RUNTIME.revoke_advanced_token(token) for token, (mid, _) in list(RUNTIME.advanced_tokens.items())
+            if mid == member_id]
+    if not all(await asyncio.gather(*(job for job in jobs if job is not None))):
+        logger.warning('Task broker revocation not acknowledged; local grants removed')
+
+
 @app.post("/api/household/members/{member_id}/agent_policy")
 async def update_member_agent_policy(member_id: str, payload: dict[str, Any] = Body(...)):
     """Update parent-only host read/write directory whitelists and computer-node task permission."""
@@ -1311,6 +1334,8 @@ async def update_member_agent_policy(member_id: str, payload: dict[str, Any] = B
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
     if updated is None:
         return JSONResponse({"ok": False, "error": f"未找到成员 {member_id}"}, status_code=404)
+    if not updated.effective_agent_policy().get('allow_node_tasks'):
+        await _withdraw_task_access(member_id)
     return JSONResponse(
         {
             "ok": True,
@@ -1334,7 +1359,7 @@ async def get_parent_node_tasks(request: Request, member_id: str | None = None, 
     owner = authorized()
     if not owner:
         return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
-    snap = await asyncio.to_thread(query_node_tasks, limit=limit)
+    snap = await member_call(RUNTIME, grant, query_node_tasks, limit=limit)
     if authorized() != owner:
         return JSONResponse({"ok": False, "error": "parent_grant_required"}, status_code=403)
     snap.pop('db_path', None)
@@ -2273,13 +2298,14 @@ async def setup_advanced_passcode(request: Request, payload: dict[str, Any] = Bo
             return JSONResponse({"ok": False, "error": "current_passcode_or_unlock_required"}, status_code=403)
 
     RUNTIME.store.set_setting("advanced_passcode_hash", _hash_advanced_passcode(new_code))
-    RUNTIME.advanced_tokens.clear()
+    pending = [RUNTIME.revoke_advanced_token(t) for t in list(RUNTIME.advanced_tokens)]
     RUNTIME.freehand_sessions.focus.reset()
     sessions = list(RUNTIME.sessions.values())
     for session in sessions:
         _clear_personal(session, "passcode_changed")
     for session in sessions:
         await _cancel_active_turn(session)
+    await asyncio.gather(*(job for job in pending if job is not None))
     new_tok, ttl_s = RUNTIME.issue_advanced_token(member.member_id)
     return JSONResponse(
         {
@@ -2334,7 +2360,9 @@ async def lock_advanced_config(request: Request, payload: dict[str, Any] = Body(
         if reason not in allowed_reasons:
             reason = "manual_or_unspecified"
         _record_lock_event(None, f"advanced_lock:{reason}")
-    RUNTIME.revoke_advanced_token(tok)
+    pending = RUNTIME.revoke_advanced_token(tok)
+    if pending is not None:
+        return JSONResponse({"ok": True, "broker_revoked": await pending})
     return JSONResponse({"ok": True})
 
 
@@ -2415,6 +2443,8 @@ async def update_member_advanced_policy(
 
     overrides[member_id] = cur
     _save_member_advanced_overrides(overrides)
+    if 'desktop_agent_enabled' in payload and not cur['desktop_agent_enabled']:
+        await _withdraw_task_access(member_id)
     effective = _effective_member_advanced_policy(member.member_id, member.display_name, member.role)
     return JSONResponse({"ok": True, "member_id": member_id, "policy": effective})
 
@@ -2459,6 +2489,10 @@ async def update_role_workflow(role: str, request: Request, payload: dict[str, A
     saved = {r: load_role_workflow(r) for r in role_workflows.ROLES}
     saved[role] = updated
     RUNTIME.store.set_setting(role_workflows.SETTING_KEY, json.dumps(saved, ensure_ascii=False))
+    if 'parent_node_tasks' not in role_workflows.effective_tools(updated):
+        for member in RUNTIME.store.list_members():
+            if member.role == role:
+                await _withdraw_task_access(member.member_id)
     return JSONResponse(_role_workflows_response(), headers={"Cache-Control": "no-store"})
 
 
@@ -3867,7 +3901,7 @@ async def _handle_turn(
                     reply_text = '没有有效的关注任务。请在 Freehand 窗口选择会话并点“跨端关注”。'
                 else:
                     try:
-                        info = await asyncio.to_thread(fh.session_info, ref.sid)
+                        info = await member_call(RUNTIME, grant, fh.session_info, ref.sid)
                     except (OSError, ValueError):
                         info = None
                     if not session.owns(turn):
@@ -3882,7 +3916,7 @@ async def _handle_turn(
                             reply_text = task_focus.describe(ref, info)
             elif allowed():
                 try:
-                    rows = await asyncio.to_thread(RUNTIME.freehand_sessions.sessions)
+                    rows = await member_call(RUNTIME, grant, RUNTIME.freehand_sessions.sessions)
                 except (OSError, ValueError):
                     if allowed():
                         reply_text = 'Freehand 会话暂不可用，未确认运行状态。'
@@ -5189,11 +5223,14 @@ async def _set_privacy_lock(source: SessionRecord, locked: bool) -> None:
     """Revoke all live bindings for this member before yielding to any other turn."""
     mid = source.member_id
     RUNTIME.store.set_setting(f"privacy_lock:{mid}", "1" if locked else "0")
+    revocations = []
     if locked:
         RUNTIME.freehand_sessions.focus.clear(mid)
         for grant, (owner, _) in list(RUNTIME.advanced_tokens.items()):
             if owner == mid:
-                RUNTIME.revoke_advanced_token(grant)
+                pending = RUNTIME.revoke_advanced_token(grant)
+                if pending is not None:
+                    revocations.append(pending)
     peers = []
     for peer in list(RUNTIME.sessions.values()):
         if peer.member_id != mid:
@@ -5208,6 +5245,8 @@ async def _set_privacy_lock(source: SessionRecord, locked: bool) -> None:
             _clear_personal(peer, "manual_lock")
         if peer.socket:
             peers.append(peer)
+    if revocations and not all(await asyncio.gather(*revocations)):
+        logger.warning('Task broker revocation not acknowledged; local grants removed')
     for peer in peers:
         if peer.member_id != mid or peer.privacy_locked != locked:
             continue

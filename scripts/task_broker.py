@@ -1,5 +1,9 @@
 """Bounded foreground task view. No real send operation and no daemon credentials."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import selectors
+import sys
 from contextlib import closing
 import hashlib
 import os
@@ -14,6 +18,7 @@ import time
 from server.freehand_sessions import FreehandSessions, _SID
 from server.router_executor import private_folder, same_user
 from server.task_broker import encode, receive
+from scripts.task_grants import Authority
 
 
 def clock():
@@ -31,13 +36,35 @@ class Broker:
         self.projects = tuple(sorted(projects))
         self.db = root / 'tasks.db'
         self.sessions = FreehandSessions(root, set(projects), allow_send=False)
+        self.generation = secrets.token_hex(16)
+        self.authority = Authority(self.projects, lambda: clock())
         self.pending = {}
         self.used = set()
 
-    def tasks(self, limit):
+    def control(self, data):
+        return self.authority.decide(data)
+
+    def dispatch(self, packet):
+        if not isinstance(packet, dict):
+            raise ValueError
+        data = packet.copy()
+        member = data.pop('member', None)
+        key = self.authority.identify(data.pop('proof', None), self.generation)
+        if data == {'op': 'revoke'}:
+            return self.control({'op': 'revoke', 'reference': key})
+        grant = self.authority.check(key, member, data)
+        if data['op'] in ('prepare', 'simulate'):
+            with self.authority.lock:
+                self.authority.check(key, member, data)
+                return self.handle(data, grant, key)
+        result = self.handle(data, grant, key)
+        self.authority.check(key, member, data)  # discard pages completed after revocation
+        return result
+
+    def tasks(self, limit, projects):
         if type(limit) is not int or not 1 <= limit <= 30 or not stat.S_ISREG(self.db.lstat().st_mode):
             raise ValueError
-        slots = ','.join('?' for _ in self.projects)
+        slots = ','.join('?' for _ in projects)
         now = int(time.time())
         with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True, timeout=.4)) as db:
             db.execute('PRAGMA trusted_schema=OFF')
@@ -47,35 +74,41 @@ class Broker:
             # The plans table has no authoritative project binding. Do not infer one.
             rows = db.execute(f'''SELECT cwd, started_at, ended_at FROM sessions
                 WHERE cwd COLLATE BINARY IN ({slots}) AND typeof(started_at)='integer'
-                ORDER BY started_at DESC LIMIT ?''', (*self.projects, limit)).fetchall()
+                ORDER BY started_at DESC LIMIT ?''', (*projects, limit)).fetchall()
             presence = db.execute(f'''SELECT cwd, last_heartbeat_at FROM agent_presence
                 WHERE cwd COLLATE BINARY IN ({slots}) AND typeof(last_heartbeat_at)='integer'
                 AND last_heartbeat_at BETWEEN ? AND ? ORDER BY last_heartbeat_at DESC LIMIT ?''',
-                                  (*self.projects, now - 60, now, limit)).fetchall()
+                                  (*projects, now - 60, now, limit)).fetchall()
         recent = [dict(project=Path(cwd).name, started_at=start, open=end in (None, 0, ''))
                   for cwd, start, end in rows]
         return dict(ok=True, scoped=True, active_sessions=[r for r in recent if r['open']],
                     recent_sessions=recent, recent_plans=[], plans_available=False,
                     online_presence=[dict(project=Path(cwd).name, last_heartbeat_at=ts) for cwd, ts in presence])
 
-    def handle(self, data):
+    def handle(self, data, grant=None, key=None):
+        # Only dispatch() is exposed over the socket. Limit the source before selecting any rows.
+        projects = (grant.project,) if grant else self.projects
+        reader = FreehandSessions(self.sessions.home, set(projects)) if grant else self.sessions
         if type(data) is not dict:
             raise ValueError
         op, sid = data.get('op'), data.get('sid')
         if op == 'tasks' and set(data) == {'op', 'limit'}:
-            return self.tasks(data['limit'])
+            return self.tasks(data['limit'], projects)
         if op == 'sessions' and set(data) == {'op'}:
-            return self.sessions.sessions()
+            if grant:
+                row = reader.session_info(grant.sid)
+                return [dict(row, can_rehearse='simulate' in grant.rights)]
+            return reader.sessions()
         if not isinstance(sid, str) or not _SID.fullmatch(sid):
             raise ValueError
         if op == 'info' and set(data) == {'op', 'sid'}:
-            return self.sessions.session_info(sid)
+            return reader.session_info(sid)
         if op == 'history' and set(data) == {'op', 'sid', 'before'}:
             before = data['before']
             if type(before) is not int or not 0 <= before <= 2**31 - 1:
                 raise ValueError
-            result = self.sessions.history(sid, before)
-            current = self.sessions.session_info(sid)
+            result = reader.history(sid, before)
+            current = reader.session_info(sid)
             if any(current[key] != result[key] for key in ('id', 'project', 'updated')):
                 raise ValueError('session changed')
             return result
@@ -86,18 +119,38 @@ class Broker:
                 or text.startswith(('/', '!')) or not isinstance(ref, str) or not re.fullmatch('[0-9a-f]{64}', ref)):
             raise ValueError
         if op == 'prepare':
-            info = self.sessions.session_info(sid)
+            info = reader.session_info(sid)
             identity = (sid, info['project'], hashlib.sha256(text.encode()).digest())
+            if grant:
+                self.authority.check(key, grant.member, data)
+            ref = (key, ref)
             if ref in self.used or len(self.used) >= 64:
                 raise ValueError
             self.used.add(ref)
             self.pending[ref] = (clock() + 45, identity)
             return 'prepared'
         # One serial consumer. Never contact Freehand or retry a lost acknowledgement.
-        deadline, original = self.pending.pop(ref, (0, None))
-        info = self.sessions.session_info(sid)
+        deadline, original = self.pending.pop((key, ref), (0, None))
+        info = reader.session_info(sid)
         identity = (sid, info['project'], hashlib.sha256(text.encode()).digest())
+        if grant:
+            self.authority.check(key, grant.member, data)
         return 'simulated' if clock() < deadline and identity == original else 'rejected'
+
+
+def exchange(broker, peer, deadline):
+    with peer:
+        try:
+            if not same_user(peer) or clock() >= deadline:
+                return
+            data = receive(peer, 16384)
+            if clock() >= deadline:
+                return
+            payload = encode({'result': broker.dispatch(data)})
+            if len(payload) <= 8 * 1024 * 1024 and clock() < deadline:
+                peer.sendall(payload)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, sqlite3.Error):
+            pass
 
 
 def serve(root, projects):
@@ -106,7 +159,7 @@ def serve(root, projects):
     private_folder(folder)
     if any(folder.iterdir()):
         raise ValueError
-    path = folder / f'tasks-{secrets.token_hex(16)}.sock'
+    path = folder / f'tasks-v2-{broker.generation}.sock'
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         listener.bind(str(path))
         try:
@@ -114,26 +167,27 @@ def serve(root, projects):
             listener.listen(4)
             deadline = clock() + 90
             print('ready', flush=True)
-            for _ in range(128):
-                if clock() >= deadline:
-                    break
-                listener.settimeout(deadline - clock())
-                try:
-                    peer, _ = listener.accept()
-                except TimeoutError:
-                    break
-                with peer:
-                    try:
-                        if not same_user(peer):
-                            continue
-                        data = receive(peer, 16384)
-                        if clock() >= deadline:
-                            break
-                        payload = encode({'result': broker.handle(data)})
-                        if len(payload) <= 8 * 1024 * 1024:
-                            peer.sendall(payload)
-                    except (OSError, ValueError, KeyError, TypeError, RecursionError, sqlite3.Error):
-                        continue
+            with selectors.DefaultSelector() as selector, ThreadPoolExecutor(max_workers=4) as pool:
+                selector.register(listener, selectors.EVENT_READ)
+                selector.register(sys.stdin, selectors.EVENT_READ)
+                for _ in range(128):
+                    ready = selector.select(max(0, deadline - clock()))
+                    if not ready or clock() >= deadline:
+                        break
+                    for event, _ in ready:
+                        if event.fileobj is listener:
+                            peer, _ = listener.accept()
+                            pool.submit(exchange, broker, peer, deadline)
+                        else:
+                            # Separate operator pipe/terminal, never an HTTP or socket instruction.
+                            raw = sys.stdin.readline(4097)
+                            if not raw or len(raw) > 4096 or not raw.endswith('\n'):
+                                return
+                            try:
+                                from server.node_directory import _unique_object
+                                print(broker.control(json.loads(raw, object_pairs_hook=_unique_object)), flush=True)
+                            except (ValueError, TypeError, RecursionError):
+                                print('rejected', flush=True)
         finally:
             path.unlink(missing_ok=True)
 

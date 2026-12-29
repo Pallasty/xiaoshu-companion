@@ -88,6 +88,18 @@ async function main() {
       });
       assert.deepEqual(report, [0, '演练完成，未重启路由器', 1, false, '']);
       assert.match(await page.evaluate(() => window.lastPrompt), /abcdef012345.*\n.*独立本机/);
+      await page.evaluate(() => {
+        window.fetch = async url => url.endsWith('/binding')
+          ? {ok:true,json:async()=>({independent:true,member:'dad',reference:'a'.repeat(64)})}
+          : {ok:false,status:503};
+        document.getElementById('fhOpen').click();
+      });
+      await page.locator('#fhBinding').waitFor();
+      assert.match(await page.locator('#fhBinding').textContent(), /dad.*a{64}/);
+      assert.equal(await page.locator('#fhSend').isDisabled(), true);
+      assert.equal(await page.locator('#fhDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1), true);
+      await page.evaluate(()=>window.clearOps());
+      assert.equal(await page.locator('#fhBinding').textContent(), '');
       await page.close();
       console.log(`${width}px: safe rendering, confirmation and lock cleanup passed`);
     }

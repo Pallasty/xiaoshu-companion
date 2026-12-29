@@ -49,6 +49,7 @@ def web():
     assert os.statvfs('/run/tasks').f_flag & os.ST_RDONLY
     sys.path[:0] = ['/app', '/packages']
     import tests.conftest
+    import asyncio
     import uvicorn
     from server import app as api
 
@@ -87,6 +88,26 @@ def web():
         session = sessions + '/' + SID
         request(task, 403, headers={})
         request(task + '?member_id=mom', 403)
+        broker = api.RUNTIME.freehand_sessions
+        first = grant['X-Advanced-Token']
+        alternate = tests.conftest.parent_headers()
+        second = alternate['X-Advanced-Token']
+        request(sessions, 503)
+        assert not request(task)['ok']
+
+        def decision(headers):
+            binding = request('/api/parent/freehand/binding', headers=headers)
+            assert binding['independent'] and binding['member'] == 'dad'
+            assert binding['reference'] not in (first, second)
+            print(binding['reference'], flush=True)
+            assert input() == 'approved'
+
+        decision(grant)
+        request(sessions, 503, headers=alternate)
+        decision(alternate)
+        assert not request(sessions, headers=alternate)['can_rehearse']
+        request(sessions + '/' + SID, 404, headers=alternate)
+        assert not request(task, headers=alternate)['ok']
         snap = request(task)
         assert snap['ok'] and len(snap['active_sessions']) == len(snap['online_presence']) == 1
         assert not snap['plans_available'] and snap['recent_plans'] == []
@@ -104,12 +125,28 @@ def web():
         ticket = request(route + '/prepare', body=data)['ticket']
         approved = dict(data, ticket=ticket, confirm=True)
         request(route, 409, dict(approved, text='changed'))
-        assert request(route, body=approved) == {'result':'simulated'}
+        assert request(route, body=approved) == {'result':'simulated', 'delivery':'not_sent'}
         request(route, 409, approved)
-        api.RUNTIME.store.set_setting('privacy_lock:dad', '1')
+        from types import SimpleNamespace
+        asyncio.run(api._set_privacy_lock(SimpleNamespace(member_id='dad'), True))
         request(task, 403)
         request(sessions, 403)
-        api.RUNTIME.store.set_setting('privacy_lock:dad', '0')
+        for old in (first, second):
+            try:
+                broker.bound('dad', old, broker.sessions)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('broker retained revoked authorization')
+        asyncio.run(api._set_privacy_lock(SimpleNamespace(member_id='dad'), False))
+        grant.clear()
+        grant.update(tests.conftest.parent_headers())
+        request(sessions, 503)
+        decision(grant)
+        assert request(sessions)['sessions']
+        print('revoke', flush=True)
+        assert input() == 'revoked'
+        request(sessions, 503)
         print('stop', flush=True)
         assert input() == 'stopped'
         assert not request(task)['ok']
@@ -134,11 +171,26 @@ def verify(root):
                      '/fixture', '--project', '/demo']
     reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
-    with sp.Popen(broker, stdout=sp.PIPE, text=True) as child:
+    with sp.Popen(broker, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as child:
         try:
             assert line(child) == 'ready'
             with sp.Popen(reader, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as app:
                 try:
+                    def control(data, expected):
+                        child.stdin.write(json.dumps(data) + '\n')
+                        child.stdin.flush()
+                        assert line(child) == expected
+                        app.stdin.write(expected + '\n')
+                        app.stdin.flush()
+
+                    # Simulate the trusted operator outside the Web namespace. No live source.
+                    for rights in (['tasks', 'sessions', 'history', 'simulate'], ['sessions'], ['sessions']):
+                        reference = line(app)
+                        assert len(reference) == 64 and reference.isalnum()
+                        control(dict(op='approve', member='dad', project='/demo', sid=SID, ttl=45,
+                                     rights=rights, reference=reference), 'approved')
+                    assert line(app) == 'revoke'
+                    control(dict(op='revoke', reference=reference), 'revoked')
                     assert line(app) == 'stop'
                     child.terminate()
                     child.wait(5)
@@ -151,7 +203,7 @@ def verify(root):
             if child.poll() is None:
                 child.kill()
     assert before == {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
-    print('isolated HTTP: project-only tasks, history pages, focus, denied live send, simulated once, replay/lock denied, no fallback, unchanged sources')
+    print('isolated HTTP: independent decisions, two grants, partial rights, two-way revoke checks, simulated/not_sent, replay denied, source unchanged')
 
 
 if __name__ == '__main__':

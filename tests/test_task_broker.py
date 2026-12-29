@@ -97,7 +97,7 @@ def test_parent_http_and_focus(env, remote):
     assert response.json()['scoped'] and response.headers['cache-control'] == 'no-store'
     assert 'HIDDEN' not in response.text and 'db_path' not in response.text
     get, post = env.client.get, env.client.post
-    assert get(FH, headers=grant).json()['can_rehearse']
+    assert not get(FH, headers=grant).json()['can_rehearse']  # legacy stub has no broker permission flag
     assert not get(FH, headers=grant).json()['can_send']
     assert get(FH + '/' + OTHER, headers=grant).status_code == 404
     assert post('/api/parent/freehand/focus', headers=grant, json={'sid': SID}).status_code == 200
@@ -112,7 +112,7 @@ def test_parent_http_and_focus(env, remote):
     assert post(url, headers=grant, json=dict(confirmed, text='changed')).status_code == 409
     assert post(url.replace(SID, OTHER), headers=grant, json=confirmed).status_code == 409
     assert post(url, headers=admin(env)[1], json=confirmed).status_code == 409
-    assert post(url, headers=grant, json=confirmed).json() == {'result': 'simulated'}
+    assert post(url, headers=grant, json=confirmed).json() == {'result': 'simulated', 'delivery': 'not_sent'}
     assert post(url, headers=grant, json=confirmed).status_code == 409
 
 
@@ -137,7 +137,7 @@ def test_simulation_rechecks_permissions_and_never_retries(env, remote, monkeypa
         assert env.client.get(TASK, headers=grant).status_code == 403
     response = env.client.post(url, headers=grant, json=data)
     if stop == 'unknown':
-        assert response.json() == {'result': 'unknown'}
+        assert response.json() == {'result': 'unknown', 'delivery': 'not_sent'}
         assert env.client.post(url, headers=grant, json=data).status_code == 409
         submit.assert_called_once()
     else:
@@ -204,3 +204,24 @@ def test_relock_while_waiting_for_freehand(env, remote, monkeypatch):
     monkeypatch.setattr(remote, 'history', lock)
     response = env.client.get(FH + '/' + SID, headers=admin(env)[1])
     assert response.status_code == 403 and 'HIDDEN' not in response.text
+
+
+def test_broker_member_policy_notifies_every_terminal(env, remote, monkeypatch):
+    first = admin(env)[1]
+    second = admin(env)[1]
+    revoke = Mock(return_value=True)
+    monkeypatch.setattr(remote, 'revoke', revoke)
+    response = env.client.post('/api/household/members/dad/agent_policy', headers=first,
+                               json={'allow_node_tasks': False})
+    assert response.status_code == 200
+    for grant in (first, second):
+        revoke.assert_any_call('dad', grant['X-Advanced-Token'])
+        assert env.client.get(FH, headers=grant).status_code == 403
+
+
+def test_no_false_ack_when_broker_gone(env, remote, monkeypatch):
+    grant = admin(env)[1]
+    monkeypatch.setattr(remote, 'revoke', Mock(return_value=False))
+    response = env.client.post('/api/parent/advanced/lock', headers=grant, json={})
+    assert response.json() == {'ok': True, 'broker_revoked': False}
+    assert env.client.get(FH, headers=grant).status_code == 403

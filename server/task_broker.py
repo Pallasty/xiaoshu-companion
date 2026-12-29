@@ -1,4 +1,6 @@
 """Web client for the opt-in, project-limited task and Freehand rehearsal view."""
+import asyncio
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -14,12 +16,24 @@ from .task_focus import TaskFocus
 VIEW = 'XIAOSHU_TASK_VIEW'
 
 
+_binding = ContextVar('task_binding', default=None)
+
+
+def credentials(member, token, generation):
+    proof = hashlib.sha256(encode(['task-view-v2', generation, member, token])).hexdigest()
+    return {'member': member, 'proof': proof}
+
+
+def fingerprint(proof, generation):
+    return hashlib.sha256(encode(['binding-v2', generation, proof])).hexdigest()
+
+
 def endpoint():
     folder = Path(os.environ[VIEW])
     require_mount(folder)
     path, = folder.iterdir()
     info = path.lstat()
-    if (not re.fullmatch(r'tasks-[0-9a-f]{32}\.sock', path.name) or not stat.S_ISSOCK(info.st_mode)
+    if (not re.fullmatch(r'tasks-v2-[0-9a-f]{32}\.sock', path.name) or not stat.S_ISSOCK(info.st_mode)
             or info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
         raise ValueError('invalid task view')
     return path
@@ -45,6 +59,9 @@ def receive(peer, limit):
 
 
 def call(path, op, **kwargs):
+    auth = _binding.get()
+    if not auth:
+        raise ValueError('member binding required')
     try:
         if endpoint() != path:
             raise ValueError
@@ -53,7 +70,7 @@ def call(path, op, **kwargs):
             peer.connect(str(path))
             if not same_user(peer):
                 raise ValueError
-            peer.sendall(encode(dict(op=op, **kwargs)))
+            peer.sendall(encode(dict(op=op, **auth, **kwargs)))
             peer.shutdown(socket.SHUT_WR)
             response = receive(peer, 8 * 1024 * 1024)
         if type(response) is dict and set(response) == {'result'}:
@@ -81,6 +98,26 @@ class TaskClient:
             raise RuntimeError('task_boundary_not_isolated') from None
         self.focus = TaskFocus()
 
+    def bound(self, member, grant, method, *args, **kwargs):
+        if not member or not grant:
+            raise ValueError('member binding required')
+        proof = credentials(member, grant, self.path.stem.removeprefix('tasks-v2-'))
+        marker = _binding.set(proof)
+        try:
+            return method(*args, **kwargs)
+        finally:
+            _binding.reset(marker)
+
+    def reference(self, member, grant):
+        generation = self.path.stem.removeprefix('tasks-v2-')
+        return fingerprint(credentials(member, grant, generation)['proof'], generation)
+
+    def revoke(self, member, grant):
+        try:
+            return self.bound(member, grant, call, self.path, 'revoke') == 'revoked'
+        except ValueError:
+            return False
+
     def sessions(self):
         return call(self.path, 'sessions')
 
@@ -97,3 +134,13 @@ class TaskClient:
         # Never transmit the grant, confirmation ticket or a model/tool envelope.
         ref = hashlib.sha256(ticket.encode('ascii')).hexdigest()
         return call(self.path, phase, sid=sid, text=text, ref=ref)
+
+
+async def member_call(runtime, grant, method, *args, **kwargs):
+    client = runtime.freehand_sessions
+    if isinstance(client, TaskClient):
+        member = runtime.verify_advanced_token(grant)
+        if not member:
+            raise ValueError('expired grant')
+        return await asyncio.to_thread(client.bound, member, grant.strip(), method, *args, **kwargs)
+    return await asyncio.to_thread(method, *args, **kwargs)
