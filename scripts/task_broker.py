@@ -1,4 +1,5 @@
 """Bounded foreground task view. No real send operation and no daemon credentials."""
+from contextlib import ExitStack
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -19,6 +20,7 @@ from server.freehand_sessions import FreehandSessions, _SID
 from server.router_executor import private_folder, same_user
 from server.task_broker import encode, receive
 from scripts.task_grants import Authority
+from scripts.task_receipts import Ledger
 
 
 def clock():
@@ -26,7 +28,7 @@ def clock():
 
 
 class Broker:
-    def __init__(self, root: Path, projects: set[str]):
+    def __init__(self, root: Path, projects: set[str], ledger=None):
         private_folder(root)
         if not 1 <= len(projects) <= 16 or any(not Path(p).is_absolute() or '..' in Path(p).parts
                 or not Path(p).name or str(Path(p)) != p for p in projects):
@@ -38,10 +40,16 @@ class Broker:
         self.sessions = FreehandSessions(root, set(projects), allow_send=False)
         self.generation = secrets.token_hex(16)
         self.authority = Authority(self.projects, lambda: clock())
+        self.ledger = ledger or Ledger()
         self.pending = {}
         self.used = set()
 
     def control(self, data):
+        if data == {'op': 'pulse'}:
+            return self.authority.pulse()
+        if isinstance(data, dict) and set(data) == {'op', 'ref', 'sequence', 'state'} and data['op'] == 'event':
+            self.authority.require_link()
+            return self.ledger.record(data['ref'], data['sequence'], data['state'])
         return self.authority.decide(data)
 
     def dispatch(self, packet):
@@ -101,6 +109,9 @@ class Broker:
             return reader.sessions()
         if not isinstance(sid, str) or not _SID.fullmatch(sid):
             raise ValueError
+        if grant and op == 'receipt' and set(data) == {'op', 'sid', 'ref'}:
+            reader.session_info(sid)
+            return self.ledger.read(grant, data['ref'])
         if op == 'info' and set(data) == {'op', 'sid'}:
             return reader.session_info(sid)
         if op == 'history' and set(data) == {'op', 'sid', 'before'}:
@@ -135,7 +146,11 @@ class Broker:
         identity = (sid, info['project'], hashlib.sha256(text.encode()).digest())
         if grant:
             self.authority.check(key, grant.member, data)
-        return 'simulated' if clock() < deadline and identity == original else 'rejected'
+        if clock() >= deadline or identity != original:
+            return 'rejected'
+        if grant and not self.ledger.reserve(grant, ref):
+            return 'rejected'
+        return 'simulated'
 
 
 def exchange(broker, peer, deadline):
@@ -154,7 +169,8 @@ def exchange(broker, peer, deadline):
 
 
 def serve(root, projects):
-    broker = Broker(root, projects)
+    private_folder(root / 'ledger')
+    broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
     folder = root / 'view'
     private_folder(folder)
     if any(folder.iterdir()):
@@ -167,7 +183,8 @@ def serve(root, projects):
             listener.listen(4)
             deadline = clock() + 90
             print('ready', flush=True)
-            with selectors.DefaultSelector() as selector, ThreadPoolExecutor(max_workers=4) as pool:
+            with selectors.DefaultSelector() as selector, ThreadPoolExecutor(max_workers=4) as pool, ExitStack() as cleanup:
+                cleanup.callback(broker.authority.disconnect)
                 selector.register(listener, selectors.EVENT_READ)
                 selector.register(sys.stdin, selectors.EVENT_READ)
                 for _ in range(128):
@@ -186,7 +203,7 @@ def serve(root, projects):
                             try:
                                 from server.node_directory import _unique_object
                                 print(broker.control(json.loads(raw, object_pairs_hook=_unique_object)), flush=True)
-                            except (ValueError, TypeError, RecursionError):
+                            except (ValueError, TypeError, RecursionError, sqlite3.Error):
                                 print('rejected', flush=True)
         finally:
             path.unlink(missing_ok=True)

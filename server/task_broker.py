@@ -130,6 +130,9 @@ class TaskClient:
     def can_send(self):
         return False
 
+    def receipt(self, sid, ref):
+        return call(self.path, 'receipt', sid=sid, ref=ref)
+
     def simulate(self, phase, sid, text, ticket):
         # Never transmit the grant, confirmation ticket or a model/tool envelope.
         ref = hashlib.sha256(ticket.encode('ascii')).hexdigest()

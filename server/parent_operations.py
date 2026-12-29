@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 import time
 
@@ -176,7 +177,22 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         except BaseException:
             tickets.pending.pop(ticket, None)
             raise
+        prepared['operation'] = hashlib.sha256(ticket.encode('ascii')).hexdigest()
         return prepared
+
+    @router.get('/freehand/sessions/{sid}/receipts/{ref}')
+    async def receipt(request: Request, sid: str, ref: str):
+        grant = authorize(request, node=True)
+        if not send_enabled(grant, rehearsal=True):
+            raise HTTPException(403, 'rehearsal_disabled')
+        try:
+            result = await member_call(runtime, grant, runtime.freehand_sessions.receipt, sid, ref)
+        except (OSError, ValueError):
+            result = {'simulated': True, 'delivery': 'not_sent', 'sequence': None, 'state': 'unknown'}
+        authorize(request, node=True)
+        if not send_enabled(grant, rehearsal=True):
+            raise HTTPException(403, 'rehearsal_disabled')
+        return result
 
     @router.post('/freehand/sessions/{sid}/rehearsal')
     async def simulate(request: Request, sid: str, data: dict = Body(...)):

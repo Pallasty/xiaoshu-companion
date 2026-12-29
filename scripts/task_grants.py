@@ -6,7 +6,7 @@ from threading import RLock
 from server.freehand_sessions import _SID
 from server.task_broker import fingerprint
 
-RIGHT = {'tasks': 'tasks', 'sessions': 'sessions', 'info': 'sessions', 'history': 'history',
+RIGHT = {'receipt': 'simulate', 'tasks': 'tasks', 'sessions': 'sessions', 'info': 'sessions', 'history': 'history',
          'prepare': 'simulate', 'simulate': 'simulate'}
 
 
@@ -24,7 +24,27 @@ class Authority:
         self.projects = projects
         self.clock = clock
         self.lock = RLock()
+        self.until = clock() + 20
+        self.closed = False
         self.entries: dict[str, Grant | None] = {}
+
+    def disconnect(self):
+        with self.lock:
+            self.closed = True
+            for key in self.entries:
+                self.entries[key] = None
+
+    def require_link(self):
+        with self.lock:
+            if self.closed or self.clock() >= self.until:
+                self.disconnect()
+                raise ValueError('restart and reauthorize')
+
+    def pulse(self):
+        with self.lock:
+            self.require_link()
+            self.until = self.clock() + 20
+            return 'alive'
 
     @staticmethod
     def valid(value):
@@ -41,6 +61,7 @@ class Authority:
             if data.get('op') == 'revoke' and set(data) == {'op', 'reference'}:
                 self.entries[key] = None
                 return 'revoked'
+            self.require_link()
             if (set(data) != {'op', 'reference', 'project', 'member', 'sid', 'ttl', 'rights'}
                     or data['op'] != 'approve' or key in self.entries):
                 raise ValueError
@@ -56,6 +77,7 @@ class Authority:
 
     def check(self, key, member, data):
         with self.lock:
+            self.require_link()
             entry = self.entries.get(key)
             if (not entry or entry.member != member or self.clock() >= entry.deadline
                     or RIGHT.get(data.get('op')) not in entry.rights

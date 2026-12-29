@@ -129,3 +129,39 @@ def test_old_pending_not_usable_by_different_grant(gate):
     assert broker.dispatch(dict(item, op='prepare', **auth)) == 'prepared'
     assert broker.dispatch(dict(item, op='simulate', **other)) == 'rejected'
     assert broker.dispatch(dict(item, op='simulate', **auth)) == 'simulated'
+
+
+def test_channel_timeout_requires_restart(gate, monkeypatch):
+    broker, auth, allow = gate
+    broker.control(allow)
+    monkeypatch.setattr(broker.authority, 'clock', lambda: broker.authority.until)
+    with pytest.raises(ValueError):
+        broker.dispatch(dict(auth, op='sessions'))
+    with pytest.raises(ValueError):
+        broker.control({'op': 'pulse'})
+
+
+@pytest.mark.parametrize('end', ['failed', 'cancelled', 'completed'])
+def test_reconcile_after_restart(tmp_path, gate, end):
+    from scripts.task_receipts import Ledger
+    from dataclasses import replace
+    broker, auth, allow = gate
+    broker.control(allow)
+    grant = broker.authority.entries[allow['reference']]
+    ref = 'e'*64
+    db = Ledger(tmp_path / 'events.db')
+    assert db.reserve(grant, ref)
+    assert db.record(ref, 1, 'accepted') == 'recorded'
+    db.db.close()
+    db = Ledger(tmp_path / 'events.db')
+    assert not db.reserve(grant, ref)
+    assert db.record(ref, 1, 'accepted') == 'duplicate'
+    with pytest.raises(ValueError):
+        db.record(ref, 3, 'completed')
+    db.record(ref, 2, 'started')
+    db.record(ref, 3, end)
+    with pytest.raises(ValueError):
+        db.record(ref, 4, 'started')
+    assert db.read(grant, ref)['state'] == end
+    assert db.read(replace(grant, member='other'), ref)['state'] == 'unknown'
+    db.db.close()

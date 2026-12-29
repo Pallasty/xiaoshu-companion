@@ -122,11 +122,18 @@ def web():
         data = {'text':'synthetic'}
         request(session + '/message/prepare', 409, data)
         route = session + '/rehearsal'
-        ticket = request(route + '/prepare', body=data)['ticket']
+        proposal = request(route + '/prepare', body=data)
+        ticket = proposal['ticket']
+        receipt = session + '/receipts/' + proposal['operation']
+        assert request(receipt)['state'] == 'unknown'
         approved = dict(data, ticket=ticket, confirm=True)
         request(route, 409, dict(approved, text='changed'))
         assert request(route, body=approved) == {'result':'simulated', 'delivery':'not_sent'}
         request(route, 409, approved)
+        assert request(receipt)['state'] == 'not_sent'
+        print(proposal['operation'], flush=True)
+        assert input() == 'recorded'
+        assert request(receipt) == dict(state='completed', simulated=True, delivery='not_sent', sequence=4)
         from types import SimpleNamespace
         asyncio.run(api._set_privacy_lock(SimpleNamespace(member_id='dad'), True))
         request(task, 403)
@@ -160,12 +167,14 @@ def web():
 def verify(root):
     from scripts.verify_router_boundary import sandbox, line
     seed(root)
+    ledger = root / 'ledger'
+    ledger.mkdir(mode=0o700)
     view = root / 'view'
     view.mkdir(mode=0o700)
     before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
     base = sandbox() + ['--ro-bind', sysconfig.get_path('purelib'), '/packages',
                         '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'XIAOSHU_SKIP_WARMUP', '1']
-    broker = base + ['--ro-bind', str(root), '/fixture', '--bind', str(view), '/fixture/view',
+    broker = base + ['--ro-bind', str(root), '/fixture', '--bind', str(ledger), '/fixture/ledger', '--bind', str(view), '/fixture/view',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '-c',
                      "import runpy,sys;sys.path[:0]=['/app','/packages'];runpy.run_module('scripts.task_broker',run_name='__main__')",
                      '/fixture', '--project', '/demo']
@@ -184,11 +193,19 @@ def verify(root):
                         app.stdin.flush()
 
                     # Simulate the trusted operator outside the Web namespace. No live source.
-                    for rights in (['tasks', 'sessions', 'history', 'simulate'], ['sessions'], ['sessions']):
+                    for index, rights in enumerate((['tasks', 'sessions', 'history', 'simulate'], ['sessions'], ['sessions'])):
                         reference = line(app)
                         assert len(reference) == 64 and reference.isalnum()
                         control(dict(op='approve', member='dad', project='/demo', sid=SID, ttl=45,
                                      rights=rights, reference=reference), 'approved')
+                        if index == 1:
+                            ref = line(app)
+                            for seq, state in enumerate(('accepted', 'queued', 'started', 'completed'), 1):
+                                child.stdin.write(json.dumps(dict(op='event', ref=ref, sequence=seq, state=state)) + '\n')
+                                child.stdin.flush()
+                                assert line(child) == 'recorded'
+                            app.stdin.write('recorded\n')
+                            app.stdin.flush()
                     assert line(app) == 'revoke'
                     control(dict(op='revoke', reference=reference), 'revoked')
                     assert line(app) == 'stop'
@@ -202,7 +219,7 @@ def verify(root):
         finally:
             if child.poll() is None:
                 child.kill()
-    assert before == {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
+    assert before == {path: path.read_bytes() for path in root.rglob('*') if path.is_file() and ledger not in path.parents}
     print('isolated HTTP: independent decisions, two grants, partial rights, two-way revoke checks, simulated/not_sent, replay denied, source unchanged')
 
 
