@@ -73,8 +73,8 @@ def web(expected):
         assert not worker.is_alive()
 
 
-def sandbox():
-    source = Path(__file__).resolve().parents[1]
+def sandbox(source=None):
+    source = source or Path(__file__).resolve().parents[1]
     cmd = ['bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--new-session',
            '--die-with-parent', '--cap-drop', 'ALL', '--ro-bind', '/usr', '/usr',
            '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',

@@ -1,0 +1,69 @@
+{
+  "pins": {
+    "OFFSET.md": "3bc76bd710edaa59ec5a1877321db57320cceff0daa08084b92bfc7fd1b6f9a1",
+    "results.json": "ca4039f8ebbaa60a666fcde457f4070c602703d827e6e4b16d34befeafb4bae4"
+  },
+  "raw": {
+    "inherited": {
+      "fit_and_final_perfect": 39,
+      "old_lost": 0,
+      "unless_wrong": 0,
+      "wrong": 44,
+      "xor_wrong": 44
+    },
+    "isolated": {
+      "fit_and_final_perfect": 42,
+      "old_lost": 0,
+      "unless_wrong": 0,
+      "wrong": 47,
+      "xor_wrong": 47
+    },
+    "isolated_vs_inherited": {
+      "loss": 8,
+      "tie": 39,
+      "win": 7
+    }
+  },
+  "relations": {
+    "inherited": {
+      "fit_and_final_perfect": 32,
+      "old_lost": 0,
+      "unless_wrong": 7,
+      "wrong": 57,
+      "xor_wrong": 50
+    },
+    "isolated": {
+      "fit_and_final_perfect": 17,
+      "old_lost": 0,
+      "unless_wrong": 22,
+      "wrong": 106,
+      "xor_wrong": 84
+    },
+    "isolated_vs_inherited": {
+      "loss": 30,
+      "tie": 17,
+      "win": 7
+    }
+  },
+  "wide": {
+    "inherited": {
+      "fit_and_final_perfect": 42,
+      "old_lost": 0,
+      "unless_wrong": 0,
+      "wrong": 28,
+      "xor_wrong": 28
+    },
+    "isolated": {
+      "fit_and_final_perfect": 39,
+      "old_lost": 0,
+      "unless_wrong": 0,
+      "wrong": 38,
+      "xor_wrong": 38
+    },
+    "isolated_vs_inherited": {
+      "loss": 9,
+      "tie": 40,
+      "win": 5
+    }
+  }
+}

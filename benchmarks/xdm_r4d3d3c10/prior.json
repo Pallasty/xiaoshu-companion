@@ -1,0 +1,78 @@
+{
+  "active": {
+    "compatible_pairs": 95,
+    "covered": 328,
+    "empty_tasks": 0,
+    "questions": 42,
+    "wrong": 0
+  },
+  "fixed": [
+    {
+      "compatible_pairs": 162,
+      "covered": 276,
+      "empty_tasks": 0,
+      "questions": 42,
+      "wrong": 0
+    },
+    {
+      "compatible_pairs": 113,
+      "covered": 310,
+      "empty_tasks": 0,
+      "questions": 42,
+      "wrong": 0
+    },
+    {
+      "compatible_pairs": 118,
+      "covered": 310,
+      "empty_tasks": 0,
+      "questions": 42,
+      "wrong": 0
+    },
+    {
+      "compatible_pairs": 120,
+      "covered": 310,
+      "empty_tasks": 0,
+      "questions": 42,
+      "wrong": 0
+    },
+    {
+      "compatible_pairs": 112,
+      "covered": 318,
+      "empty_tasks": 0,
+      "questions": 42,
+      "wrong": 0
+    }
+  ],
+  "free_shift_0": {
+    "compatible_pairs": 283,
+    "covered": 210,
+    "empty_tasks": 0,
+    "wrong": 0
+  },
+  "free_shift_1": {
+    "compatible_pairs": 348,
+    "covered": 210,
+    "empty_tasks": 0,
+    "wrong": 0
+  },
+  "paired_shift_0": {
+    "compatible_pairs": 32,
+    "covered": 412,
+    "empty_tasks": 0,
+    "wrong": 0
+  },
+  "paired_shift_1": {
+    "compatible_pairs": 9,
+    "covered": 126,
+    "empty_tasks": 21,
+    "wrong": 42
+  },
+  "protocol": "477798a904f8ed44ca758d00732d50647d1f3654c90c388353bd4bb824484495",
+  "uniform_mean": {
+    "compatible_pairs": 125.0,
+    "covered": 304.8,
+    "empty_tasks": 0.0,
+    "questions": 42.0,
+    "wrong": 0.0
+  }
+}
