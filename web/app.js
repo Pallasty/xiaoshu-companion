@@ -4749,6 +4749,7 @@
         ? `路由器可达（运行 ${Math.floor(router.uptime_s / 3600)} 小时，IPv4 默认路由${router.default_route ? "已配置" : "未检测到"}）`
         : "路由器状态未确认";
       document.getElementById("routerReboot").hidden = !router?.reboot_requires_confirmation;
+      document.getElementById("routerRehearsal").hidden = !router?.rehearsal_available || !!router?.reboot_requires_confirmation;
       gatewayLine.textContent = `家庭网关[${l1Tag}]：${haTag} · ${mqttTag} · ${routerTag}`;
     } catch (_) {}
   }

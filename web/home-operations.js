@@ -88,6 +88,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     }
   };
   function clear() {
+    el('routerResult').textContent = '';
     version++;
     if (dialog.open) dialog.close();
     select.replaceChildren(); log.replaceChildren(); input.value = '';
@@ -166,16 +167,31 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     } catch (_) { if (v === version) note.textContent = '未确认送达，请先核实，不要重复发送'; }
     finally { sending = false; if (v === version) { showFocus(true); el('fhSend').disabled = !canSend; } }
   };
-  el('routerReboot').onclick = async () => {
-    const url = '/api/parent/router/reboot', grant = getGrant(), result = el('routerResult');
-    el('routerReboot').disabled = true;
+  async function routerOperation(rehearsal) {
+    const url = rehearsal ? '/api/parent/router/rehearsal' : '/api/parent/router/reboot';
+    const grant = getGrant(), result = el('routerResult'), v = version;
+    const button = el(rehearsal ? 'routerRehearsal' : 'routerReboot');
+    const current = () => grant && grant === getGrant() && v === version;
+    if (!grant || button.disabled || button.hidden) return;
+    button.disabled = true;
+    result.textContent = '';
     try {
       const { ticket } = await api(`${url}/prepare`, {});
-      if (!grant || grant !== getGrant() || !confirm('重启 Internet 路由器将中断全家网络。确定立即重启吗？')) return;
+      if (!current() || button.hidden) return;
+      const prompt = rehearsal ? '只演练确认流程，不会向路由器发送命令。继续吗？'
+        : '重启 Internet 路由器将中断全家网络。确定立即重启吗？';
+      if (!confirm(prompt) || !current() || button.hidden) return;
       const data = await api(url, { ticket, confirm: true });
-      result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
-    } catch (_) { result.textContent = '无法确认，请核实授权、冷却时间和网络状态'; }
-    finally { el('routerReboot').disabled = false; }
-  };
+      if (!current()) return;
+      if (rehearsal) {
+        result.textContent = data.result === 'simulated' ? '演练完成，未重启路由器' : '演练结果未知，请先核实';
+      } else {
+        result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
+      }
+    } catch (_) { if (current()) result.textContent = '无法确认，请核实授权、冷却时间和网络状态'; }
+    finally { button.disabled = false; }
+  }
+  el('routerReboot').onclick = () => routerOperation(false);
+  el('routerRehearsal').onclick = () => routerOperation(true);
   return clear;
 };

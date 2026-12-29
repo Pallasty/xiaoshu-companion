@@ -50,10 +50,14 @@ class InternetRouter:
         self.configured = bool(self.target)
         self._options = []
         self._receipt = None
+        self._rehearsal = None
         self.allow_reboot = self.configured and allow_reboot
 
     @classmethod
     def configured_host(cls):
+        view = os.environ.get('XIAOSHU_ROUTER_REHEARSAL_VIEW')
+        if view is not None and 'XIAOSHU_ROUTER_RECEIPT' not in os.environ:
+            raise RuntimeError('router_receipt_boundary')
         if 'XIAOSHU_ROUTER_RECEIPT' in os.environ:
             from .router_receipt import require_mount
             router = cls()
@@ -63,6 +67,12 @@ class InternetRouter:
                         or os.environ.get('XIAOSHU_ROUTER_REBOOT', '0') != '0'):
                     raise ValueError
                 require_mount(router._receipt)
+                if view is not None:
+                    from . import router_executor
+                    router._rehearsal = Path(view)
+                    router_executor.require_mount(router._rehearsal)
+                    if router._receipt.parent == router._rehearsal or 'SSH_AUTH_SOCK' in os.environ:
+                        raise ValueError
             except (ValueError, OSError, RuntimeError):
                 raise RuntimeError('router_receipt_boundary') from None
             router.configured = True
@@ -94,12 +104,24 @@ class InternetRouter:
                 proc.kill()
                 await proc.wait()
 
+    def rehearsal_endpoint(self):
+        if self._rehearsal is not None:
+            from . import router_executor, router_receipt
+            try:
+                if router_receipt.read(self._receipt):
+                    return router_executor.endpoint(self._rehearsal)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        return None
+
     async def status(self) -> dict:
         result = {'configured': self.configured, 'reachable': None,
                   'reboot_requires_confirmation': self.allow_reboot}
         if self._receipt is not None:
             from .router_receipt import read
             result.update(await asyncio.to_thread(read, self._receipt))
+            if self._rehearsal is not None:
+                result['rehearsal_available'] = bool(result['reachable'] and self.rehearsal_endpoint())
             return result
         if self.configured:
             try:

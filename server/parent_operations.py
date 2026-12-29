@@ -7,6 +7,14 @@ import time
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+
+def _confirmation_time():
+    # Suspending the host must not extend a pending confirmation.
+    if hasattr(time, 'CLOCK_BOOTTIME'):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
 
 
 class Confirmations:
@@ -15,7 +23,7 @@ class Confirmations:
         self.pending = {}
 
     def prepare(self, grant: str, action: tuple) -> dict:
-        now = time.monotonic()
+        now = _confirmation_time()
         self.pending = {k: v for k, v in self.pending.items() if v[0] > now and v[1] != grant}
         ticket = secrets.token_urlsafe(24)
         self.pending[ticket] = (now + 45, grant, action)
@@ -24,7 +32,7 @@ class Confirmations:
     def consume(self, grant: str, action: tuple, data: dict) -> None:
         ticket = str(data.get('ticket', ''))
         entry = self.pending.get(ticket)
-        if not entry or entry[0] <= time.monotonic() or entry[1:] != (grant, action) or data.get('confirm') is not True:
+        if not entry or entry[0] <= _confirmation_time() or entry[1:] != (grant, action) or data.get('confirm') is not True:
             raise HTTPException(409, 'confirmation_required')
         del self.pending[ticket]
 
@@ -120,24 +128,60 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             result = 'unknown'
         return {'result': result}
 
-    def reboot_action() -> tuple:
+    def router_action(request, rehearsal):
+        grant = authorize(request)
+        mid = runtime.verify_advanced_token(grant)
+        if not mid or runtime.store.get_setting(f'privacy_lock:{mid}', '0') != '0':
+            raise HTTPException(403, 'parent_grant_required')
         device = runtime.home_gateway.internet_router
-        if not device.allow_reboot:
-            raise HTTPException(403, 'reboot_disabled')
-        if int(runtime.store.get_setting('router_reboot_until', '0')) > time.time():
+        if rehearsal:
+            endpoint = device.rehearsal_endpoint()
+            if endpoint is None:
+                raise HTTPException(409, 'rehearsal_unavailable')
+            action = ('rehearsal', endpoint)
+        else:
+            if not device.allow_reboot:
+                raise HTTPException(403, 'reboot_disabled')
+            action = ('reboot', device.target)
+        key = f'router_{action[0]}_until'
+        if int(runtime.store.get_setting(key, '0')) > time.time():
             raise HTTPException(409, 'reboot_cooldown')
-        return ('reboot', device.target)
+        return grant, action, key
+
+    def prepare(request, data, rehearsal):
+        grant, action, _ = router_action(request, rehearsal)
+        if data:
+            raise HTTPException(400, 'unexpected_fields')
+        return JSONResponse(tickets.prepare(grant, action), headers={'Cache-Control': 'no-store'})
+
+    def confirm(request, data, rehearsal):
+        grant, action, key = router_action(request, rehearsal)
+        if set(data) - {'ticket', 'confirm'}:
+            raise HTTPException(400, 'unexpected_fields')
+        tickets.consume(grant, action, data)
+        # Persist before dispatch: losing the connection is not proof of failure.
+        runtime.store.set_setting(key, str(int(time.time()) + 300))
+        return action
 
     @router.post('/router/reboot/prepare')
-    async def prepare_reboot(request: Request):
-        return tickets.prepare(authorize(request), reboot_action())
+    async def prepare_reboot(request: Request, data: dict = Body(default_factory=dict)):
+        return prepare(request, data, False)
 
     @router.post('/router/reboot')
     async def reboot(request: Request, data: dict = Body(...)):
-        tickets.consume(authorize(request), reboot_action(), data)
-        # Persist before SSH: a lost connection is NOT proof of failure.
-        runtime.store.set_setting('router_reboot_until', str(int(time.time()) + 300))
+        confirm(request, data, False)
         result = await runtime.home_gateway.internet_router.reboot()
+        return {'result': result}
+
+    @router.post('/router/rehearsal/prepare')
+    async def prepare_rehearsal(request: Request, data: dict = Body(...)):
+        return prepare(request, data, True)
+
+    @router.post('/router/rehearsal')
+    async def rehearsal(request: Request, data: dict = Body(...)):
+        from .router_executor import submit
+        _, endpoint = confirm(request, data, True)
+        result = await asyncio.to_thread(submit, endpoint)
         return {'result': result}
 
     return router
