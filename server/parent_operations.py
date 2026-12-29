@@ -148,11 +148,27 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             raise HTTPException(409, 'reboot_cooldown')
         return grant, action, key
 
-    def prepare(request, data, rehearsal):
+    async def prepare(request, data, rehearsal):
         grant, action, _ = router_action(request, rehearsal)
         if data:
             raise HTTPException(400, 'unexpected_fields')
-        return JSONResponse(tickets.prepare(grant, action), headers={'Cache-Control': 'no-store'})
+        reply = tickets.prepare(grant, action)
+        if rehearsal:
+            from . import router_executor as executor
+            ticket = reply['ticket']
+            endpoint = action[1]
+            proposal = executor.request_id(ticket)
+            try:
+                if not await asyncio.to_thread(executor.propose, endpoint, proposal):
+                    raise HTTPException(409, 'rehearsal_unavailable')
+                current, bound, _ = router_action(request, True)
+                if current != grant or bound != action or ticket not in tickets.pending:
+                    raise HTTPException(409, 'rehearsal_changed')
+            except BaseException:
+                tickets.pending.pop(ticket, None)
+                raise
+            reply['reference'] = executor.reference(executor.generation(endpoint), proposal)
+        return JSONResponse(reply, headers={'Cache-Control': 'no-store'})
 
     def confirm(request, data, rehearsal):
         grant, action, key = router_action(request, rehearsal)
@@ -165,7 +181,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
 
     @router.post('/router/reboot/prepare')
     async def prepare_reboot(request: Request, data: dict = Body(default_factory=dict)):
-        return prepare(request, data, False)
+        return await prepare(request, data, False)
 
     @router.post('/router/reboot')
     async def reboot(request: Request, data: dict = Body(...)):
@@ -175,13 +191,13 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
 
     @router.post('/router/rehearsal/prepare')
     async def prepare_rehearsal(request: Request, data: dict = Body(...)):
-        return prepare(request, data, True)
+        return await prepare(request, data, True)
 
     @router.post('/router/rehearsal')
     async def rehearsal(request: Request, data: dict = Body(...)):
-        from .router_executor import submit
+        from .router_executor import request_id, submit
         _, endpoint = confirm(request, data, True)
-        result = await asyncio.to_thread(submit, endpoint)
+        result = await asyncio.to_thread(submit, endpoint, request_id(data['ticket']))
         return {'result': result}
 
     return router

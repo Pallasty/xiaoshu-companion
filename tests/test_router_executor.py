@@ -15,6 +15,7 @@ from server import router_receipt
 from server.internet_router import InternetRouter
 from tests.test_daily_readonly_role_workflows import admin, env  # noqa: F401
 
+REQUEST = 'f' * 32
 URL = '/api/parent/router/rehearsal'
 LIVE = '/api/parent/router/reboot'
 
@@ -42,14 +43,23 @@ def armed(view):
                 proc.terminate()
 
 
+def approve(root, reference):
+    result = subprocess.run([sys.executable, '-B', '-m', 'scripts.router_approval', str(root), 'approve'],
+                            input=reference + '\n', text=True, capture_output=True, timeout=3,
+                            env={'PATH': '/usr/bin:/bin'})
+    assert result.returncode == 0
+
+
 def test_private_process_once_and_cooldown(folders, monkeypatch):
     from server import router_executor as client
     monkeypatch.setattr(client, 'require_mount', lambda view: None)
     with armed(folders) as proc:
         endpoint = client.endpoint(folders)
-        assert client.submit(endpoint) == 'simulated'
+        assert client.propose(endpoint, REQUEST)
+        approve(folders.parent, client.reference(client.generation(endpoint), REQUEST))
+        assert client.submit(endpoint, REQUEST) == 'simulated'
         assert proc.wait(3) == 0
-        assert client.submit(endpoint) == 'unknown'
+        assert client.submit(endpoint, REQUEST) == 'unknown'
     assert not list(folders.iterdir())
     run = subprocess.run(proc.args, timeout=3, capture_output=True, env={'PATH': '/usr/bin:/bin'})
     assert run.returncode != 0 and b'ready' not in run.stdout
@@ -117,6 +127,7 @@ def test_rehearsal_bound_to_parent_and_generation(env, folders, device):
         assert post(URL + '/prepare', headers=grant, json={}).status_code == 403
         env.store.set_setting('privacy_lock:dad', '0')
         assert proc.poll() is None
+        approve(folders.parent, prep.json()['reference'])
         assert post(URL, headers=grant, json=data).json() == {'result': 'simulated'}
         assert proc.wait(3) == 0
         assert post(URL, headers=grant, json=data).status_code == 409
@@ -151,8 +162,10 @@ def test_simultaneous_launch_and_lost_ack(folders, monkeypatch):
         assert relaunch().returncode != 0
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
             path = client.endpoint(folders)
+            assert client.propose(path, REQUEST)
+            approve(folders.parent, client.reference(client.generation(path), REQUEST))
             peer.connect(str(path))
-            peer.send(client.frame(path))
+            peer.send(client.frame(path, 'simulate', REQUEST))
         proc.wait(3)
         assert relaunch().returncode != 0
 
@@ -161,7 +174,7 @@ def test_no_retry_after_uncertain_ack(env, device, folders, monkeypatch):
     from server import router_executor as client
     calls = []
 
-    def lost_ack(endpoint):
+    def lost_ack(endpoint, request):
         assert int(env.store.get_setting('router_rehearsal_until', '0')) > 0
         calls.append(endpoint)
         return 'unknown'
@@ -206,3 +219,29 @@ def test_expiry_consumption_and_wrong_operation(monkeypatch):
     tickets.consume('grant', action, data)
     with pytest.raises(HTTPException):
         tickets.consume('grant', action, data)
+
+
+def test_absent_independent_consent_is_not_success(env, device, folders):
+    post, grant = env.client.post, admin(env)[1]
+    with armed(folders) as proc:
+        prep = post(URL + '/prepare', headers=grant, json={}).json()
+        assert len(prep['reference']) == 12
+        data = {'ticket': prep['ticket'], 'confirm': True}
+        assert post(URL, headers=grant, json=data).json() == {'result': 'rejected'}
+        assert proc.wait(3) != 0
+        assert post(URL, headers=grant, json=data).status_code == 409
+
+
+def test_recheck_after_waiting_for_proposal(env, device, folders, monkeypatch):
+    from server import router_executor as client
+    original = client.propose
+
+    def lock_during_proposal(path, request):
+        assert original(path, request)
+        env.store.set_setting('privacy_lock:dad', '1')
+        return True
+
+    monkeypatch.setattr(client, 'propose', lock_during_proposal)
+    with armed(folders):
+        reply = env.client.post(URL + '/prepare', headers=admin(env)[1], json={})
+        assert reply.status_code == 403 and 'ticket' not in reply.json()

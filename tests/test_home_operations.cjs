@@ -24,7 +24,7 @@ async function main() {
           if (options.headers['X-Advanced-Token'] !== 'fixture') throw Error('grant');
           window.calls.push(url);
           const data = url.endsWith('rehearsal') ? {result:'simulated'} : url.endsWith('sessions') ? {sessions:[{id:'fixture',project:'demo', title:'进度'}],can_send:true}
-            : url.endsWith('prepare') ? {ticket:'stub'} : url.endsWith('message') ? {result:'queued'}
+            : url.endsWith('prepare') ? {ticket:'stub',reference:'abcdef012345'} : url.endsWith('message') ? {result:'queued'}
             : {activity:'running',turns:2,updated:123,before:0,messages:[
               {role:'user',text:'<img src="x">'},
               {role:'assistant',text:'## 进度\n**完成**\n```js\nlet i = 0;\n```\n|状态|结果|\n|---|---|\n|测试|通过|'}]};
@@ -50,6 +50,7 @@ async function main() {
       const report = await page.evaluate(async () => {
         const button = document.getElementById('routerRehearsal');
         button.hidden = false;
+        window.confirm = text => { window.lastPrompt = text; return window.confirmed; };
         window.confirmed = false;
         await button.onclick();
         const canceled = window.calls.filter(url => url.endsWith('rehearsal')).length;
@@ -62,6 +63,7 @@ async function main() {
           window.calls.some(url => url.includes('/router/reboot')), document.getElementById('routerResult').textContent];
       });
       assert.deepEqual(report, [0, '演练完成，未重启路由器', 1, false, '']);
+      assert.match(await page.evaluate(() => window.lastPrompt), /abcdef012345.*\n.*独立本机/);
       await page.close();
       console.log(`${width}px: safe rendering, confirmation and lock cleanup passed`);
     }

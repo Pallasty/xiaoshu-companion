@@ -176,15 +176,17 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     button.disabled = true;
     result.textContent = '';
     try {
-      const { ticket } = await api(`${url}/prepare`, {});
+      const { ticket, reference } = await api(`${url}/prepare`, {});
       if (!current() || button.hidden) return;
-      const prompt = rehearsal ? '只演练确认流程，不会向路由器发送命令。继续吗？'
+      if (rehearsal && !/^[a-f0-9]{12}$/.test(reference || '')) throw Error('缺少核对码');
+      const prompt = rehearsal ? `只演练，不会重启路由器。核对码：${reference}\n请在独立本机窗口批准本次演练，再点击确定。未批准请取消。`
         : '重启 Internet 路由器将中断全家网络。确定立即重启吗？';
       if (!confirm(prompt) || !current() || button.hidden) return;
       const data = await api(url, { ticket, confirm: true });
       if (!current()) return;
       if (rehearsal) {
-        result.textContent = data.result === 'simulated' ? '演练完成，未重启路由器' : '演练结果未知，请先核实';
+        result.textContent = data.result === 'simulated' ? '演练完成，未重启路由器'
+          : data.result === 'rejected' ? '独立授权未通过，未执行演练' : '演练结果未知，请先核实';
       } else {
         result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
       }

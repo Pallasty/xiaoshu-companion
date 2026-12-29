@@ -3,16 +3,42 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import sqlite3
-import time
 
-from server.router_executor import frame, private_folder, receive, same_user
+from server.router_executor import frame, generation, private_folder, receive, same_user
+from . import router_approval as approval
+from .router_approval import now
 
 
-def now():
-    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+def accept(listener, deadline):
+    listener.settimeout(max(0, deadline - now()) / 1e9)
+    peer, _ = listener.accept()
+    peer.settimeout(1)
+    return peer
+
+
+def run_once(listener, path, db):
+    deadline = now() + approval.WINDOW_NS
+    print('ready', flush=True)
+    with accept(listener, deadline) as peer:
+        packet = receive(peer, 80)
+        match = re.fullmatch(re.escape(frame(path, 'propose', '')) + rb'([0-9a-f]{32})', packet)
+        if not same_user(peer) or not match or now() >= deadline:
+            return False
+        request = match[1].decode('ascii')
+        approval.propose(db, generation(path), request, deadline)
+        peer.send(b'pending')
+    with accept(listener, deadline) as peer:
+        if not same_user(peer) or receive(peer, 80) != frame(path, 'simulate', request):
+            return False
+        if not approval.consume(db, generation(path), request, deadline):
+            peer.send(b'rejected')
+            return False
+        peer.send(b'simulated')  # lost acknowledgement does not undo consumption
+        return True
 
 
 def serve(root: Path) -> bool:
@@ -28,31 +54,20 @@ def serve(root: Path) -> bool:
         try:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('CREATE TABLE IF NOT EXISTS cooldown (id INTEGER PRIMARY KEY, boot TEXT, start INTEGER)')
-            boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            boot = approval.boot_id()
             last = db.execute('SELECT boot, start FROM cooldown WHERE id=1').fetchone()
             if last:
                 elapsed = now() - last[1] if last[0] == boot else now()
                 if elapsed < 300_000_000_000:
                     return False
-            path = view / (secrets.token_hex(16) + '.sock')
+            approval.initialize(db)
+            path = view / ('v2-' + secrets.token_hex(16) + '.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
                 listener.bind(str(path))
                 try:
                     path.chmod(0o600)
-                    listener.settimeout(45)
                     listener.listen(1)
-                    deadline = now() + 45_000_000_000
-                    print('ready', flush=True)
-                    peer, _ = listener.accept()
-                    with peer:
-                        peer.settimeout(1)
-                        if not same_user(peer) or not receive(peer, frame(path)) or now() >= deadline:
-                            return False
-                        with db:
-                            db.execute('INSERT OR REPLACE INTO cooldown VALUES(1, ?, ?)', (boot, now()))
-                        # Reserve durably before dispatch. Lost acknowledgement never retries.
-                        peer.send(b'simulated')
-                        return True
+                    return run_once(listener, path, db)
                 finally:
                     path.unlink(missing_ok=True)
         finally:
