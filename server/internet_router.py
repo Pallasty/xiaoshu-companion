@@ -49,10 +49,24 @@ class InternetRouter:
         self.target = target if re.fullmatch(r'(?:[\w][\w.-]{0,31}@)?[\w][\w.-]{0,127}', target, re.ASCII) else ''
         self.configured = bool(self.target)
         self._options = []
+        self._receipt = None
         self.allow_reboot = self.configured and allow_reboot
 
     @classmethod
     def configured_host(cls):
+        if 'XIAOSHU_ROUTER_RECEIPT' in os.environ:
+            from .router_receipt import require_mount
+            router = cls()
+            router._receipt = Path(os.environ['XIAOSHU_ROUTER_RECEIPT'])
+            try:
+                if (os.environ.get('XIAOSHU_ROUTER_SSH') or 'XIAOSHU_ROUTER_VIEW' in os.environ
+                        or os.environ.get('XIAOSHU_ROUTER_REBOOT', '0') != '0'):
+                    raise ValueError
+                require_mount(router._receipt)
+            except (ValueError, OSError, RuntimeError):
+                raise RuntimeError('router_receipt_boundary') from None
+            router.configured = True
+            return router
         router = cls(os.getenv('XIAOSHU_ROUTER_SSH', ''),
                      allow_reboot=os.getenv('XIAOSHU_ROUTER_REBOOT') == '1')
         if router.configured and 'XIAOSHU_ROUTER_VIEW' in os.environ:
@@ -60,7 +74,7 @@ class InternetRouter:
         return router
 
     async def _ssh(self, command: str) -> bytes:
-        if not self.configured or command not in (_STATUS, _REBOOT):
+        if self._receipt is not None or not self.configured or command not in (_STATUS, _REBOOT):
             raise ValueError('invalid router request')
         proc = await asyncio.create_subprocess_exec(
             '/usr/bin/ssh', *self._options, '-nT', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
@@ -83,6 +97,10 @@ class InternetRouter:
     async def status(self) -> dict:
         result = {'configured': self.configured, 'reachable': None,
                   'reboot_requires_confirmation': self.allow_reboot}
+        if self._receipt is not None:
+            from .router_receipt import read
+            result.update(await asyncio.to_thread(read, self._receipt))
+            return result
         if self.configured:
             try:
                 data = await self._ssh(_STATUS)

@@ -24,3 +24,9 @@
 ## 验证
 
 运行 `bash scripts/verify_memory.sh`；安装 Playwright 且 Chrome 沙箱可用时运行 `node tests/test_home_operations.cjs` 和 `node tests/test_recording_lifecycle.cjs`。使用合成日记、模拟网络及模拟 SSH，勿以真实重启或向个人会话发测试消息替代。发布前核对实际加载的网页与 Git 版本；发布后用两个终端验证锁定、换人、断线、历史清空和状态播报，另用经授权的测试会话做真机消息闭环。见 [日常状态验收](DAILY_STATUS_SNAPSHOT.md)。
+
+### 单向路由器状态（隔离候选，显式启用）
+
+启用 `XIAOSHU_ROUTER_RECEIPT` 时，Web 只读取当前用户私有、只读挂载下的 `router-status.json`。不得同时传入路由器 SSH 目标、代理视图或允许重启的选项。`reboot()` 恒为 `disabled`；不调用 SSH，不使用其他认证途径回退。这是观察模式，不能代替原有的确认式重启能力。
+
+如已批准一次只读查询，持有已配对路由器访问权限的操作员在 Web 环境**之外**单独执行 `python -m scripts.router_receipt "$private_view/router-status.json"`，仅此进程配置原有 `XIAOSHU_ROUTER_SSH`。用独立的 0700 目录，不放密钥和其他文件。脚本先清空原状态，再执行一次固定状态查询，只允许启动周期、接收时间、运行秒数和默认路由布尔值。缺失、错误、跨启动、未来或超过 60 秒均返回未知。不要把操作员的 SSH agent 或私钥挂进 Web。生产若仍需重启功能，另行审查专用凭据与受限控制路径，不能默默降级。
