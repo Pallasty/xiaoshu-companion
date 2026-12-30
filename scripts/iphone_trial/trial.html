@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="@@POLICY@@">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>小舒 · 家长体验室（合成数据）</title>
+  <style>@@STYLE@@</style>
+</head>
+<body>
+<main id="trial">
+  <div class="brand">小舒　/　家长体验室 <span>B14</span></div>
+  <h1>书房里的电脑</h1>
+  <p class="intro">仅用合成数据，不连接家中设备。<br>无需登录，请勿输入真实密码。</p>
+  <section id="welcome">
+    <h2>这次试什么？</h2>
+    <p>看看最近有没有活动，再断开模拟通道，试试还能不能查看任务历史。</p>
+    <button id="start" class="primary" disabled>开始体验 · 模拟家长</button>
+    <p id="unsupported" role="alert">此预览器无法运行体验页，请关闭。不要更改系统安全设置。</p>
+  </section>
+  <section id="controls" hidden>
+    <div class="section-title"><h2>切换模拟情景</h2><button id="lock">重锁</button></div>
+    <div class="scenes" role="group" aria-label="模拟情景">
+      <button id="recent">近期活动</button><button id="missing">未知</button><button id="offline">未连接</button>
+    </div>
+    <p id="hint" role="status"></p>
+    <button id="hbOpen" class="primary">计算节点状态</button>
+    <button id="fhOpen">Freehand · 任务与历史</button>
+  </section>
+  <p class="foot">切到后台会重锁并清空本次展示。关闭页面即可退出，不影响正式版。</p>
+</main>
+<template id="nodeActions">
+  <div class="bar"><strong>合成 · 书房 / 示例项目</strong><button id="nodeLock">重锁</button></div>
+  <button id="approve" hidden>模拟批准一次</button>
+</template>
+<template id="taskActions">
+  <div class="bar"><strong>合成记录 · 仅供查看</strong><button id="taskLock">重锁</button></div>
+</template>
+@@DIALOGS@@
+<!-- Hidden dependencies of the shared component, not live home controls. -->
+<div hidden inert><button id="routerReboot" hidden></button><button id="routerRehearsal" hidden></button><span id="routerResult"></span></div>
+<script>@@SCRIPT@@</script>
+</body>
+</html>
