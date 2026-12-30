@@ -1,0 +1,9 @@
+{
+  "name": "xiaoshu-iphone-trial",
+  "main": "index.mjs",
+  "compatibility_date": "2026-09-21",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {"ENABLED": "no"},
+  "rules": [{"type":"Text", "globs":["**/*.html"], "fallthrough":false}]
+}
