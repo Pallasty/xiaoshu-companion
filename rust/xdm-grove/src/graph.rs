@@ -152,6 +152,28 @@ impl Graph {
         self.order.push(id);
         Ok(id)
     }
+    // Only for deterministic prefix replay of a feed-forward delay DAG.
+    // IDs stay identical; the caller must certify the training dependencies.
+    pub(crate) fn reuse_next(&mut self, prior: &Graph) -> Result<()> {
+        let n = self.cells.len();
+        prior.check(n)?;
+        let cell = &prior.cells[n];
+        if !cell.frozen
+            || cell.links.iter().any(|(source, _)| match source {
+                Source::Input => false,
+                Source::Previous(i) => *i >= n || self.check(*i).is_err(),
+                Source::Now(_) => true,
+            })
+        {
+            return Err(Error::InvalidData);
+        }
+        if self.size().1 + cell.links.len() > EDGES {
+            return Err(Error::Capacity);
+        }
+        self.cells.push(cell.clone());
+        self.order.push(n);
+        Ok(())
+    }
     pub fn freeze(&mut self) {
         for c in &mut self.cells {
             c.frozen = true;

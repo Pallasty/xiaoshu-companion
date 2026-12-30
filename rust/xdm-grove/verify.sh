@@ -9,7 +9,8 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline --release
 for spec in '12 xdm-grove PROTOCOL results' '12 bud BUD bud' \
             '13 memory PROTOCOL results' '13 graft GRAFT graft' \
-            '14 horizon PROTOCOL horizon' '14 archive PROTOCOL archive'; do
+            '14 horizon PROTOCOL horizon' '14 archive PROTOCOL archive' \
+            '15 branches PROTOCOL branches' '15 taps PROTOCOL taps'; do
   read -r phase bin protocol output <<< "$spec"
   reports=../../benchmarks/xdm_r4d3d3c$phase
   cargo run --release --locked --offline --bin "$bin" > "$scratch/$output.tsv"

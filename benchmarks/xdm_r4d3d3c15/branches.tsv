@@ -1,0 +1,45 @@
+protocol	e5ed9daad7d05d6426393a08d82b520b1cfc4d4ccf13b207effd3eb6213d9af4
+#repair	init	seed	plan	trained	params	train	proof	teacher	identical	lost	gained	A	B	C	D	E	F	G	H	J	K	L
+#host	init	seed	hold	old_wrong	answered	wrong	stale	foreign	old2	old6	pause2	pause6
+repair	Zero	41	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	41	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Zero	41	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Zero	41	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	41	Exact	BDHJ	9	465920	12480	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Zero	41	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Zero	41	Conflict	64	128	0	224	352	128	384	224	224
+repair	Zero	42	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	42	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Zero	42	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Zero	42	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	42	Exact	BDHJ	9	465920	12480	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Zero	42	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Zero	42	Conflict	64	128	0	224	352	128	384	224	224
+repair	Zero	43	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	43	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Zero	43	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Zero	43	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Zero	43	Exact	BDHJ	9	465920	12480	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Zero	43	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Zero	43	Conflict	64	128	0	224	352	128	384	224	224
+repair	Jitter	41	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	41	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Jitter	41	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Jitter	41	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	41	Exact	BDGHJKL	16	1057280	15840	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Jitter	41	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Jitter	41	Conflict	64	128	0	224	352	128	384	224	224
+repair	Jitter	42	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	42	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Jitter	42	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Jitter	42	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	42	Exact	BDGHJKL	16	1057280	15840	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Jitter	42	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Jitter	42	Conflict	64	128	0	224	352	128	384	224	224
+repair	Jitter	43	Full	ABCDEFGHJKL	24	1326080	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	43	Local	B	2	35840	0	0	0	1536	768	0	0	0	768	0	0	384	768	0	384	0
+repair	Jitter	43	Wire	BDGK	9	465920	0	0	0	0	768	0	0	0	0	0	0	0	768	0	0	0
+repair	Jitter	43	Closure	BDGHJKL	16	1057280	0	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+repair	Jitter	43	Exact	BDGHJKL	16	1057280	15840	1792	1	0	1536	0	0	0	0	0	0	0	0	0	0	0
+host	Jitter	43	Withdrawn	64	128	0	224	352	128	384	224	224
+host	Jitter	43	Conflict	64	128	0	224	352	128	384	224	224

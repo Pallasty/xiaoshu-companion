@@ -84,7 +84,7 @@ impl Relay {
     }
     pub fn train(&self, start: &[Example], fit: &[Example]) -> Result<(Network, String, Cost)> {
         let base = self.attach(start)?;
-        readout(&base, self.stages[1], self.seed, fit)
+        readout(&base, self.stages[1], None, self.seed, fit)
     }
 }
 
@@ -96,20 +96,33 @@ pub fn graft(
     start: &[Example],
     fit: &[Example],
 ) -> Result<(Network, String, Cost)> {
+    graft_sources(parent, source, None, seed, start, fit)
+}
+
+/// A second independent source adds two weights, not another hidden unit.
+pub fn graft_sources(
+    parent: &Network,
+    source: Node,
+    second: Option<Node>,
+    seed: u64,
+    start: &[Example],
+    fit: &[Example],
+) -> Result<(Network, String, Cost)> {
     let mut base = parent.clone();
     base.graph.freeze();
     base.head = base.graph.add(0.)?;
-    if source >= base.head {
+    if source >= base.head || second.is_some_and(|i| i >= base.head) {
         return Err(Error::InvalidNode);
     }
     base.graph.connect(base.head, Source::Input, 0.2)?;
     base.graph.fit(base.head, start, 40)?;
-    readout(&base, source, seed, fit)
+    readout(&base, source, second, seed, fit)
 }
 
 fn readout(
     base: &Network,
     source: Node,
+    second: Option<Node>,
     seed: u64,
     fit: &[Example],
 ) -> Result<(Network, String, Cost)> {
@@ -118,6 +131,7 @@ fn readout(
     let mut selected = 0;
     for k in 0..12 {
         let mut rng = Rng(seed.wrapping_add(100 * k));
+        let mut extra = Rng(seed.wrapping_add(100 * k + 77));
         let mut model = base.clone();
         for _ in 0..2 {
             let cell = model.graph.add(0.5 * rng.draw())?;
@@ -125,6 +139,11 @@ fn readout(
             model
                 .graph
                 .connect(cell, Source::Previous(source), rng.draw())?;
+            if let Some(i) = second {
+                model
+                    .graph
+                    .connect(cell, Source::Previous(i), extra.draw())?;
+            }
             model.graph.connect(model.head, Source::Now(cell), 0.)?;
         }
         let candidate = base.train_child(model, fit, &mut cost)?;

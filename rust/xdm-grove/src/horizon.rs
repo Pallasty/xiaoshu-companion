@@ -59,6 +59,12 @@ pub fn state(net: &Network, row: Sequence, tick: usize, id: Node) -> Result<f64>
 }
 
 pub fn select_nine(parent: &Network) -> Result<Probe> {
+    rank_nine(parent)?
+        .into_iter()
+        .next()
+        .ok_or(Error::InvalidNode)
+}
+pub fn rank_nine(parent: &Network) -> Result<Vec<Probe>> {
     let mut errors = std::collections::BTreeMap::new();
     for bits in 0..512 {
         let row = Sequence {
@@ -72,17 +78,20 @@ pub fn select_nine(parent: &Network) -> Result<Probe> {
             }
         }
     }
-    let (_, node, invert) = errors
+    let mut ranks: Vec<_> = errors
         .into_iter()
         .map(|(n, e)| (e.min(512 - e), n, e > 256))
-        .min()
-        .ok_or(Error::InvalidNode)?;
-    Ok(Probe {
-        node,
-        invert,
-        before: 1,
-        lag: 3,
-    })
+        .collect();
+    ranks.sort_unstable();
+    Ok(ranks
+        .into_iter()
+        .map(|(_, node, invert)| Probe {
+            node,
+            invert,
+            before: 1,
+            lag: 3,
+        })
+        .collect())
 }
 
 pub fn majority(parent: &Network, p: Probe, rows: &[Example]) -> Result<[bool; 4]> {
