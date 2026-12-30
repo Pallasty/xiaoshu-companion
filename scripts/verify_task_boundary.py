@@ -42,13 +42,14 @@ def seed(root):
             ('old', 'HIDDEN', '/demo', now - 61), ('future', 'HIDDEN', '/demo', now + 60)])
 
 
-def web(crash=False):
+def web(crash=False, heartbeat=False):
     assert {name for _, name in socket.if_nameindex()} == {'lo'}
     assert not any(Path(p).exists() for p in ('/home', '/fixture', '/run/user', '/root', '/Media', '/4TNVMe3'))
     assert not {'SSH_AUTH_SOCK', 'AGENT_BRIDGE_DB', 'XIAOSHU_FREEHAND_SEND'} & os.environ.keys()
     assert os.statvfs('/run/tasks').f_flag & os.ST_RDONLY
     assert not Path('/run/source').exists() and not Path('/run/evidence').exists()
-    assert all(p.name.startswith('tasks-v2-') for p in Path('/run/tasks').iterdir())
+    prefix = 'heartbeat-v2-' if heartbeat else 'tasks-v2-'
+    assert all(p.name.startswith(prefix) for p in Path('/run/tasks').iterdir())
     sys.path[:0] = ['/app', '/packages']
     import tests.conftest
     import asyncio
@@ -104,6 +105,26 @@ def web(crash=False):
             print(binding['reference'], flush=True)
             assert input() == 'approved'
 
+        if heartbeat:
+            from types import SimpleNamespace
+            url = '/api/parent/freehand/heartbeat'
+            info = request('/api/parent/freehand/binding')
+            assert info['heartbeat_only'] is True
+            proof = {'reference': info['reference']}
+            request(url, 403, proof, headers={})
+            request(url, 409, proof, headers=alternate)
+            request(url, 409, dict(proof, node='other'))
+            request(url, 503, proof)
+            decision(grant)
+            request(sessions, 503)
+            assert not request(task)['ok']
+            result = request(url, body=proof)
+            assert set(result) == {'heartbeat', 'checked_at'}
+            assert 0 <= result['checked_at'] - result['heartbeat'] <= 60
+            request(url, 503, proof)
+            asyncio.run(api._set_privacy_lock(SimpleNamespace(member_id='dad'), True))
+            request(url, 403, proof)
+            return
         decision(grant)
         if crash:
             route = session + '/rehearsal'
@@ -297,9 +318,14 @@ Ledger.reserve = lost_ack
     print('post-commit crash: one record, new approval, no resubmit, ordered simulation, EOF denied')
 
 
-def verify(root, crash=False):
+def verify(root, crash=False, heartbeat=False):
     from scripts.verify_router_boundary import sandbox, line
-    seed(root)
+    if heartbeat:
+        with sqlite3.connect(root / 'tasks.db') as db:
+            db.execute('CREATE TABLE agent_presence(node, project, cwd, last_heartbeat_at)')
+            db.execute("INSERT INTO agent_presence VALUES ('linux', 'demo', '/demo', ?)", (int(time.time()),))
+    else:
+        seed(root)
     (root / 'evidence').mkdir(mode=0o700)
     for role in ('queue', 'worker', 'verifier'):
         (root / 'evidence' / role).mkdir(mode=0o700)
@@ -317,6 +343,9 @@ def verify(root, crash=False):
                      '/fixture', '--project', '/demo', '--synthetic-evidence']
     reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
+    if heartbeat:
+        broker[-1:] = ['--heartbeat-node', 'linux']
+        reader.append('heartbeat')
     if crash:
         return crash_recovery(broker, reader, view, ledger)
     with sp.Popen(broker, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as child:
@@ -332,6 +361,15 @@ def verify(root, crash=False):
                         app.stdin.flush()
 
                     # Simulate the trusted operator outside the Web namespace. No live source.
+                    if heartbeat:
+                        control(dict(op='approve', member='dad', project='/demo', node='linux', ttl=15,
+                                     rights=['heartbeat'], reference=line(app)), 'approved')
+                        assert app.wait(timeout=15) == 0
+                        child.stdin.close()
+                        assert child.wait(timeout=5) == 0
+                        assert before == {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+                        print('isolated heartbeat: no sessions, exact grant, one read, replay denied, relock, unchanged')
+                        return
                     for index, rights in enumerate((['tasks', 'sessions', 'history', 'simulate'], ['sessions'], ['sessions'])):
                         reference = line(app)
                         assert len(reference) == 64 and reference.isalnum()
@@ -363,9 +401,11 @@ if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('assertions required')
     if Path(__file__) == Path('/app/scripts/verify_task_boundary.py') and sys.flags.isolated:
-        web(sys.argv[1:] == ['crash'])
+        web(sys.argv[1:] == ['crash'], sys.argv[1:] == ['heartbeat'])
     else:
         argparse.ArgumentParser(description=__doc__).parse_args()
+        with tempfile.TemporaryDirectory(dir='/tmp') as base:
+            verify(Path(base), heartbeat=True)
         for crash in (False, True):
             with tempfile.TemporaryDirectory(dir='/tmp') as base:
                 verify(Path(base), crash)

@@ -26,20 +26,41 @@ def clock():
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
+def read_heartbeat(source: Path, node: str, project: str):
+    """Only the newest timestamp for this exact AB identity; no session or plan reads."""
+    info = source.lstat()
+    if (not source.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or source.resolve(strict=True) != source):
+        raise ValueError('invalid heartbeat source')
+    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=.4)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA query_only=ON')
+        if db.execute("SELECT type FROM sqlite_schema WHERE name='agent_presence'").fetchone() != ('table',):
+            raise ValueError('invalid heartbeat source')
+        stamp, = db.execute('''SELECT MAX(last_heartbeat_at) FROM agent_presence
+            WHERE node COLLATE BINARY=? AND project COLLATE BINARY=? AND cwd COLLATE BINARY=?''',
+                            (node, Path(project).name, project)).fetchone()
+    return stamp if type(stamp) is int and 0 <= int(time.time()) - stamp <= 60 else None
+
+
 class Broker:
-    def __init__(self, root: Path, projects: set[str], ledger=None):
+    def __init__(self, root: Path, projects: set[str], ledger=None, *, heartbeat_node=None):
         private_folder(root)
         if not 1 <= len(projects) <= 16 or any(not Path(p).is_absolute() or '..' in Path(p).parts
                 or not Path(p).name or str(Path(p)) != p for p in projects):
             raise ValueError('absolute project roots required')
         if len({Path(p).name for p in projects}) != len(projects):
             raise ValueError('ambiguous project name')
+        if heartbeat_node is not None and (len(projects) != 1 or ledger is not None
+                or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', heartbeat_node)):
+            raise ValueError('one node, one project and no ledger required')
+        self.heartbeat_used = False
         self.projects = tuple(sorted(projects))
         self.db = root / 'tasks.db'
-        self.sessions = FreehandSessions(root, set(projects), allow_send=False)
+        self.sessions = None if heartbeat_node else FreehandSessions(root, set(projects), allow_send=False)
         self.generation = secrets.token_hex(16)
-        self.authority = Authority(self.projects, lambda: clock())
-        self.ledger = ledger or Ledger()
+        self.authority = Authority(self.projects, lambda: clock(), heartbeat_node)
+        self.ledger = None if heartbeat_node else (ledger or Ledger())
         self.pending = {}
         self.used = set()
 
@@ -57,6 +78,16 @@ class Broker:
         if data == {'op': 'revoke'}:
             return self.control({'op': 'revoke', 'reference': key})
         grant = self.authority.check(key, member, data)
+        if self.authority.heartbeat_node:
+            # One attempt per process, even on source error, lost reply or a second grant.
+            with self.authority.lock:
+                self.authority.check(key, member, data)
+                if self.heartbeat_used or data != {'op': 'heartbeat'}:
+                    raise ValueError('heartbeat unavailable')
+                self.heartbeat_used = True
+            stamp = read_heartbeat(self.db, self.authority.heartbeat_node, grant.project)
+            self.authority.check(key, member, data)
+            return {'heartbeat': stamp}
         if data['op'] in ('prepare', 'simulate'):
             with self.authority.lock:
                 self.authority.check(key, member, data)
@@ -200,14 +231,22 @@ def exchange(broker, peer, deadline):
             pass
 
 
-def serve(root, projects, evidence=False):
-    private_folder(root / 'ledger')
-    broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
+def serve(root, projects, evidence=False, heartbeat_node=None):
+    if heartbeat_node is not None:
+        if evidence:
+            raise ValueError('heartbeat cannot accept synthetic evidence')
+        broker = Broker(root, projects, heartbeat_node=heartbeat_node)
+        if not all(os.statvfs(p).f_flag & os.ST_RDONLY for p in (root, broker.db)):
+            raise ValueError('read-only heartbeat source required')
+    else:
+        private_folder(root / 'ledger')
+        broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
     folder = root / 'view'
     private_folder(folder)
     if any(folder.iterdir()):
         raise ValueError
-    path = folder / f'tasks-v2-{broker.generation}.sock'
+    mode = 'heartbeat' if heartbeat_node else 'tasks'
+    path = folder / f'{mode}-v2-{broker.generation}.sock'
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         listener.bind(str(path))
         try:
@@ -250,7 +289,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--project', action='append', required=True)
-    parser.add_argument('--synthetic-evidence', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--synthetic-evidence', action='store_true')
+    mode.add_argument('--heartbeat-node', help='one authorized heartbeat read only; no tasks, history or messages')
     args = parser.parse_args()
     os.umask(0o077)
-    serve(args.root, set(args.project), args.synthetic_evidence)
+    serve(args.root, set(args.project), args.synthetic_evidence, args.heartbeat_node)

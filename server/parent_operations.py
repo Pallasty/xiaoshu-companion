@@ -73,7 +73,26 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             client.focus.reset()
             runtime.freehand_sessions = client = current
         owner = runtime.verify_advanced_token(grant)
-        return {'independent': True, 'reference': client.reference(owner, grant.strip()), 'member': owner}
+        return {'independent': True, 'reference': client.reference(owner, grant.strip()), 'member': owner,
+                'heartbeat_only': client.heartbeat_only}
+
+    @router.post('/freehand/heartbeat')
+    async def heartbeat(request: Request, data: dict = Body(...)):
+        # Explicit action, not a prefetched GET: the operator grant permits just one read.
+        grant = authorize(request, node=True)
+        client = runtime.freehand_sessions
+        owner = runtime.verify_advanced_token(grant)
+        if (not isinstance(client, TaskClient) or not client.heartbeat_only or not owner
+                or data != {'reference': client.reference(owner, grant.strip())}):
+            raise HTTPException(409, 'heartbeat_binding_changed')
+        try:
+            result = await member_call(runtime, grant, client.heartbeat)
+        except (OSError, ValueError):
+            raise HTTPException(503, 'heartbeat_unavailable') from None
+        authorize(request, node=True)
+        if runtime.verify_advanced_token(grant) != owner:
+            raise HTTPException(403, 'parent_grant_required')
+        return result
 
     @router.get('/freehand/sessions')
     async def sessions(request: Request):

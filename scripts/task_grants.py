@@ -14,13 +14,15 @@ RIGHT = {'receipt': 'simulate', 'tasks': 'tasks', 'sessions': 'sessions', 'info'
 class Grant:
     member: str
     project: str
-    sid: str
+    sid: str | None
     rights: frozenset[str]
     deadline: float
 
 
 class Authority:
-    def __init__(self, projects, clock):
+    def __init__(self, projects, clock, heartbeat_node=None):
+        self.heartbeat_node = heartbeat_node
+        self.heartbeat_approved = False
         self.projects = projects
         self.clock = clock
         self.lock = RLock()
@@ -62,15 +64,22 @@ class Authority:
                 self.entries[key] = None
                 return 'revoked'
             self.require_link()
-            if (set(data) != {'op', 'reference', 'project', 'member', 'sid', 'ttl', 'rights'}
+            target = 'node' if self.heartbeat_node else 'sid'
+            if (set(data) != {'op', 'reference', 'project', 'member', target, 'ttl', 'rights'}
                     or data['op'] != 'approve' or key in self.entries):
                 raise ValueError
-            sid, member, rights = data['sid'], data['member'], data['rights']
+            sid, member, rights = data.get('sid'), data['member'], data['rights']
             if (not isinstance(member, str) or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)
-                    or not isinstance(sid, str) or not _SID.fullmatch(sid)
                     or data['project'] not in self.projects or type(data['ttl']) is not int
                     or not 1 <= data['ttl'] <= 45 or not isinstance(rights, list) or not rights
-                    or any(r not in RIGHT.values() for r in rights) or len(set(rights)) != len(rights)):
+                    or any(not isinstance(r, str) for r in rights) or len(set(rights)) != len(rights)):
+                raise ValueError
+            if self.heartbeat_node:
+                if self.heartbeat_approved or data['node'] != self.heartbeat_node or rights != ['heartbeat']:
+                    raise ValueError
+                self.heartbeat_approved = True
+            elif (not isinstance(sid, str) or not _SID.fullmatch(sid)
+                  or any(r not in RIGHT.values() for r in rights)):
                 raise ValueError
             self.entries[key] = Grant(member, data['project'], sid, frozenset(rights), self.clock() + data['ttl'])
             return 'approved'
@@ -79,8 +88,9 @@ class Authority:
         with self.lock:
             self.require_link()
             entry = self.entries.get(key)
+            right = 'heartbeat' if data == {'op': 'heartbeat'} else RIGHT.get(data.get('op'))
             if (not entry or entry.member != member or self.clock() >= entry.deadline
-                    or RIGHT.get(data.get('op')) not in entry.rights
+                    or right not in entry.rights
                     or ('sid' in data and entry.sid != data['sid'])):
                 raise ValueError('not authorized')
             return entry

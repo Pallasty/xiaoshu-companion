@@ -156,7 +156,35 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     return checkReceipt();
   }
   el('fhCheck').onclick = checkReceipt;
+  const heartbeat = el('fhHeartbeat');
+  function resetHeartbeat() {
+    heartbeat.hidden = heartbeat.disabled = true;
+    heartbeat.onclick = null;
+  }
+  function offerHeartbeat(reference, grant, v) {
+    const current = () => v === version && grant === getGrant() && dialog.open;
+    status.textContent = '仅查询已绑定项目最近一分钟的 AB 心跳';
+    note.textContent = '此入口不读取会话，不发送消息。';
+    heartbeat.hidden = heartbeat.disabled = false;
+    heartbeat.onclick = async () => {
+      if (!current() || heartbeat.disabled) return;
+      heartbeat.disabled = true;
+      status.textContent = '正在核对心跳…';
+      try {
+        const data = await api('/api/parent/freehand/heartbeat', {reference});
+        if (!current()) return;
+        const age = data.checked_at - data.heartbeat;
+        const fresh = Number.isSafeInteger(data.heartbeat) && Number.isSafeInteger(data.checked_at) && age >= 0 && age <= 60;
+        status.textContent = fresh
+          ? `核对时 ${age} 秒前有心跳 · ${new Date(data.heartbeat * 1000).toLocaleString()}（不代表任务完成）`
+          : '未确认最近一分钟的心跳，节点状态未知';
+      } catch (_) {
+        if (current()) status.textContent = '心跳无法核实，请检查授权或来源，不自动重试';
+      }
+    };
+  }
   function clear() {
+    resetHeartbeat();
     forgetReceipt();
     el('routerResult').textContent = '';
     canSend = rehearse = false;
@@ -198,6 +226,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     }
   }
   async function refresh() {
+    resetHeartbeat();
     forgetReceipt();
     const v = ++version, previous = select.value, grant = getGrant();
     const binding = el('fhBinding');
@@ -235,6 +264,10 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
           if (v === version && grant === getGrant() && info.independent && /^[a-f0-9]{64}$/.test(info.reference)) {
             binding.textContent = `本机独立授权待核实，请核对成员 ${info.member} 和关联码，批准后刷新：${info.reference}`;
             binding.hidden = false;
+            if (info.heartbeat_only === true) {
+              binding.textContent = `请在本机核对成员 ${info.member}、节点、项目和关联码，批准后点击查询：${info.reference}`;
+              offerHeartbeat(info.reference, grant, v);
+            }
           }
         } catch (_) { /* Keep the dialog cleared. */ }
       }

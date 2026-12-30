@@ -150,6 +150,31 @@ async function main() {
       assert.equal(await page.locator('#fhDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1), true);
       await page.evaluate(()=>window.clearOps());
       assert.equal(await page.locator('#fhBinding').textContent(), '');
+      await page.evaluate(() => {
+        window.reads = 0;
+        window.fetch = async (url, options) => {
+          if (url.endsWith('/binding')) return {ok:true,json:async()=>({independent:true,heartbeat_only:true,member:'dad',reference:'a'.repeat(64)})};
+          if (!url.endsWith('/heartbeat')) return {ok:false,status:503};
+          if (options.method !== 'POST' || JSON.parse(options.body).reference !== 'a'.repeat(64)) throw Error('scope');
+          window.reads++;
+          if (window.reads === 2) await new Promise(resolve=>{window.late=resolve;});
+          return {ok:true,json:async()=>({heartbeat:100,checked_at:130})};
+        };
+        document.getElementById('fhOpen').click();
+      });
+      const read = page.locator('#fhHeartbeat');
+      await read.waitFor();
+      assert.equal(await page.evaluate(()=>window.reads), 0);
+      await read.click();
+      await page.waitForFunction(()=>document.getElementById('fhStatus').textContent.includes('30 秒前'));
+      assert.equal(await read.isDisabled(), true);
+      assert.equal(await page.locator('#fhSend').isDisabled(), true);
+      await page.locator('#fhRefresh').click();
+      await read.click();
+      await page.waitForFunction(()=>!!window.late);
+      await page.evaluate(()=>{window.clearOps();window.late();});
+      assert.equal(await page.locator('#fhStatus').textContent(), '');
+      assert.equal(await read.isVisible(), false);
       await page.close();
       console.log(`${width}px: safe rendering, confirmation and lock cleanup passed`);
     }

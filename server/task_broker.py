@@ -33,7 +33,7 @@ def endpoint():
     require_mount(folder)
     path, = folder.iterdir()
     info = path.lstat()
-    if (not re.fullmatch(r'tasks-v2-[0-9a-f]{32}\.sock', path.name) or not stat.S_ISSOCK(info.st_mode)
+    if (not re.fullmatch(r'(?:tasks|heartbeat)-v2-[0-9a-f]{32}\.sock', path.name) or not stat.S_ISSOCK(info.st_mode)
             or info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
         raise ValueError('invalid task view')
     return path
@@ -96,12 +96,15 @@ class TaskClient:
             self.path = endpoint()
         except (OSError, KeyError, ValueError, RuntimeError):
             raise RuntimeError('task_boundary_not_isolated') from None
+        self.heartbeat_only = self.path.name.startswith('heartbeat-v2-')
+        self.rehearsal = not self.heartbeat_only
+        self.generation = self.path.stem.rsplit('-', 1)[-1]
         self.focus = TaskFocus()
 
     def bound(self, member, grant, method, *args, **kwargs):
         if not member or not grant:
             raise ValueError('member binding required')
-        proof = credentials(member, grant, self.path.stem.removeprefix('tasks-v2-'))
+        proof = credentials(member, grant, self.generation)
         marker = _binding.set(proof)
         try:
             return method(*args, **kwargs)
@@ -109,14 +112,23 @@ class TaskClient:
             _binding.reset(marker)
 
     def reference(self, member, grant):
-        generation = self.path.stem.removeprefix('tasks-v2-')
-        return fingerprint(credentials(member, grant, generation)['proof'], generation)
+        return fingerprint(credentials(member, grant, self.generation)['proof'], self.generation)
 
     def revoke(self, member, grant):
         try:
             return self.bound(member, grant, call, self.path, 'revoke') == 'revoked'
         except ValueError:
             return False
+
+    def heartbeat(self):
+        if not self.heartbeat_only:
+            raise ValueError('heartbeat unavailable')
+        result = call(self.path, 'heartbeat')
+        if not isinstance(result, dict) or set(result) != {'heartbeat'}:
+            raise ValueError('invalid heartbeat')
+        stamp = result['heartbeat']
+        now = int(time.time())
+        return {'checked_at': now, 'heartbeat': stamp if type(stamp) is int and 0 <= now - stamp <= 60 else None}
 
     def sessions(self):
         return call(self.path, 'sessions')
