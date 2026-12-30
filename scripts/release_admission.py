@@ -75,13 +75,22 @@ def inventory(env, home):
     }
 
 
-def metadata(role, raw):
+def metadata(role, raw, *, discovery=False):
     if not raw:
         return 'not_configured'
     path = Path(raw)
     if not path.is_absolute() or '..' in path.parts:
         return 'invalid_path'
     try:
+        if discovery:
+            # web.json carries a server-wide bearer. Inspect only its immediate home and inode.
+            parent = path.parent.lstat()
+            if stat.S_ISLNK(parent.st_mode):
+                return 'review_link'
+            if not stat.S_ISDIR(parent.st_mode):
+                return 'invalid_type'
+            if parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) != 0o700:
+                return 'review_permissions'
         info = path.lstat()
         if stat.S_ISLNK(info.st_mode):
             return 'review_link'
@@ -89,9 +98,11 @@ def metadata(role, raw):
             return 'directory' if stat.S_ISDIR(info.st_mode) else 'invalid_type'
         if not stat.S_ISREG(info.st_mode) or not info.st_size:
             return 'invalid_file'
-        if role in ('private_ro', 'rw_db') and (info.st_uid != os.geteuid() or info.st_mode & 0o077
-                                               or info.st_nlink != 1):
-            return 'review_permissions'
+        if discovery or role in ('private_ro', 'rw_db'):
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+                return 'review_permissions'
+            if discovery and stat.S_IMODE(info.st_mode) != 0o600:
+                return 'review_permissions'
         if not os.access(path, os.R_OK):
             return 'not_readable'
         if role == 'rw_db' and not (os.access(path, os.W_OK) and os.access(path.parent, os.W_OK | os.X_OK)):
@@ -104,7 +115,7 @@ def metadata(role, raw):
 
 
 def assess(env, home, shared, tunnel, checks):
-    files = {name: {'role': role, 'metadata': metadata(role, raw)}
+    files = {name: {'role': role, 'metadata': metadata(role, raw, discovery=(name == 'freehand_submit'))}
              for name, (role, raw) in inventory(env, home).items()}
     blockers = []
     if shared:

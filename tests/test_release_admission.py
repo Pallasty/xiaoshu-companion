@@ -83,3 +83,43 @@ def test_changed_invocation_or_unavailable_service_fails_closed(tmp_path, monkey
     assert audit.main() == 1
     for line in capsys.readouterr().out.splitlines():
         assert json.loads(line) == {'decision':'HOLD', 'error':'baseline_not_verifiable'}
+
+
+def test_freehand_discovery_is_private_metadata_not_liveness(tmp_path, monkeypatch):
+    home = tmp_path / 'custom'
+    home.mkdir(mode=0o700)
+    (home / 'sessions').mkdir()
+    state = home / 'web.json'
+    env = dict(FREEHAND_HOME=str(home), XIAOSHU_FREEHAND_SEND='1')
+
+    def check(expected):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, 'open', Mock(side_effect=AssertionError('must not read state')))
+            report = audit.assess(env, tmp_path, False, True, {})
+        assert report['decision'] == 'HOLD' and report['anonymous_loopback'] == {}
+        assert report['inventory']['freehand_submit'] == {'role': 'broker', 'metadata': expected}
+        assert 'must_preserve_freehand_submit' in report['incompatibilities']
+        assert ('review_freehand_submit' in report['incompatibilities']) == (expected != 'present')
+        assert str(home) not in json.dumps(report)
+
+    check('missing')
+    state.write_bytes(b'not even JSON')
+    for mode in (0o644, 0o400, 0o700):
+        state.chmod(mode)
+        check('review_permissions')
+    state.chmod(0o600)
+    check('present')  # metadata only, not a claim that the endpoint works
+    home.chmod(0o755)
+    check('review_permissions')
+    home.chmod(0o700)
+    alias = home / 'alias'
+    alias.hardlink_to(state)
+    check('review_permissions')
+    state.unlink()
+    state.symlink_to(alias)
+    check('review_link')
+    state.unlink()
+    alias.rename(state)
+    (tmp_path / '.freehand').symlink_to(home, target_is_directory=True)
+    del env['FREEHAND_HOME']
+    check('review_link')
