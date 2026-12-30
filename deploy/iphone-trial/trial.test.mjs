@@ -14,7 +14,7 @@ const {privateKey, publicKey} = await generateKeyPair('RS256');
 const key = {...await exportJWK(publicKey), kid:'test-key', alg:'RS256'};
 const env = {
   TRIAL_HOST:'trial.example.org', ACCESS_TEAM:'synthetic', ACCESS_AUD:'a'.repeat(64),
-  ACCESS_SUB:'test-parent', ACCESS_JWKS:JSON.stringify({keys:[key]}),
+  HOME_IPV4:'192.0.2.7', ACCESS_SUB:'test-parent', ACCESS_JWKS:JSON.stringify({keys:[key]}),
   START:String(now-30), END:String(now+600), ENABLED:'yes',
 };
 const sign = (changes={}, signingKey=privateKey) => new SignJWT({
@@ -22,10 +22,14 @@ const sign = (changes={}, signingKey=privateKey) => new SignJWT({
   sub:env.ACCESS_SUB, iat:now-10, exp:now+3600, ...changes,
 }).setProtectedHeader({alg:'RS256',kid:key.kid}).sign(signingKey);
 const valid = await sign();
-function check({address=url, method='GET', token=valid, headers={}, settings={}, page=html}={}) {
-  return serve(new Request(address, {method, headers:{
+function check({address=url, method='GET', token=valid, headers={}, settings={}, page=html,
+                client=env.HOME_IPV4, edge=true}={}) {
+  const request = new Request(address, {method, headers:{
+    ...(client ? {'CF-Connecting-IP':client} : {}),
     ...(token ? {'Cf-Access-Jwt-Assertion':token} : {}), ...headers,
-  }}), {...env,...settings}, page);
+  }});
+  if (edge) Object.defineProperty(request, 'cf', {value:{colo:'TEST'}});
+  return serve(request, {...env,...settings}, page);
 }
 async function denied(options) {
   const response = await check(options);
@@ -44,6 +48,28 @@ test('explicit grant returns only the reviewed B14 bytes without cookies or cach
   assert.equal(await result.text(),html);
   assert.equal(createHash('sha256').update(html).digest('hex'),'46a4afd1cafddb31c10f4d330ee774991ec75421738852a9ab5e220334d0a1cb');
   await denied({page:html+'extra'});
+});
+test('a valid parent session cannot follow the phone off the approved network',async()=>{
+  const client = '192.0.2.8';
+  const headers = {'X-Forwarded-For':env.HOME_IPV4, 'X-Real-IP':env.HOME_IPV4,
+    Forwarded:`for=${env.HOME_IPV4}`, 'True-Client-IP':env.HOME_IPV4};
+  await denied({client, headers});
+  await denied({client:null, headers});
+  await denied({edge:false});
+  await denied({headers:{'CF-Worker':'example.org'}});
+  await denied({headers:{'CF-Connecting-IPv6':'2001:db8::1'}});
+  await denied({client:`${env.HOME_IPV4}, ${client}`});
+  await denied({client:'::ffff:192.0.2.7'});
+  await denied({token:await sign({sub:'not-owner'})});
+  assert.equal((await check()).status,200);
+});
+test('no implicit network, ranges, ambiguous addresses or shared local NAT space',async()=>{
+  for (const client of [null,'*','0.0.0.0/0','192.0.2.0/24','192.0.2.007','192.0.2.300',
+      '192.0.2.7, 192.0.2.8','10.0.0.1','172.31.0.1','192.168.1.1','127.0.0.1',
+      '169.254.1.1','0.0.0.0','100.64.0.1','100.127.255.255','224.1.1.1','255.255.255.255',
+      '2001:db8::1']) {
+    await denied({client,settings:{HOME_IPV4:client}});
+  }
 });
 test('no wildcard, direct asset, preview, query, other method or plain HTTP',async()=>{
   for (const address of ['http://trial.example.org/', 'https://preview.example.org/',

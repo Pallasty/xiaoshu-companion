@@ -19,6 +19,22 @@ function open(env) {
     && start <= now && now < end && end - start <= 3600;
 }
 
+// Defense in depth behind a dedicated Access policy, not proof of physical Wi-Fi.
+// Only accept a direct edge request from one independently verified IPv4 egress.
+function fromHome(request, expected) {
+  const { headers, cf } = request;
+  if (!cf?.colo || headers.has('CF-Worker') || headers.has('CF-Connecting-IPv6')
+      || typeof expected !== 'string' || headers.get('CF-Connecting-IP') !== expected) return false;
+  const parts = expected.split('.');
+  if (parts.length !== 4 || !parts.every(part => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)) {
+    return false;
+  }
+  const [a, b] = parts.map(Number);
+  return a > 0 && a < 224 && a !== 10 && a !== 127
+    && !(a === 100 && b >= 64 && b <= 127) && !(a === 169 && b === 254)
+    && !(a === 172 && b >= 16 && b <= 31) && !(a === 192 && b === 168);
+}
+
 async function authorized(request, env) {
   const token = request.headers.get('Cf-Access-Jwt-Assertion');
   if (!token || !env.ACCESS_SUB || !env.ACCESS_TEAM || !/^[a-z0-9-]{1,63}$/.test(env.ACCESS_TEAM)
@@ -37,7 +53,8 @@ async function authorized(request, env) {
 export async function serve(request, env, html) {
   try {
     if (!open(env) || request.method !== 'GET' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.TRIAL_HOST)
-        || request.url !== `https://${env.TRIAL_HOST}/` || !await authorized(request, env)) return deny();
+        || request.url !== `https://${env.TRIAL_HOST}/`
+        || !fromHome(request, env.HOME_IPV4) || !await authorized(request, env)) return deny();
     const bytes = new TextEncoder().encode(html);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');

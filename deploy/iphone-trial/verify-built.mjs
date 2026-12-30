@@ -20,7 +20,7 @@ const now = Math.floor(Date.now()/1000);
 const keys = await generateKeyPair('RS256');
 const env = {
   TRIAL_HOST:'trial.example.org', ACCESS_TEAM:'synthetic', ACCESS_AUD:'b'.repeat(64),
-  ACCESS_SUB:'sample', ENABLED:'yes', START:String(now-60), END:String(now+300),
+  HOME_IPV4:'192.0.2.7', ACCESS_SUB:'sample', ENABLED:'yes', START:String(now-60), END:String(now+300),
   ACCESS_JWKS:JSON.stringify({keys:[{...await exportJWK(keys.publicKey), kid:'demo', alg:'RS256'}]}),
 };
 const token = await new SignJWT({type:'app', iss:'https://synthetic.cloudflareaccess.com',
@@ -36,16 +36,22 @@ try {
     export default { async test() {
       const active = ${JSON.stringify(env)};
       const url = 'https://trial.example.org/';
-      const headers = {'Cf-Access-Jwt-Assertion': '${token}'};
+      const headers = {'Cf-Access-Jwt-Assertion': '${token}', 'CF-Connecting-IP': active.HOME_IPV4};
       async function expect(status, policy, auth = headers) {
-        const r = await worker.fetch(new Request(url, {headers:auth}),policy);
+        const r = await worker.fetch(new Request(url, {headers:auth, cf:{colo:'TEST'}}),policy);
         if (r.status !== status || await r.text() !== (status === 200 ? page : '')) {
           throw new Error('Unexpected trial response: '+r.status+' instead of '+status);
         }
       }
       await expect(403, ${JSON.stringify(config.vars)});
-      await expect(403, active, {});
+      await expect(403, active, {'CF-Connecting-IP':active.HOME_IPV4});
+      await expect(403, {...active, ACCESS_SUB:'another-parent'});
+      await expect(403, {...active, HOME_IPV4:undefined});
       await expect(200, active);
+      // Same signed session after leaving home, even with a claimed forwarded address.
+      await expect(403, active, {...headers, 'CF-Connecting-IP':'192.0.2.18', 'X-Forwarded-For':active.HOME_IPV4});
+      await expect(403, active, {'Cf-Access-Jwt-Assertion':'${token}'});
+      await expect(403, active, {...headers, 'CF-Worker':'example.org'});
       await expect(403, {...active, ENABLED:'no'});
       await expect(403, {...active, END:'${now}'});
     }};`);
