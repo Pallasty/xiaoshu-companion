@@ -869,6 +869,7 @@
             </div>
             <div class="advanced-section" data-category="privacy">
               <button class="mini-btn warn" type="button" id="routerReboot" hidden>重启 Internet 路由器…</button>
+              <button class="mini-btn" type="button" id="routerRehearsal" hidden>演练重启流程（不会断网）…</button>
               <div class="meta-line" id="routerResult" role="status"></div>
               <div class="ai-prefs-header">
                 <strong>🏠 隐私、外设控制与外部联网查证开关（风险项）</strong>
@@ -1069,7 +1070,17 @@
       <button id="fhMore" type="button" hidden>更早消息</button>
       <button id="fhClose" type="button">关闭</button>
       <div id="fhStatus" role="status"></div>
+      <button id="fhHeartbeat" type="button" hidden disabled>查询一次 AB 心跳</button>
+      <div id="fhBinding" class="meta-line" hidden></div>
     </header>
+    <section id="fhReceipt" hidden aria-label="任务演练回执">
+      <div class="fh-receipt-copy">
+        <div class="fh-receipt-label">仅演练 · 未实际投递</div>
+        <div id="fhOutcome" role="status" aria-live="polite"></div>
+        <div id="fhEvidence"></div>
+      </div>
+      <button id="fhCheck" type="button">刷新回执</button>
+    </section>
     <section id="fhLog" aria-label="任务记录" tabindex="0"></section>
     <footer>
       <textarea rows="2" id="fhInput" aria-label="给此会话留言" maxlength="2000" placeholder="给此会话发送一条消息…" disabled></textarea>

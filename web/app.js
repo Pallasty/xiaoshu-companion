@@ -2547,7 +2547,7 @@
     if (!isParent) {
       if (agentPolicyEditor) agentPolicyEditor.classList.add("hidden");
       if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.add("hidden");
-      if (nodeTasksList) nodeTasksList.classList.add("hidden");
+      if (nodeTasksList) { nodeTasksList.classList.add("hidden"); nodeTasksList.replaceChildren(); }
       agentPolicyEditorMember = "";
       agentPolicyDirty = false;
       if (parentWorkspaceGuardLine) {
@@ -2623,42 +2623,38 @@
     if (!nodeTasksList) return;
     const member = getAdvTargetMemberObj();
     if (!member || member.role !== "parent") return;
+    const grant = advancedUnlockToken;
+    const current = () => grant && grant === advancedUnlockToken && member.member_id === getAdvTargetMemberObj()?.member_id;
     nodeTasksList.classList.remove("hidden");
-    nodeTasksList.innerHTML = "<div class='meta-line'>正在读取电脑端节点任务…</div>";
+    nodeTasksList.textContent = "正在读取电脑端节点任务…";
+    const card = (tag, text) => {
+      const row = document.createElement('div'), badge = document.createElement('span');
+      row.className = 'node-task-card'; badge.className = 'node-task-badge';
+      badge.textContent = tag;
+      row.append(badge, text);
+      nodeTasksList.append(row);
+    };
     try {
       const resp = await privateFetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`);
       const d = await resp.json();
+      if (!current()) return;
       if (!resp.ok || !d.ok) {
-        nodeTasksList.innerHTML = `<div class="meta-line">读取失败：${d.error || "请检查 Agent-Bridge 状态"}</div>`;
+        nodeTasksList.textContent = '任务不可用，请核对当前家长授权和任务来源';
         return;
       }
-      const chunks = [];
-      const active = d.active_sessions || [];
-      const presence = d.online_presence || [];
-      const plans = d.recent_plans || [];
-      chunks.push(
-        `<div class="node-task-card"><span class="node-task-badge live">总览</span>运行中会话 ${active.length} · 在线 Agent ${presence.length} · 近期计划 ${plans.length}</div>`
-      );
-      active.slice(0, 4).forEach((s) => {
-        chunks.push(
-          `<div class="node-task-card"><span class="node-task-badge live">运行中</span><strong>${s.runtime_id || "agent"}</strong> (${s.id.slice(0, 8)}) · PID ${s.pid || "-"}<br/><code>${s.cwd || ""}</code></div>`
-        );
+      nodeTasksList.replaceChildren();
+      const active = d.active_sessions || [], presence = d.online_presence || [], plans = d.recent_plans || [];
+      card('本页摘要', `未结束会话 ${active.length} · 心跳记录 ${presence.length} · ` +
+        (d.plans_available === false ? '计划归属未核实，不展示' : `近期计划 ${plans.length}`));
+      active.slice(0, 4).forEach(s => card('未结束', s.project || `${s.runtime_id || 'agent'} · ${s.cwd || ''}`));
+      presence.slice(0, 4).forEach(p => card('会话心跳', `${p.name || p.role || ''} ${p.project || p.cwd || ''}`));
+      plans.slice(0, 4).forEach(pl => {
+        const prog = pl.total_steps > 0 ? `${pl.done_steps}/${pl.total_steps}` : '无步骤';
+        const doing = pl.in_progress?.length ? ` · 进行中：${pl.in_progress.join(' / ')}` : '';
+        card(`计划 ${prog}`, `${pl.title || pl.plan_id}${doing}`);
       });
-      presence.slice(0, 4).forEach((p) => {
-        chunks.push(
-          `<div class="node-task-card"><span class="node-task-badge">在线节点</span><strong>${p.name || p.role || p.session_id.slice(0, 8)}</strong> @ ${p.node || "local"} · ${p.project || p.cwd || ""}</div>`
-        );
-      });
-      plans.slice(0, 4).forEach((pl) => {
-        const prog = pl.total_steps > 0 ? `${pl.done_steps}/${pl.total_steps}` : "无步骤";
-        const doing = pl.in_progress && pl.in_progress.length > 0 ? ` · 进行中：${pl.in_progress.join(" / ")}` : "";
-        chunks.push(
-          `<div class="node-task-card"><span class="node-task-badge plan">计划 ${prog}</span>${pl.title || pl.plan_id}${doing}</div>`
-        );
-      });
-      nodeTasksList.innerHTML = chunks.join("");
     } catch (_) {
-      nodeTasksList.innerHTML = "<div class='meta-line'>网络异常，无法读取电脑端节点任务</div>";
+      if (current()) nodeTasksList.textContent = '网络异常，无法读取电脑端节点任务';
     }
   }
 
@@ -2857,6 +2853,7 @@
     relay?.cancel();
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
+    if (nodeTasksList) nodeTasksList.replaceChildren();
     if (advancedUnlockTimer) {
       clearTimeout(advancedUnlockTimer);
       advancedUnlockTimer = null;
@@ -4749,6 +4746,7 @@
         ? `路由器可达（运行 ${Math.floor(router.uptime_s / 3600)} 小时，IPv4 默认路由${router.default_route ? "已配置" : "未检测到"}）`
         : "路由器状态未确认";
       document.getElementById("routerReboot").hidden = !router?.reboot_requires_confirmation;
+      document.getElementById("routerRehearsal").hidden = !router?.rehearsal_available || !!router?.reboot_requires_confirmation;
       gatewayLine.textContent = `家庭网关[${l1Tag}]：${haTag} · ${mqttTag} · ${routerTag}`;
     } catch (_) {}
   }

@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -19,15 +20,17 @@ _SECRET = re.compile(r'(?i)(?:bearer\s+\S+|(?:api[_-]?key|token|password|passcod
 def _text(value: object) -> str:
     if not isinstance(value, str):
         return ''
+    value = value.strip()
     if value.startswith('<context>'):
         value = value.partition('</context>')[2]
-    if 'PRIVATE KEY-----' in value:
+    if 'PRIVATE KEY-----' in value or '<context>' in value or '</context>' in value:
         return '[已隐藏敏感内容]'
     return _SECRET.sub('[已隐藏]', value.strip()[:32000])
 
 
 def _metadata(path: Path) -> dict:
-    if path.is_symlink() or path.stat().st_size > 65536:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
         raise ValueError('invalid metadata')
     data = json.loads(path.read_text(encoding='utf8'))
     if not isinstance(data, dict):
@@ -60,6 +63,9 @@ class FreehandSessions:
 
     @classmethod
     def configured(cls):
+        if 'XIAOSHU_TASK_VIEW' in os.environ:
+            from .task_broker import TaskClient
+            return TaskClient()
         home = Path(os.getenv('FREEHAND_HOME') or Path.home() / '.freehand')
         projects = os.getenv('XIAOSHU_FREEHAND_PROJECTS', '/Data/CascadeProjects/xiaoshu-companion:/Data/CascadeProjects/agent-bridge')
         return cls(home, {p for p in projects.split(os.pathsep) if p.startswith('/')},
@@ -73,6 +79,8 @@ class FreehandSessions:
         if any(path.is_symlink() for path in (folder.parent, folder, folder / 'log', journal, folder / '.state')):
             raise ValueError('invalid path')
         info = _metadata(folder / 'session.json')
+        if journal.lstat().st_nlink != 1:
+            raise ValueError('invalid journal')
         project = info.get('project', info.get('cwd'))
         if (not isinstance(project, str) or project not in self.projects or info.get('id') != sid
                 or info.get('archived') or info.get('interactive') is not True or not journal.is_file()):

@@ -7,7 +7,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   let focused = null;
   const path = '/api/parent/freehand/sessions';
   const activity = { running: '运行中', idle: '空闲', unknown: '状态未知' };
-  let version = 0, cursor = 0, canSend = false, sending = false;
+  let version = 0, cursor = 0, canSend = false, sending = false, rehearse = false;
 
   function node(tag, text) {
     const n = document.createElement(tag);
@@ -82,12 +82,113 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       focused = data.sid;
       showFocus(true);
       el('fhSend').disabled = !canSend || sending;
+      if (!older && rehearse) await track(sid, 'latest');
       note.textContent = focused ? '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”' : '已取消跨端关注';
     } catch (_) {
       if (version === v) note.textContent = '关注状态未确认，请刷新核对。';
     }
   };
+  const card = el('fhReceipt'), outcome = el('fhOutcome'), evidence = el('fhEvidence');
+  const results = new Map(Object.entries({
+    not_sent: '演练已登记，尚未投递', accepted: '模拟接收端已确认', queued: '模拟排队中',
+    started: '模拟执行中，尚未完成', awaiting_verification: '模拟进程已退出，结果待核验',
+    completed: '模拟执行完成，独立核验通过', failed: '模拟执行失败', verification_failed: '模拟结果核验不通过',
+    cancelled: '模拟操作已取消', unknown: '结果未确认，请先核对，勿重复提交'
+  }));
+  const receiptSources = new Map([
+    ['ledger', ['登记账本', 'not_sent']],
+    ['queue', ['接收队列', 'accepted', 'queued', 'cancelled']],
+    ['worker', ['模拟执行器', 'started', 'awaiting_verification', 'failed', 'cancelled']],
+    ['verifier', ['独立核验端', 'completed', 'verification_failed']]
+  ]);
+  let tracked = null, checkNumber = 0;
+  function forgetReceipt() {
+    checkNumber++;
+    tracked = null;
+    card.hidden = true;
+    delete card.dataset.state;
+    outcome.textContent = evidence.textContent = '';
+    el('fhCheck').disabled = false;
+  }
+  async function checkReceipt() {
+    const item = tracked, check = ++checkNumber, grant = getGrant();
+    if (!item || !rehearse || !grant || !dialog.open || select.value !== item.sid) return;
+    const current = () => check === checkNumber && item === tracked && dialog.open &&
+      rehearse && getGrant() === grant && select.value === item.sid;
+    card.hidden = false;
+    card.dataset.state = 'loading';
+    outcome.textContent = '正在核对演练回执…';
+    evidence.textContent = '';
+    el('fhCheck').disabled = true;
+    let state = 'unknown';
+    try {
+      const data = await api(`${path}/${encodeURIComponent(item.sid)}/receipts/${item.ref}`);
+      if (!current()) return;
+      if (item.ref === 'latest' && data.empty === true && data.simulated === true && data.delivery === 'not_sent') {
+        forgetReceipt();
+        return;
+      }
+      const origin = receiptSources.get(data.source);
+      if (origin && origin.includes(data.state, 1) && data.verified === (data.state === 'completed')
+          && data.simulated === true && data.delivery === 'not_sent' && results.has(data.state)
+          && data.state !== 'unknown' && Number.isSafeInteger(data.sequence) && data.sequence >= 0
+          && (data.sequence > item.seq || (data.sequence === item.seq && data.state === item.state))) {
+        if (item.ref === 'latest') {
+          if (!/^[0-9a-f]{64}$/.test(data.operation || '')) throw Error('无效回执');
+          item.ref = data.operation;
+        }
+        item.source = origin[0];
+        item.seq = data.sequence;
+        item.state = state = data.state;
+      }
+    } catch (_) { /* No fallback to another operation or automatic resubmission. */ }
+    if (!current()) return;
+    card.dataset.state = state;
+    outcome.textContent = results.get(state);
+    const source = item.restored ? '会话最近登记' : '本次操作';
+    evidence.textContent = state === 'unknown' ? `${source} · 仅查询，不会重发`
+      : `${source} · ${item.source} · 第 ${item.seq} 号回执 · ${new Date().toLocaleTimeString()} 核对`;
+    el('fhCheck').disabled = false;
+  }
+  function track(sid, ref) {
+    forgetReceipt();
+    tracked = {sid, ref, seq:-1, state:null, restored:ref === 'latest'};
+    return checkReceipt();
+  }
+  el('fhCheck').onclick = checkReceipt;
+  const heartbeat = el('fhHeartbeat');
+  function resetHeartbeat() {
+    heartbeat.hidden = heartbeat.disabled = true;
+    heartbeat.onclick = null;
+  }
+  function offerHeartbeat(reference, grant, v) {
+    const current = () => v === version && grant === getGrant() && dialog.open;
+    status.textContent = '仅查询已绑定项目最近一分钟的 AB 心跳';
+    note.textContent = '此入口不读取会话，不发送消息。';
+    heartbeat.hidden = heartbeat.disabled = false;
+    heartbeat.onclick = async () => {
+      if (!current() || heartbeat.disabled) return;
+      heartbeat.disabled = true;
+      status.textContent = '正在核对心跳…';
+      try {
+        const data = await api('/api/parent/freehand/heartbeat', {reference});
+        if (!current()) return;
+        const age = data.checked_at - data.heartbeat;
+        const fresh = Number.isSafeInteger(data.heartbeat) && Number.isSafeInteger(data.checked_at) && age >= 0 && age <= 60;
+        status.textContent = fresh
+          ? `核对时 ${age} 秒前有心跳 · ${new Date(data.heartbeat * 1000).toLocaleString()}（不代表任务完成）`
+          : '未确认最近一分钟的心跳，节点状态未知';
+      } catch (_) {
+        if (current()) status.textContent = '心跳无法核实，请检查授权或来源，不自动重试';
+      }
+    };
+  }
   function clear() {
+    resetHeartbeat();
+    forgetReceipt();
+    el('routerResult').textContent = '';
+    canSend = rehearse = false;
+    el('fhBinding').textContent = ''; el('fhBinding').hidden = true;
     version++;
     if (dialog.open) dialog.close();
     select.replaceChildren(); log.replaceChildren(); input.value = '';
@@ -99,7 +200,7 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     const v = ++version;
     const sid = select.value;
     if (!sid) return;
-    if (!older) log.replaceChildren();
+    if (!older) { log.replaceChildren(); forgetReceipt(); }
     showFocus(false);
     status.textContent = '正在读取…';
     el('fhMore').hidden = true;
@@ -115,10 +216,21 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       log.prepend(...data.messages.map(message));
       log.scrollTop = older ? log.scrollHeight - height : log.scrollHeight;
       el('fhSend').disabled = !canSend || sending;
-    } catch (e) { if (v === version) status.textContent = e.message; }
+      if (!older && rehearse) await track(sid, 'latest');
+    } catch (e) {
+      if (v === version) {
+        forgetReceipt(); log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        canSend = false; input.disabled = true; el('fhSend').disabled = true;
+        el('fhMore').hidden = true; select.replaceChildren();
+      }
+    }
   }
   async function refresh() {
-    const v = ++version, previous = select.value;
+    resetHeartbeat();
+    forgetReceipt();
+    const v = ++version, previous = select.value, grant = getGrant();
+    const binding = el('fhBinding');
+    binding.hidden = true; binding.textContent = '';
     showFocus(false);
     status.textContent = '正在读取…';
     el('fhSend').disabled = true;
@@ -126,9 +238,11 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       const data = await api(path);
       if (v !== version) return;
       focused = data.focus || null;
-      canSend = data.can_send;
+      rehearse = data.can_rehearse === true && data.can_send === false;
+      canSend = rehearse || data.can_send === true;
+      el('fhSend').textContent = rehearse ? '演练发送（不会投递）…' : '确认发送…';
       input.disabled = !canSend;
-      note.textContent = canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
+      note.textContent = rehearse ? '仅演练，不会向真实会话发送内容' : canSend ? '发送到选定会话可能触发工具操作，发送前请核对。' : '只读 · 尚未启用本机消息服务';
       select.replaceChildren(...data.sessions.map(s => new Option(`${s.project} · ${s.title} · ${s.id}`, s.id)));
       if (data.focus_unavailable) {
         select.selectedIndex = -1;
@@ -140,7 +254,24 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       }
       if (select.value) await load();
       else { log.replaceChildren(); status.textContent = data.focus_unavailable ? '关注的会话不在列表中，请手动选择。' : '暂无已授权的会话'; }
-    } catch (e) { if (v === version) status.textContent = e.message; }
+    } catch (e) {
+      if (v === version) {
+        forgetReceipt(); log.replaceChildren(); input.value = ''; status.textContent = e.message;
+        canSend = false; input.disabled = true; el('fhSend').disabled = true;
+        el('fhMore').hidden = true; select.replaceChildren();
+        try {
+          const info = await api('/api/parent/freehand/binding');
+          if (v === version && grant === getGrant() && info.independent && /^[a-f0-9]{64}$/.test(info.reference)) {
+            binding.textContent = `本机独立授权待核实，请核对成员 ${info.member} 和关联码，批准后刷新：${info.reference}`;
+            binding.hidden = false;
+            if (info.heartbeat_only === true) {
+              binding.textContent = `请在本机核对成员 ${info.member}、节点、项目和关联码，批准后点击查询：${info.reference}`;
+              offerHeartbeat(info.reference, grant, v);
+            }
+          }
+        } catch (_) { /* Keep the dialog cleared. */ }
+      }
+    }
   }
   el('fhOpen').onclick = () => { dialog.showModal(); refresh(); };
   el('fhClose').onclick = clear;
@@ -151,31 +282,62 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
   el('fhSend').onclick = async () => {
     const v = version, text = input.value.trim(), grant = getGrant();
     if (!text || sending || !select.value || !canSend) return;
-    const url = `${path}/${encodeURIComponent(select.value)}/message`;
+    const dry = rehearse, sid = select.value;
+    const url = `${path}/${encodeURIComponent(sid)}/${dry ? 'rehearsal' : 'message'}`;
     sending = true; focus.disabled = true; el('fhSend').disabled = true;
     try {
-      const { ticket } = await api(`${url}/prepare`, { text });
+      const { ticket, operation } = await api(`${url}/prepare`, { text });
+      if (dry && !/^[0-9a-f]{64}$/.test(operation || '')) throw Error('无效演练标识');
       if (v !== version || getGrant() !== grant || text !== input.value.trim()) return;
-      if (!confirm(`发送至 ${select.selectedOptions[0].textContent}？可能触发任务执行。\n\n${text}`)) return;
+      const label = select.selectedOptions[0].textContent;
+      const prompt = dry ? `仅演练向 ${label} 发送，不会实际投递。` : `发送至 ${label}？可能触发任务执行。`;
+      if (!confirm(`${prompt}\n\n${text}`) || v !== version || getGrant() !== grant
+          || select.value !== sid || text !== input.value.trim()) return;
+      if (dry) {
+        forgetReceipt();
+        let result = 'unknown';
+        try { ({ result } = await api(url, { text, ticket, confirm: true })); } catch (_) { /* reconcile only */ }
+        if (v !== version || getGrant() !== grant || select.value !== sid) return;
+        note.textContent = result === 'simulated' ? '演练已登记，未向会话发送消息' : '提交未确认，只核对本次回执';
+        await track(sid, operation);
+        return;
+      }
       const { result } = await api(url, { text, ticket, confirm: true });
       if (v !== version) return;
       if (result === 'started' || result === 'queued') {
         if (input.value.trim() === text) input.value = '';
         note.textContent = result === 'started' ? '已启动，刷新查看进度' : '已入队，刷新查看进度';
       } else note.textContent = result === 'rejected' ? '服务拒绝消息' : '结果未知，请先核实，不要重复发送';
-    } catch (_) { if (v === version) note.textContent = '未确认送达，请先核实，不要重复发送'; }
+    } catch (_) { if (v === version) note.textContent = dry ? '演练暂不可用，未实际投递' : '未确认送达，请先核实，不要重复发送'; }
     finally { sending = false; if (v === version) { showFocus(true); el('fhSend').disabled = !canSend; } }
   };
-  el('routerReboot').onclick = async () => {
-    const url = '/api/parent/router/reboot', grant = getGrant(), result = el('routerResult');
-    el('routerReboot').disabled = true;
+  async function routerOperation(rehearsal) {
+    const url = rehearsal ? '/api/parent/router/rehearsal' : '/api/parent/router/reboot';
+    const grant = getGrant(), result = el('routerResult'), v = version;
+    const button = el(rehearsal ? 'routerRehearsal' : 'routerReboot');
+    const current = () => grant && grant === getGrant() && v === version;
+    if (!grant || button.disabled || button.hidden) return;
+    button.disabled = true;
+    result.textContent = '';
     try {
-      const { ticket } = await api(`${url}/prepare`, {});
-      if (!grant || grant !== getGrant() || !confirm('重启 Internet 路由器将中断全家网络。确定立即重启吗？')) return;
+      const { ticket, reference } = await api(`${url}/prepare`, {});
+      if (!current() || button.hidden) return;
+      if (rehearsal && !/^[a-f0-9]{12}$/.test(reference || '')) throw Error('缺少核对码');
+      const prompt = rehearsal ? `只演练，不会重启路由器。核对码：${reference}\n请在独立本机窗口批准本次演练，再点击确定。未批准请取消。`
+        : '重启 Internet 路由器将中断全家网络。确定立即重启吗？';
+      if (!confirm(prompt) || !current() || button.hidden) return;
       const data = await api(url, { ticket, confirm: true });
-      result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
-    } catch (_) { result.textContent = '无法确认，请核实授权、冷却时间和网络状态'; }
-    finally { el('routerReboot').disabled = false; }
-  };
+      if (!current()) return;
+      if (rehearsal) {
+        result.textContent = data.result === 'simulated' ? '演练完成，未重启路由器'
+          : data.result === 'rejected' ? '独立授权未通过，未执行演练' : '演练结果未知，请先核实';
+      } else {
+        result.textContent = data.result === 'submitted' ? '已提交，请稍后核实恢复情况' : '结果未知，请先核实，不要重复操作';
+      }
+    } catch (_) { if (current()) result.textContent = '无法确认，请核实授权、冷却时间和网络状态'; }
+    finally { button.disabled = false; }
+  }
+  el('routerReboot').onclick = () => routerOperation(false);
+  el('routerRehearsal').onclick = () => routerOperation(true);
   return clear;
 };

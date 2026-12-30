@@ -7,6 +7,7 @@ const {once} = require('node:events');
 const {mkdtempSync, rmSync, mkdirSync, writeFileSync, utimesSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
+const w3 = process.env.XIAOSHU_TEST_W3 === '1';
 const server = `
 import socket, uvicorn, io, wave
 from unittest.mock import AsyncMock
@@ -35,10 +36,14 @@ registry.write_text(json.dumps(dict(captured_at=1700000000,items=[
 registry.chmod(0o600)
 os.environ['XIAOSHU_MEDIA_REGISTRY']=str(registry)
 nodes=pathlib.Path.home()/'nodes.json'
-nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(management_ip='192.168.2.18',addresses=['10.1.2.3','192.168.2.3']),
+nodes.write_text(json.dumps(dict(local=dict(host='demo-local'),windows=dict(host='demo-win',ab_node='win-label',management_ip='192.168.2.18',addresses=['10.1.2.3','192.168.2.3']),
                                  automation=dict(host='demo-ha'),laptop={},iphone6s={})))
 nodes.chmod(0o600)
 os.environ['XIAOSHU_NODE_REGISTRY']=str(nodes)
+os.environ['XIAOSHU_WINDOWS_SNAPSHOT']=str(nodes.with_name('windows-snapshot.json'))
+if os.getenv('XIAOSHU_TEST_W3')=='1':
+    os.environ['XIAOSHU_WINDOWS_NODE']='/run/w3/windows-node.json'
+    os.environ['XIAOSHU_WINDOWS_BINDING']='1'*32
 from server import app as api
 api.node_directory._resources = lambda: ['内存可用 4 GiB']
 api.node_directory._proxy_status = AsyncMock(return_value='隧道与代理可达，授权映射 0 项')
@@ -61,8 +66,21 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='off', log_level='error')).run(s
 async function main() {
   const tmp = mkdtempSync(join(tmpdir(),'xs-broadcast-'));
   const py = process.env.XIAOSHU_TEST_PYTHON || '/4TNVMe3/xiaoshu-companion-runtime/venv/bin/python';
-  const app = spawn(py,['-B','-c',server],{cwd:join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
-    env:{HOME:tmp,PATH:'/usr/bin:/bin',XIAOSHU_RUNTIME_DIR:tmp,XIAOSHU_SKIP_WARMUP:'1',XIAOSHU_DEFAULT_MEMBER_ID:'dad',
+  const privateRoot=w3?mkdtempSync(join(tmpdir(),'xs-w3-')):null;
+  const view=w3?join(privateRoot,'view'):null;
+  const args=['-B','-c',server];
+  if(w3){
+    mkdirSync(view,{mode:0o700});
+    writeFileSync(join(view,'windows-node.json'),'{}',{mode:0o600});
+    writeFileSync(join(privateRoot,'observer.key'),'synthetic',{mode:0o600});
+    const uv=join(process.env.HOME,'.local/share/uv');
+    args.unshift('--die-with-parent','--new-session','--unshare-user','--disable-userns',
+      '--unshare-pid','--cap-drop','ALL','--ro-bind','/','/','--proc','/proc','--dev','/dev',
+      '--tmpfs','/run','--tmpfs','/tmp','--tmpfs','/home','--ro-bind',uv,uv,
+      '--bind',tmp,tmp,'--ro-bind',view,'/run/w3',py);
+  }
+  const app = spawn(w3?'/usr/bin/bwrap':py,args,{cwd:join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
+    env:{...(w3?{XIAOSHU_WINDOWS_PRIVATE_ROOT:privateRoot}:{}),HOME:tmp,XIAOSHU_TEST_W3:w3?'1':'0',PATH:'/usr/bin:/bin',XIAOSHU_RUNTIME_DIR:tmp,XIAOSHU_SKIP_WARMUP:'1',XIAOSHU_DEFAULT_MEMBER_ID:'dad',
       XIAOSHU_ONKYO_HOST:'127.0.0.1',XIAOSHU_AB_CLI_BIN:'/bin/false',XIAOSHU_AB_HTTP_URL:'http://127.0.0.1:1'}});
   let browser;
   try {
@@ -229,6 +247,25 @@ async function main() {
     assert.equal(await parent.locator('#deviceList').textContent(),'');
     assert.equal(await parent.locator('#deviceSearch').inputValue(),'');
     console.log('Two Chrome clients: admin send, room isolation, displayed receipt, DND after reconnect and skip count passed');
+    function windowsFixture(age) {
+      if(w3){
+        const fs=require('node:fs');
+        const stamp=Number(fs.readFileSync('/proc/uptime','ascii').split(' ')[0]);
+        const record={schema:'ab.windows.binding.v1',state:age===null?'revoked':'fresh'};
+        if(age!==null)Object.assign(record,{
+          host:'demo-win',binding:'1'.repeat(32),pin:'SHA256:'+'x'.repeat(43),
+          received_ns:Math.floor((stamp-age)*1e9),boot_id:fs.readFileSync('/proc/sys/kernel/random/boot_id','ascii').trim(),
+          resources_v1:{cpu_pct:13,disk_mib:[512,102400],gpus:[[0,42,6144,8192]]}
+        });
+        writeFileSync(join(view,'windows-node.json'),JSON.stringify(record),{mode:0o600});
+        return;
+      }
+      writeFileSync(join(tmp,'windows-snapshot.json'),JSON.stringify({
+        host:'DEMO-WIN',node:'win-label',sampled_at:Math.floor(Date.now()/1000)-age,
+        state:'verified',ab_process:false,
+        resources_v1:{cpu_pct:13,memory_mib:[1024,8192],disk_mib:[512,102400],uptime_s:3600,gpus:[[0,42,6144,8192]]}
+      }),{mode:0o600});
+    }
     // Exercise the actual touch targets, not a click injected into an invisible DOM node.
     for (const [width,height] of [[320,568],[375,580],[390,844],[430,932],[1280,820]]) {
       const screen=await terminal('study',width,height);
@@ -246,15 +283,29 @@ async function main() {
       }), `directory should be on screen at ${width}`);
       await read.tap();
       await screen.locator('#deviceList').getByText(/安桥功放/).first().waitFor();
+      windowsFixture(0);
       await tap('#nodeRefresh');
       await screen.waitForFunction(()=>document.querySelector('#deviceNote').textContent.includes('仅节点'));
       const nodes = screen.locator('#deviceList');
       assert.equal(await nodes.locator('strong').count(),5);
-      assert.match(await nodes.textContent(), /Windows 工作站.*状态未知.*iPhone 6s.*待配对/);
+      assert.match(await nodes.textContent(), w3?/Windows 工作站.*节点已响应.*iPhone 6s.*待配对/:/Windows 工作站.*身份已核实.*iPhone 6s.*待配对/);
       assert.doesNotMatch(await nodes.textContent(), /安桥|台灯|厨房/);
       await screen.locator('#deviceSearch').fill('192.168.2.18');
       assert.equal(await nodes.locator('strong').count(),1);
       assert.match(await nodes.textContent(), /Windows 工作站.*独立管理口.*192\.168\.2\.18/);
+      assert.match(await nodes.textContent(), /CPU 13%.*系统盘可用.*GPU 0 42%.*显存可用 6\.0\/8\.0 GiB/);
+      assert.ok(await nodes.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`Windows overflow: ${width}`);
+      windowsFixture(65);
+      await tap('#nodeRefresh');
+      await nodes.getByText(w3?/节点响应已过期/:/系统快照已过期/).first().waitFor();
+      assert.match(await nodes.textContent(), /Windows 工作站.*系统状态未知/);
+      assert.doesNotMatch(await nodes.textContent(), /GPU 0|CPU 13%|AB 进程|身份已核实/);
+      if(w3){
+        windowsFixture(null);
+        await tap('#nodeRefresh');
+        await nodes.getByText(/节点配对已撤销/).first().waitFor();
+        assert.doesNotMatch(await nodes.textContent(), /GPU 0|CPU 13%|节点已响应|SHA256:/);
+      }
       await screen.locator('#deviceSearch').fill('demo-local');
       assert.equal(await nodes.locator('strong').count(),1);
       for (const [i,target] of ['deviceHeading','fhOpen','relayPanel','voiceprintSection',
@@ -278,6 +329,7 @@ async function main() {
     if(browser) await browser.close();
     if(app.exitCode===null) {app.kill(); await once(app,'exit',{signal:AbortSignal.timeout(5000)});}
     rmSync(tmp,{recursive:true,force:true});
+    if(privateRoot)rmSync(privateRoot,{recursive:true,force:true});
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
