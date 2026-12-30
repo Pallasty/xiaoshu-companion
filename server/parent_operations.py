@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .task_broker import TaskClient, member_call
+from .task_broker import HeartbeatClient, TaskClient, member_call
 
 
 def _confirmation_time():
@@ -69,6 +69,8 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
             current = TaskClient()
         except RuntimeError:
             raise HTTPException(503, 'broker_unavailable') from None
+        if current.heartbeat_only != client.heartbeat_only:
+            raise HTTPException(503, 'broker_mode_changed')
         if current.path != client.path:
             client.focus.reset()
             runtime.freehand_sessions = client = current
@@ -76,17 +78,38 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         return {'independent': True, 'reference': client.reference(owner, grant.strip()), 'member': owner,
                 'heartbeat_only': client.heartbeat_only}
 
+    @router.get('/freehand/heartbeat/binding')
+    async def heartbeat_binding(request: Request):
+        grant = authorize(request, node=True)
+        owner = runtime.verify_advanced_token(grant)
+        if not owner or not HeartbeatClient.enabled(runtime.freehand_sessions):
+            raise HTTPException(503, 'heartbeat_unavailable')
+        try:
+            current = HeartbeatClient(runtime.freehand_sessions)
+        except RuntimeError:
+            raise HTTPException(503, 'heartbeat_unavailable') from None
+        if runtime.heartbeat_client is None or runtime.heartbeat_client.path != current.path:
+            runtime.heartbeat_client = current
+        return {'member': owner, 'reference': current.reference(owner, grant.strip())}
+
     @router.post('/freehand/heartbeat')
     async def heartbeat(request: Request, data: dict = Body(...)):
         # Explicit action, not a prefetched GET: the operator grant permits just one read.
         grant = authorize(request, node=True)
-        client = runtime.freehand_sessions
+        tasks = runtime.freehand_sessions
+        separate = HeartbeatClient.enabled(tasks)
+        client = runtime.heartbeat_client if separate else tasks
         owner = runtime.verify_advanced_token(grant)
-        if (not isinstance(client, TaskClient) or not client.heartbeat_only or not owner
+        if (not isinstance(client, (TaskClient, HeartbeatClient)) or not client.heartbeat_only or not owner
                 or data != {'reference': client.reference(owner, grant.strip())}):
             raise HTTPException(409, 'heartbeat_binding_changed')
         try:
-            result = await member_call(runtime, grant, client.heartbeat)
+            if separate:
+                result = await asyncio.to_thread(client.bound, owner, grant.strip(), client.checked_read)
+                if runtime.heartbeat_client is not client:
+                    raise ValueError('heartbeat changed')
+            else:
+                result = await member_call(runtime, grant, client.heartbeat)
         except (OSError, ValueError):
             raise HTTPException(503, 'heartbeat_unavailable') from None
         authorize(request, node=True)

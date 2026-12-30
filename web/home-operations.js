@@ -162,28 +162,60 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
     heartbeat.onclick = null;
   }
   function offerHeartbeat(reference, grant, v) {
-    const current = () => v === version && grant === getGrant() && dialog.open;
     status.textContent = '仅查询已绑定项目最近一分钟的 AB 心跳';
     note.textContent = '此入口不读取会话，不发送消息。';
-    heartbeat.hidden = heartbeat.disabled = false;
-    heartbeat.onclick = async () => {
-      if (!current() || heartbeat.disabled) return;
-      heartbeat.disabled = true;
-      status.textContent = '正在核对心跳…';
+    armRead(heartbeat, status, reference, () => v === version && grant === getGrant() && dialog.open);
+  }
+  function armRead(button, output, reference, current) {
+    button.hidden = button.disabled = false;
+    button.onclick = async () => {
+      if (!current() || button.disabled) return;
+      button.disabled = true;
+      output.textContent = '正在核对心跳…';
       try {
         const data = await api('/api/parent/freehand/heartbeat', {reference});
         if (!current()) return;
         const age = data.checked_at - data.heartbeat;
         const fresh = Number.isSafeInteger(data.heartbeat) && Number.isSafeInteger(data.checked_at) && age >= 0 && age <= 60;
-        status.textContent = fresh
+        output.textContent = fresh
           ? `核对时 ${age} 秒前有心跳 · ${new Date(data.heartbeat * 1000).toLocaleString()}（不代表任务完成）`
           : '未确认最近一分钟的心跳，节点状态未知';
       } catch (_) {
-        if (current()) status.textContent = '心跳无法核实，请检查授权或来源，不自动重试';
+        if (current()) output.textContent = '心跳无法核实，请检查授权或来源，不自动重试';
       }
     };
   }
+  const panel = el('hbDialog'), read = el('hbRead'), ref = el('hbRef'), state = el('hbStatus');
+  let panelVersion = 0;
+  function closePanel() {
+    panelVersion++;
+    read.onclick = null;
+    read.hidden = read.disabled = true;
+    ref.textContent = state.textContent = '';
+    if (panel.open) panel.close();
+  }
+  el('hbClose').onclick = closePanel;
+  panel.addEventListener('cancel', closePanel);
+  el('hbOpen').onclick = async () => {
+    const grant = getGrant();
+    if (!grant || panel.open) return;
+    const v = ++panelVersion;
+    const current = () => v === panelVersion && grant === getGrant() && panel.open;
+    state.textContent = '正在检查心跳通道…';
+    panel.showModal();
+    try {
+      const info = await api('/api/parent/freehand/heartbeat/binding');
+      if (!current()) return;
+      if (!/^[a-f0-9]{64}$/.test(info.reference) || !info.member) throw Error('invalid binding');
+      state.textContent = `请在本机核对成员 ${info.member}、节点、项目与关联码，批准后再查询最近一分钟的心跳。`;
+      ref.textContent = info.reference;
+      armRead(read, state, info.reference, current);
+    } catch (_) {
+      if (current()) state.textContent = '心跳通道未连接或未授权。可关闭此窗口，继续查看开发任务。';
+    }
+  };
   function clear() {
+    closePanel();
     resetHeartbeat();
     forgetReceipt();
     el('routerResult').textContent = '';

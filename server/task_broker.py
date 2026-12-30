@@ -14,6 +14,7 @@ from .router_executor import require_mount, same_user
 from .task_focus import TaskFocus
 
 VIEW = 'XIAOSHU_TASK_VIEW'
+HEARTBEAT_VIEW = 'XIAOSHU_HEARTBEAT_VIEW'
 
 
 _binding = ContextVar('task_binding', default=None)
@@ -28,8 +29,8 @@ def fingerprint(proof, generation):
     return hashlib.sha256(encode(['binding-v2', generation, proof])).hexdigest()
 
 
-def endpoint():
-    folder = Path(os.environ[VIEW])
+def endpoint(view=VIEW):
+    folder = Path(os.environ[view])
     require_mount(folder)
     path, = folder.iterdir()
     info = path.lstat()
@@ -58,12 +59,12 @@ def receive(peer, limit):
     return json.loads(data.decode(), object_pairs_hook=_unique_object)
 
 
-def call(path, op, **kwargs):
+def call(path, op, *, view=VIEW, **kwargs):
     auth = _binding.get()
     if not auth:
         raise ValueError('member binding required')
     try:
-        if endpoint() != path:
+        if endpoint(view) != path:
             raise ValueError
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
             peer.settimeout(2)
@@ -80,8 +81,8 @@ def call(path, op, **kwargs):
     raise ValueError('task broker unavailable')
 
 
-class TaskClient:
-    rehearsal = True
+class _BoundClient:
+    view = VIEW
 
     def __init__(self):
         try:
@@ -93,13 +94,11 @@ class TaskClient:
                     for name in ('sessions', 'web.json')) or (Path.home() / '.local/share/agent-bridge/state.db').exists()
                     or (Path.home() / '.agent-bridge-secure/data/agent-bridge/state.db').exists()):
                 raise ValueError
-            self.path = endpoint()
+            self.path = endpoint(self.view)
         except (OSError, KeyError, ValueError, RuntimeError):
             raise RuntimeError('task_boundary_not_isolated') from None
         self.heartbeat_only = self.path.name.startswith('heartbeat-v2-')
-        self.rehearsal = not self.heartbeat_only
         self.generation = self.path.stem.rsplit('-', 1)[-1]
-        self.focus = TaskFocus()
 
     def bound(self, member, grant, method, *args, **kwargs):
         if not member or not grant:
@@ -116,19 +115,51 @@ class TaskClient:
 
     def revoke(self, member, grant):
         try:
-            return self.bound(member, grant, call, self.path, 'revoke') == 'revoked'
+            return self.bound(member, grant, call, self.path, 'revoke', view=self.view) == 'revoked'
         except ValueError:
             return False
 
     def heartbeat(self):
         if not self.heartbeat_only:
             raise ValueError('heartbeat unavailable')
-        result = call(self.path, 'heartbeat')
+        result = call(self.path, 'heartbeat', view=self.view)
         if not isinstance(result, dict) or set(result) != {'heartbeat'}:
             raise ValueError('invalid heartbeat')
         stamp = result['heartbeat']
         now = int(time.time())
         return {'checked_at': now, 'heartbeat': stamp if type(stamp) is int and 0 <= now - stamp <= 60 else None}
+
+
+class HeartbeatClient(_BoundClient):
+    """Independent view. No session, focus, send or task methods."""
+    view = HEARTBEAT_VIEW
+
+    @staticmethod
+    def enabled(tasks):
+        return (bool(os.environ.get(HEARTBEAT_VIEW)) and isinstance(tasks, TaskClient)
+                and not tasks.heartbeat_only)
+
+    def __init__(self, tasks):
+        super().__init__()
+        if (not self.enabled(tasks) or not self.heartbeat_only or self.path.parent == tasks.path.parent
+                or self.generation == tasks.generation):
+            raise RuntimeError('heartbeat_boundary_not_isolated')
+
+    def checked_read(self):
+        result = self.heartbeat()
+        try:
+            if endpoint(self.view) == self.path:
+                return result
+        except (KeyError, RuntimeError, OSError):
+            pass
+        raise ValueError('stale heartbeat generation')
+
+
+class TaskClient(_BoundClient):
+    def __init__(self):
+        super().__init__()
+        self.rehearsal = not self.heartbeat_only
+        self.focus = TaskFocus()
 
     def sessions(self):
         return call(self.path, 'sessions')

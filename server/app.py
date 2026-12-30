@@ -67,7 +67,7 @@ from . import turn_diagnostics
 from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .freehand_sessions import FreehandSessions
-from .task_broker import TaskClient, member_call
+from .task_broker import HeartbeatClient, TaskClient, member_call
 from . import task_focus
 from .broadcast_receipts import BroadcastReceipts
 from .parent_operations import build_operations
@@ -394,6 +394,7 @@ class CompanionRuntime:
         self.pedagogy_state = PedagogyGuardState()
         self.onkyo = OnkyoEiscpClient()
         self.freehand_sessions = FreehandSessions.configured()
+        self.heartbeat_client: HeartbeatClient | None = None
         self.ha_readonly = ReadonlyHA.configured()
         self.home_gateway = HomeControlGateway(
             onkyo=self.onkyo,
@@ -533,12 +534,23 @@ class CompanionRuntime:
         tok = str(token or "").strip()
         entry = self.advanced_tokens.pop(tok, None)
         if entry and isinstance(self.freehand_sessions, TaskClient):
+            clients = [self.freehand_sessions]
+            if self.heartbeat_client is not None:
+                clients.append(self.heartbeat_client)
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
-                self.freehand_sessions.revoke(entry[0], tok)
+                for client in clients:
+                    client.revoke(entry[0], tok)
             else:
-                return loop.run_in_executor(None, self.freehand_sessions.revoke, entry[0], tok)
+                # Schedule both before awaiting either. A missing ack is not a confirmed revocation.
+                jobs = [loop.run_in_executor(None, c.revoke, entry[0], tok) for c in clients]
+
+                async def acknowledged():
+                    results = await asyncio.gather(*jobs, return_exceptions=True)
+                    return all(result is True for result in results)
+
+                return loop.create_task(acknowledged())
         return None
 
     async def warmup(self) -> None:
@@ -767,6 +779,8 @@ def _load_shared_terminals() -> set[str] | None:
 @app.get("/")
 async def serve_index(request: Request):
     html = (SETTINGS.web_dir / "index.html").read_text(encoding="utf-8")
+    if HeartbeatClient.enabled(RUNTIME.freehand_sessions):
+        html = html.replace('id="hbOpen" hidden', 'id="hbOpen"')
     css_v = _asset_version("styles.css")
     js_v = _asset_version("app.js")
     html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_v}"')

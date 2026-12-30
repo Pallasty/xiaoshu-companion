@@ -44,7 +44,7 @@ def seed(root):
             ('old', 'HIDDEN', '/demo', now - 61), ('future', 'HIDDEN', '/demo', now + 60)])
 
 
-def check_parent_entry(port):
+def check_parent_entry(port, *, coexist=False):
     """Use the candidate's own page and versioned asset, not a client injected from checkout."""
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
     try:
@@ -53,6 +53,8 @@ def check_parent_entry(port):
         html = page.read().decode()
         assert page.status == 200 and 'no-store' in page.getheader('Cache-Control', '')
         assert 'id="fhOpen"' in html and 'id="fhHeartbeat"' in html
+        assert ('id="hbOpen" hidden' in html) == (not coexist)
+        assert 'id="hbOpen"' in html
         url, = re.findall(r'src="(/static/home-operations\.js\?v=[\w.-]+)"', html)
         conn.request('GET', url)
         asset = conn.getresponse()
@@ -63,7 +65,7 @@ def check_parent_entry(port):
         conn.close()
 
 
-def web(crash=False, heartbeat=False):
+def web(crash=False, heartbeat=False, coexist=False):
     assert {name for _, name in socket.if_nameindex()} == {'lo'}
     assert not any(Path(p).exists() for p in ('/home', '/fixture', '/run/user', '/root', '/Media', '/4TNVMe3'))
     assert not {'SSH_AUTH_SOCK', 'AGENT_BRIDGE_DB', 'XIAOSHU_FREEHAND_SEND'} & os.environ.keys()
@@ -126,6 +128,11 @@ def web(crash=False, heartbeat=False):
             print(binding['reference'], flush=True)
             assert input() == 'approved'
 
+        if coexist:
+            assert os.statvfs('/run/heartbeat').f_flag & os.ST_RDONLY
+            from scripts.verify_heartbeat_coexistence import coexistence
+            check_parent_entry(port, coexist=True)
+            return coexistence(request, api, grant, decision)
         if heartbeat:
             from types import SimpleNamespace
             check_parent_entry(port)
@@ -356,7 +363,15 @@ def verify_heartbeat(root):
         verify(root, heartbeat=True)
 
 
-def verify(root, crash=False, heartbeat=False):
+def broker_command(base, root, *, heartbeat, mounts=()):
+    flags = ['--heartbeat-node', 'linux'] if heartbeat else ['--synthetic-evidence']
+    return base + ['--ro-bind', str(root), '/fixture', *mounts, '--bind', str(root / 'view'), '/fixture/view',
+                   '/python/bin/python3', '-I', '-S', '-B', '-u', '-c',
+                   "import runpy,sys;sys.path[:0]=['/app','/packages'];runpy.run_module('scripts.task_broker',run_name='__main__')",
+                   '/fixture', '--project', '/demo', *flags]
+
+
+def verify(root, crash=False, heartbeat=False, coexist=None):
     from scripts.verify_router_boundary import sandbox, line
     ledger = root / 'ledger'
     mounts = []
@@ -372,15 +387,21 @@ def verify(root, crash=False, heartbeat=False):
     before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
     base = sandbox() + ['--ro-bind', sysconfig.get_path('purelib'), '/packages',
                         '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'XIAOSHU_SKIP_WARMUP', '1']
-    broker = base + ['--ro-bind', str(root), '/fixture', *mounts, '--bind', str(view), '/fixture/view',
-                     '/python/bin/python3', '-I', '-S', '-B', '-u', '-c',
-                     "import runpy,sys;sys.path[:0]=['/app','/packages'];runpy.run_module('scripts.task_broker',run_name='__main__')",
-                     '/fixture', '--project', '/demo', '--synthetic-evidence']
-    reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks',
-                     '/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
+    broker = broker_command(base, root, heartbeat=heartbeat, mounts=mounts)
+    reader = base + ['--ro-bind', str(view), '/run/tasks', '--setenv', 'XIAOSHU_TASK_VIEW', '/run/tasks']
+    if coexist is not None:
+        reader += ['--ro-bind', str(coexist / 'view'), '/run/heartbeat',
+                   '--setenv', 'XIAOSHU_HEARTBEAT_VIEW', '/run/heartbeat']
+    reader += ['/python/bin/python3', '-I', '-S', '-B', '-u', '/app/scripts/verify_task_boundary.py']
     if heartbeat:
-        broker[-1:] = ['--heartbeat-node', 'linux']
         reader.append('heartbeat')
+    if coexist is not None:
+        from scripts.verify_heartbeat_coexistence import exercise
+        beat = broker_command(base, coexist, heartbeat=True)
+        exercise(broker, reader + ['coexist'], beat, coexist)
+        assert not any(view.iterdir())
+        assert before == {p: p.read_bytes() for p in root.rglob('*') if p.is_file() and ledger not in p.parents}
+        return
     if crash:
         return crash_recovery(broker, reader, view, ledger)
     with sp.Popen(broker, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as child:
@@ -437,7 +458,7 @@ if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('assertions required')
     if Path(__file__) == Path('/app/scripts/verify_task_boundary.py') and sys.flags.isolated:
-        web(sys.argv[1:] == ['crash'], sys.argv[1:] == ['heartbeat'])
+        web(sys.argv[1:] == ['crash'], sys.argv[1:] == ['heartbeat'], sys.argv[1:] == ['coexist'])
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument('--heartbeat-only', action='store_true', help='isolated fixture only; no live input')

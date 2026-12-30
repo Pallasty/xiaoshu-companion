@@ -35,3 +35,11 @@
 #fhEvidence { font-size:12px; color:#50596b; }
 #fhDialog #fhCheck { background:#fff; color:#234786; flex:none; }
 @media(max-width:380px) { #fhReceipt:not([hidden]) { margin-inline:6px; padding:8px; gap:6px; } }
+
+#hbDialog { box-sizing:border-box; width:min(440px,94vw); padding:20px; border:1px solid #dadde5; border-radius:18px; background:#fff; color:#272832; font:15px/1.6 system-ui,sans-serif; }
+#hbDialog::backdrop { background:rgb(12 18 32 / .48); }
+#hbDialog header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#hbDialog button { min-height:44px; padding:8px 14px; border:0; border-radius:9px; background:#eef1f6; color:inherit; font:inherit; cursor:pointer; }
+#hbRef:not(:empty) { padding:12px; border-radius:10px; overflow-wrap:anywhere; user-select:text; background:#f3f5f8; font:14px/1.6 monospace; }
+#hbDialog #hbRead { width:100%; margin-top:16px; color:#fff; background:#224fd0; }
+#hbDialog #hbRead:disabled { background:#56627b; cursor:default; }

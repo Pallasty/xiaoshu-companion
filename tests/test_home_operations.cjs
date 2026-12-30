@@ -175,6 +175,47 @@ async function main() {
       await page.evaluate(()=>{window.clearOps();window.late();});
       assert.equal(await page.locator('#fhStatus').textContent(), '');
       assert.equal(await read.isVisible(), false);
+      await page.evaluate(() => {
+        window.attempts = [];
+        document.getElementById('hbOpen').hidden = false;
+        window.fetch = async (url, opts) => {
+          window.attempts.push(url);
+          if (url.endsWith('/heartbeat/binding')) {
+            if (window.offline) return {ok:false,status:503};
+            return {ok:true,json:async()=>({member:'dad',reference:'b'.repeat(64)})};
+          }
+          if (url.endsWith('/heartbeat')) {
+            if (opts.method !== 'POST' || JSON.parse(opts.body).reference !== 'b'.repeat(64)) throw Error('binding');
+            if (window.hold) await new Promise(resolve=>{window.releaseBeat=resolve;});
+            return {ok:true,json:async()=>({checked_at:100,heartbeat:null})};
+          }
+          if (url.endsWith('/sessions')) return {ok:true,json:async()=>({sessions:[],can_send:false})};
+          throw Error('unrelated call');
+        };
+        document.getElementById('hbOpen').click();
+      });
+      await page.locator('#hbRead').waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.attempts), ['/api/parent/freehand/heartbeat/binding']);
+      assert.equal(await page.locator('#hbDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+      await page.locator('#hbRead').click();
+      await page.waitForFunction(()=>document.getElementById('hbStatus').textContent.includes('未知'));
+      assert.equal(await page.locator('#hbRead').isDisabled(),true);
+      await page.locator('#hbClose').click();
+      assert.equal(await page.locator('#hbRef').textContent(),'');
+      await page.evaluate(()=>{window.offline=true;document.getElementById('hbOpen').click();});
+      await page.waitForFunction(()=>document.getElementById('hbStatus').textContent.includes('未连接'));
+      assert.equal(await page.locator('#hbRead').isVisible(),false);
+      await page.keyboard.press('Escape');
+      await page.evaluate(()=>document.getElementById('fhOpen').click());
+      await page.waitForFunction(()=>document.getElementById('fhStatus').textContent.includes('暂无'));
+      await page.locator('#fhClose').click();
+      await page.evaluate(()=>{window.offline=false;window.hold=true;document.getElementById('hbOpen').click();});
+      await page.locator('#hbRead').click();
+      await page.waitForFunction(()=>!!window.releaseBeat);
+      await page.evaluate(()=>{window.clearOps();window.releaseBeat();});
+      assert.equal(await page.locator('#hbDialog').isVisible(),false);
+      assert.equal(await page.locator('#hbRef').textContent(),'');
+      assert.equal(await page.locator('#hbStatus').textContent(),'');
       await page.close();
       console.log(`${width}px: safe rendering, confirmation and lock cleanup passed`);
     }

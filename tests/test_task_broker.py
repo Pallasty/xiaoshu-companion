@@ -84,7 +84,7 @@ def remote(broker, env, monkeypatch):
     from server import task_broker as transport
     from server.freehand_sessions import FreehandSessions
     monkeypatch.setenv('XIAOSHU_TASK_VIEW', '/run/synthetic')
-    monkeypatch.setattr(transport, 'endpoint', lambda: Path('/run/synthetic/test.sock'))
+    monkeypatch.setattr(transport, 'endpoint', lambda view: Path('/run/synthetic/test.sock'))
     monkeypatch.setattr(transport, 'call', lambda path, op, **kw: broker.handle(dict(op=op, **kw)))
     client = FreehandSessions.configured()
     monkeypatch.setattr(env.rt, 'freehand_sessions', client)

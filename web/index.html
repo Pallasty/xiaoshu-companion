@@ -587,6 +587,7 @@
             </nav>
             <div class="advanced-section" data-category="tasks">
               <div class="drawer-row">
+                <button class="mini-btn" type="button" id="hbOpen" hidden>计算节点状态 ↗</button>
                 <button class="mini-btn" type="button" id="fhOpen">Freehand · 任务与历史 ↗</button>
               </div>
             </div>
@@ -1061,6 +1062,12 @@
 
   <script src="/static/experience-ui.js"></script>
   <script src="/static/role-workflows.js"></script>
+  <dialog id="hbDialog" aria-labelledby="hbTitle">
+    <header><strong id="hbTitle">计算节点状态</strong><button id="hbClose" type="button">关闭</button></header>
+    <p id="hbStatus" role="status"></p>
+    <div id="hbRef"></div>
+    <button id="hbRead" type="button" hidden disabled>查询一次 AB 心跳</button>
+  </dialog>
   <dialog id="fhDialog" aria-label="Freehand 任务与历史">
     <header>
       <strong>Freehand</strong>
