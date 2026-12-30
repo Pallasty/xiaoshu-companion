@@ -21,3 +21,32 @@
 - `bash scripts/verify_memory.sh tests/test_project_heartbeat.py tests/test_task_broker.py tests/test_task_grants.py`
 - 用应用虚拟环境执行 `python -B -m scripts.verify_task_boundary`：合成心跳夹具不建会话表；代理、Web 隔离，覆盖未授权、错绑定、一次成功、禁止重放及重锁，并复跑原有演练与崩溃恢复。
 - `node tests/test_home_operations.cjs`：五档窗口，模拟 HTTP，确认打开不读取、点击后禁用、重锁丢弃迟到结果。
+
+## B12 · 现有入口复用评估（2026-12-29 PT，仅评估）
+
+**可以复用家长操作流程，不能在当前线上版本直接启用。** 本轮授权为一次本机 Linux、Agent Bridge 项目的只读聚合；未授权切换服务、借用真实家长身份、接入页面或追加查询。本节不替代 B11 当时的结论。
+
+### 聚合结果
+
+21:35:17 PT，核对活跃 AB 进程持有的文件和默认节点配置后，在隔离命名空间只读挂载主库、WAL、SHM。`scripts/heartbeat_audit.py:histogram` 仅供独立操作员已获批准的连接调用，无默认数据库、无命令行自动连接、无家长端路由。本次仅执行一条聚合查询；SQLite 授权器只允许访问 `agent_presence` 的 `node`、`project`、`cwd` 和 `last_heartbeat_at`，不取会话标识、PID、描述、成员或正文。时间为整秒，未来、无效值不计入新鲜档。
+
+| 同一节点内的匹配条件 | 0–60 秒 | 61–120 秒 | 超过 120 秒 |
+|---|---:|---:|---:|
+| 项目短名和目录均精确匹配 | 0 | 0 | 7 |
+| 仅短名匹配，目录缺失 | 0 | 0 | 2 |
+| 仅短名匹配，目录不符 | 0 | 0 | 2 |
+| 仅目录匹配，短名不符 | 0 | 0 | 1 |
+
+其他档均为零。按行计数，不是任务数。只统计本节点且短名或绝对目录至少一项相符的行；其他节点、两项均不符或都没有的行不可见。后五条不能认领为本项目活动，也不用于家长端读数。既有七条精确记录说明匹配条件有历史样本，但在该时点把窗口放宽到 120 秒仍不会得到有效值。保留 B11 的精确匹配与 60 秒展示窗口，不推断 B11 采样当时的原因。
+
+AB `638d652b` 的 `crates/bridge/src/mcp_tools.rs:AgentPresenceAnnounceTool` 在调用时刷新，建议间隔 60–120 秒；调用端 cwd 可选。检查两套 Freehand 安装的 Python 源码未发现显式 `agent_presence_announce` 调用，不能排除插件、外部客户端或手动声明。无法归属当前会话、确定真实发送周期或判定离线。**本次额度已消耗，不主动声明、不轮询、不以旧记录补正向结果。**
+
+### 复用决策及可撤下条件
+
+- 核实运行中 `68600eb` 的 `server/{app,config,parent_operations,freehand_sessions}.py` 和 `web/{index.html,home-operations.js}` 与 Git 对应版本相同。现有高级设置的 `fhOpen` 可复用，旧端只实现会话等操作，没有 `GET /api/parent/freehand/binding`、`POST /api/parent/freehand/heartbeat` 或配套按钮。单换静态页面、转发管理令牌或直接在生产挂载源库均不可行。
+- 在隔离候选中，同一来源的首页、带版本号的脚本、绑定和查询路由能一起工作。复用 `X-Advanced-Token` 的管理员和节点权限检查、重锁及独立操作员确认，不增加长期监听。验证时 HTTP 仅在隔离网络回环使用合成家庭；不是现有 HTTPS 域名、真机或真实成员的验收。浏览器模拟与 HTTP 夹具分开执行。
+- **阻塞项：** B11 的心跳模式与正常会话/消息客户端互斥；直接替换会丢失原有能力。若选择同一生产入口，须先确认能在不替换 `freehand_sessions` 的前提下独立提供可撤销的心跳通道，保持正常任务及原有锁定语义，并另行验证版本一致性、TLS、身份、撤销和原版本回退。不能靠临时共享凭据接通。现阶段不改生产路由、端口或服务。
+- `check_heartbeat_root` 在监听前仅用元数据拒绝额外目录、不完整或可写的 WAL 配套、非私有文件、链接及旧通信文件。固定私有根只容纳只读 `tasks.db`、可选成对的 `-wal/-shm` 和独立可写的空 `view/`。单库模式仅适用于已核实的非 WAL 输入；元数据无法证明是否漏挂整对文件或它们是否同源，活跃 WAL 必须另核对来源。关闭前台控制管道，确认临时套接字消失，再撤下临时挂载；不动原服务。
+- 独立离线检查：应用虚拟环境执行 `python -B -m scripts.verify_task_boundary --heartbeat-only`，仅新建合成 WAL（正向样本只在 WAL），不接受真实源参数，检查同源资源、无授权及预取拒绝、一次读取、重放、重锁、源文件不变和清理。`bash scripts/verify_memory.sh tests/test_heartbeat_audit.py tests/test_project_heartbeat.py` 覆盖聚合与元数据边界。
+
+**下一步只确认接入方式。** 推荐先批准在隔离候选中验证“原有任务入口与独立心跳同时可用且可单独撤下”，不等于启用生产。真实家长验收仍需本人解锁、新的一次读取授权及独立对照来源；本次没有正向证据。

@@ -119,3 +119,58 @@ def test_window_at_fixed_time(trial, monkeypatch, age, fresh):
     monkeypatch.setattr(time, 'time', lambda: now)
     broker.control(decision)
     assert broker.dispatch(packet) == {'heartbeat': now - age if fresh else None}
+
+
+@pytest.fixture
+def candidate_root(tmp_path):
+    root = tmp_path / 'candidate'
+    root.mkdir(mode=0o700)
+    (root / 'view').mkdir(mode=0o700)
+    for suffix in ('', '-wal', '-shm'):
+        f = root / ('tasks.db' + suffix)
+        f.write_bytes(b'not opened during preflight')
+        f.chmod(0o600)
+    return root
+
+
+@pytest.mark.parametrize('bad', ['extra', 'writable_sidecar', 'missing_wal', 'link', 'hardlink',
+                                 'socket_leftover', 'view_readonly', 'broad', 'source_writable', 'none', 'standalone'])
+def test_heartbeat_preflight(candidate_root, monkeypatch, bad):
+    import os
+    from types import SimpleNamespace
+    from scripts.task_broker import check_heartbeat_root
+    root = candidate_root
+    view = root / 'view'
+    wal = root / 'tasks.db-wal'
+    shm = root / 'tasks.db-shm'
+    writable = {view}
+    if bad == 'extra':
+        (root / 'sessions').mkdir()
+    elif bad == 'writable_sidecar':
+        writable.add(shm)
+    elif bad == 'missing_wal':
+        wal.unlink()
+    elif bad == 'link':
+        wal.unlink()
+        wal.symlink_to(shm)
+    elif bad == 'hardlink':
+        wal.unlink()
+        wal.hardlink_to(shm)
+    elif bad == 'socket_leftover':
+        (view / 'old.sock').touch()
+    elif bad == 'view_readonly':
+        writable.clear()
+    elif bad == 'broad':
+        wal.chmod(0o644)
+    elif bad == 'source_writable':
+        writable.add(root / 'tasks.db')
+    monkeypatch.setattr(os, 'statvfs', lambda path: SimpleNamespace(f_flag=0 if path in writable else os.ST_RDONLY))
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **kw: pytest.fail('preflight must not read a heartbeat'))
+    if bad == 'standalone':
+        wal.unlink()
+        shm.unlink()
+    if bad in ('none', 'standalone'):
+        check_heartbeat_root(root)
+    else:
+        with pytest.raises(ValueError):
+            check_heartbeat_root(root)

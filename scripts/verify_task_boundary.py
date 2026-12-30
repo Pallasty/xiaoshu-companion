@@ -1,8 +1,10 @@
 """Isolated synthetic broker and Web runtime; no personal sessions or daemon."""
 import argparse
+from contextlib import closing
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sqlite3
@@ -40,6 +42,25 @@ def seed(root):
         db.executemany('INSERT INTO agent_presence VALUES (?,?,?,?)', [
             ('HIDDEN_ID', 'HIDDEN', '/demo', now), ('off', 'HIDDEN', '/demo-private', now),
             ('old', 'HIDDEN', '/demo', now - 61), ('future', 'HIDDEN', '/demo', now + 60)])
+
+
+def check_parent_entry(port):
+    """Use the candidate's own page and versioned asset, not a client injected from checkout."""
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+    try:
+        conn.request('GET', '/')
+        page = conn.getresponse()
+        html = page.read().decode()
+        assert page.status == 200 and 'no-store' in page.getheader('Cache-Control', '')
+        assert 'id="fhOpen"' in html and 'id="fhHeartbeat"' in html
+        url, = re.findall(r'src="(/static/home-operations\.js\?v=[\w.-]+)"', html)
+        conn.request('GET', url)
+        asset = conn.getresponse()
+        script = asset.read()
+        assert asset.status == 200 and script == Path('/app/web/home-operations.js').read_bytes()
+        assert b'/api/parent/freehand/heartbeat' in script and b'/api/parent/freehand/binding' in script
+    finally:
+        conn.close()
 
 
 def web(crash=False, heartbeat=False):
@@ -107,10 +128,13 @@ def web(crash=False, heartbeat=False):
 
         if heartbeat:
             from types import SimpleNamespace
+            check_parent_entry(port)
             url = '/api/parent/freehand/heartbeat'
+            request('/api/parent/freehand/binding', 403, headers={})
             info = request('/api/parent/freehand/binding')
             assert info['heartbeat_only'] is True
             proof = {'reference': info['reference']}
+            request(url, 405)
             request(url, 403, proof, headers={})
             request(url, 409, proof, headers=alternate)
             request(url, 409, dict(proof, node='other'))
@@ -318,26 +342,37 @@ Ledger.reserve = lost_ack
     print('post-commit crash: one record, new approval, no resubmit, ordered simulation, EOF denied')
 
 
+def verify_heartbeat(root):
+    # Keep the writer open: the single fresh row lives in WAL, not the main file.
+    with closing(sqlite3.connect(root / 'tasks.db')) as db:
+        assert db.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
+        db.execute('CREATE TABLE agent_presence(node, project, cwd, last_heartbeat_at)')
+        db.commit()
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        db.execute("INSERT INTO agent_presence VALUES ('linux', 'demo', '/demo', ?)", (int(time.time()),))
+        db.commit()
+        for name in ('tasks.db', 'tasks.db-wal', 'tasks.db-shm'):
+            (root / name).chmod(0o600)
+        verify(root, heartbeat=True)
+
+
 def verify(root, crash=False, heartbeat=False):
     from scripts.verify_router_boundary import sandbox, line
-    if heartbeat:
-        with sqlite3.connect(root / 'tasks.db') as db:
-            db.execute('CREATE TABLE agent_presence(node, project, cwd, last_heartbeat_at)')
-            db.execute("INSERT INTO agent_presence VALUES ('linux', 'demo', '/demo', ?)", (int(time.time()),))
-    else:
-        seed(root)
-    (root / 'evidence').mkdir(mode=0o700)
-    for role in ('queue', 'worker', 'verifier'):
-        (root / 'evidence' / role).mkdir(mode=0o700)
     ledger = root / 'ledger'
-    ledger.mkdir(mode=0o700)
+    mounts = []
+    if not heartbeat:
+        seed(root)
+        (root / 'evidence').mkdir(mode=0o700)
+        for role in ('queue', 'worker', 'verifier'):
+            (root / 'evidence' / role).mkdir(mode=0o700)
+        ledger.mkdir(mode=0o700)
+        mounts = ['--bind', str(ledger), '/fixture/ledger', '--bind', str(root / 'evidence'), '/fixture/evidence']
     view = root / 'view'
     view.mkdir(mode=0o700)
     before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
     base = sandbox() + ['--ro-bind', sysconfig.get_path('purelib'), '/packages',
                         '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'XIAOSHU_SKIP_WARMUP', '1']
-    broker = base + ['--ro-bind', str(root), '/fixture', '--bind', str(ledger), '/fixture/ledger',
-                     '--bind', str(root / 'evidence'), '/fixture/evidence', '--bind', str(view), '/fixture/view',
+    broker = base + ['--ro-bind', str(root), '/fixture', *mounts, '--bind', str(view), '/fixture/view',
                      '/python/bin/python3', '-I', '-S', '-B', '-u', '-c',
                      "import runpy,sys;sys.path[:0]=['/app','/packages'];runpy.run_module('scripts.task_broker',run_name='__main__')",
                      '/fixture', '--project', '/demo', '--synthetic-evidence']
@@ -367,8 +402,9 @@ def verify(root, crash=False, heartbeat=False):
                         assert app.wait(timeout=15) == 0
                         child.stdin.close()
                         assert child.wait(timeout=5) == 0
+                        assert not any(view.iterdir())
                         assert before == {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
-                        print('isolated heartbeat: no sessions, exact grant, one read, replay denied, relock, unchanged')
+                        print('isolated heartbeat: same-origin UI, WAL, one read, replay denied, relock, unchanged, socket removed')
                         return
                     for index, rights in enumerate((['tasks', 'sessions', 'history', 'simulate'], ['sessions'], ['sessions'])):
                         reference = line(app)
@@ -403,9 +439,13 @@ if __name__ == '__main__':
     if Path(__file__) == Path('/app/scripts/verify_task_boundary.py') and sys.flags.isolated:
         web(sys.argv[1:] == ['crash'], sys.argv[1:] == ['heartbeat'])
     else:
-        argparse.ArgumentParser(description=__doc__).parse_args()
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument('--heartbeat-only', action='store_true', help='isolated fixture only; no live input')
+        args = parser.parse_args()
         with tempfile.TemporaryDirectory(dir='/tmp') as base:
-            verify(Path(base), heartbeat=True)
+            verify_heartbeat(Path(base))
+        if args.heartbeat_only:
+            raise SystemExit(0)
         for crash in (False, True):
             with tempfile.TemporaryDirectory(dir='/tmp') as base:
                 verify(Path(base), crash)

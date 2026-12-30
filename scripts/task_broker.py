@@ -231,13 +231,32 @@ def exchange(broker, peer, deadline):
             pass
 
 
+def check_heartbeat_root(root: Path):
+    """Metadata only. Refuse mixed mounts and partial SQLite WAL sets before listening."""
+    private_folder(root)
+    view = root / 'view'
+    private_folder(view)
+    if (not os.statvfs(root).f_flag & os.ST_RDONLY or os.statvfs(view).f_flag & os.ST_RDONLY
+            or any(view.iterdir())):
+        raise ValueError('read-only root and empty writable view required')
+    files = set(root.iterdir()) - {view}
+    source = root / 'tasks.db'
+    if files not in ({source}, {source, root / 'tasks.db-wal', root / 'tasks.db-shm'}):
+        raise ValueError('unexpected heartbeat inputs')
+    for path in files:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or info.st_mode & 0o077 or not info.st_mode & stat.S_IRUSR
+                or not os.statvfs(path).f_flag & os.ST_RDONLY):
+            raise ValueError('private read-only source required')
+
+
 def serve(root, projects, evidence=False, heartbeat_node=None):
     if heartbeat_node is not None:
         if evidence:
             raise ValueError('heartbeat cannot accept synthetic evidence')
         broker = Broker(root, projects, heartbeat_node=heartbeat_node)
-        if not all(os.statvfs(p).f_flag & os.ST_RDONLY for p in (root, broker.db)):
-            raise ValueError('read-only heartbeat source required')
+        check_heartbeat_root(root)
     else:
         private_folder(root / 'ledger')
         broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
