@@ -112,7 +112,7 @@ bash rehearse.sh
 
 ### 如何复核
 
-在 Linux 仓库根目录执行 `bash scripts/verify_iphone_lan.sh`（需 bubblewrap、系统 Python 3.11+ 和 cryptography）。脚本只挂载系统运行库、B14 必需文件、演练代码与测试，使用独立网络命名空间和临时内存目录；缺少依赖或隔离失败就停止，无宿主网络回退。检查 **12 项均执行并通过**（含 B22 双根隔离和临时身份包），不能把跳过当通过。与既有准入一起回归：
+在 Linux 仓库根目录执行 `bash scripts/verify_iphone_lan.sh`（需 bubblewrap、系统 Python 3.11+ 和 cryptography）。脚本只挂载系统运行库、B14 必需文件、演练代码与测试，使用独立网络命名空间和临时内存目录；缺少依赖或隔离失败就停止，无宿主网络回退。检查 **17 项均执行并通过**（含 B22 双根与 B23 身份撤销），不能把跳过当通过。与既有准入一起回归：
 
 ```sh
 bash scripts/verify_memory.sh tests/test_iphone_lan.py tests/test_iphone_route_check.py tests/test_iphone_entry_check.py tests/test_release_admission.py
@@ -182,6 +182,18 @@ bash scripts/verify_memory.sh tests/test_iphone_lan.py tests/test_iphone_route_c
 `bash scripts/verify_iphone_lan.sh` 只在隔离回环内运行。原 B20 夹具用同一临时根兼任两方。现在客户端只信测试 HTTPS 根，服务端只信测试客户端根；把客户端根误作 HTTPS 根时客户端拒绝，HTTPS 根签发的同名 `clientAuth` 证书也被服务端在握手中拒绝，正确双方及批准来源才能取到 B14 原件。另用临时身份在内存中往返加密 PKCS#12，验证无口令失败、无附带 CA、指纹及用途一致，恢复的身份未经批准或换网仍被拒。**这只验证两条链可分离和本地库往返**，不证明公共 CA 已签发、iOS 已信任、家庭解析或手机本人身份已通过。没有增加真实监听、申请证书或修改 DNS。下一步先确认能否接受证书名称公开、能否在家庭网内独立解析，再决定是否授权实际变更。
 
 依据：[DNS-01 与独立委派](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)、[证书透明度](https://letsencrypt.org/docs/ct-logs/)、[Apple 描述文件安装](https://support.apple.com/en-us/102400)及 B21 的 Apple 与 W3C 资料。
+
+## B23 · 可撤销的短期客户端身份（真实入口仍 HOLD）
+
+B22 的演练凭据不能用于交付。`scripts/iphone_identity.py` 提供一次性身份包构造和本机登记撤销；**不包含手机控制、发送、远程批准或服务启动命令**。不要把设备识别、配对成功、交付应答、本人确认安装、Safari 使用该身份通过双向 TLS 当作同一项证据。
+
+- 独立的一次性签发者只用于本轮客户端。`prepare` 接收新私有目录路径及高熵临时口令，返回可移除的未签名描述文件。内含一个 `com.apple.security.pkcs12`，只有加密私钥和一张 `CA:FALSE`、仅 `clientAuth` 的七日叶证书。无根、服务器密钥、内嵌口令或设备管理载荷。`RemovalDate` 是请求移除的时间，不代替服务端过期拒绝。
+- 明确授权后才交付；口令不得经命令行、聊天、日志、看板或剪贴板传递。本人应核对刚请求的名称和唯一身份载荷，在 iOS 上自行决定是否安装；遇其他载荷、来源不明或异常提示应取消。无应答不自动重发。导入型身份可复制，不能证明唯一设备或人在家。无需为此开启根证书信任。
+- 本机登记槽 `~/.xiaoshu-iphone-b23/`（0700）仅保存签发者公证书和叶证书（0600），不存签发密钥、客户端私钥、身份包或口令。已存在的槽不能覆盖，过期、丢失、权限异常或证书校验失败均拒绝。不要把该目录纳入仓库或通过恢复旧快照重新激活身份。
+- `python3 -B -m scripts.iphone_identity status` 仅检查本地登记；`registered-not-approved` 不表示已安装或获准访问。本人取消、遗失或需要更换时，执行 `python3 -B -m scripts.iphone_identity revoke` 退役当前槽，复查为 `unavailable`。该操作不能远程删除手机凭据；本人可另在设备上移除对应描述文件。没有原地恢复或自动续签。
+- 隔离服务 `Trial(identity_state=...)` 使用同一登记的签发者公证书配置客户端信任，仍须独立批准确切叶指纹；每个请求在接收前和交付前重查登记，撤销后在途和后续请求不得取页。撤销登记不等于关停服务，结束试验还须由操作端 `Trial.revoke()` 关闭监听及连接。原 `Trial()` 仅供旧合成演练，不用于登记身份。仍不提供真实网卡绑定、手机入口或自动授权。
+
+复核：运行 B20 两条断网命令，使用临时合成身份，不读取真实登记或接触手机。真机还须单独确认服务器信任、Safari 选证、本人和家庭网络联合准入及撤下；七日身份有效期不会延长每次最多一小时的体验窗口。参见 [Apple PKCS#12 载荷](https://developer.apple.com/documentation/devicemanagement/certificatepkcs12)。
 
 ## 本人验收卡（有独立入口后）
 

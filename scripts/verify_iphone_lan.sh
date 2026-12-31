@@ -2,7 +2,7 @@
 # Only the B14 inputs, TLS candidate, test harness and interpreter are visible.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-inputs=(scripts/{iphone_lan.py,build_iphone_trial.py,iphone_trial} web/{index.html,home-operations.js,home-operations.css} tests/test_iphone_lan.py)
+inputs=(scripts/{iphone_lan.py,iphone_identity.py,build_iphone_trial.py,iphone_trial} web/{index.html,home-operations.js,home-operations.css} tests/test_iphone_lan.py)
 mounts=()
 for input in "${inputs[@]}"; do
     mounts+=(--ro-bind "$PWD/$input" "/app/$input")

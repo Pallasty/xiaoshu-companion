@@ -4,6 +4,7 @@ import hashlib
 import socket
 import ssl
 
+from scripts import iphone_identity
 from scripts.build_iphone_trial import build
 
 HOST = 'iphone-trial.invalid'
@@ -55,7 +56,8 @@ def response(body):
 
 class Trial:
     """A single event loop owns the approval, deadline and all TLS connections."""
-    def __init__(self):
+    def __init__(self, *, identity_state=None):
+        self._identity_state = identity_state
         page = build().encode('utf-8')
         if hashlib.sha256(page).hexdigest() != REVIEWED:
             raise ValueError('Unreviewed trial content')
@@ -107,6 +109,10 @@ class Trial:
             return False
         if writer.get_extra_info('peername')[0] != HOME_PEER:
             return False
+        if self._identity_state is not None:
+            record = iphone_identity.current(self._identity_state)
+            if record is None or record[1] != self._owner:
+                return False
         cert = writer.get_extra_info('ssl_object').getpeercert(binary_form=True)
         return bool(cert) and hashlib.sha256(cert).digest() == self._owner
 

@@ -1,6 +1,8 @@
 """Real TLS, synthetic identity and network only. Run scripts/verify_iphone_lan.sh."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import plistlib
 import secrets
 import socket
 import ssl
@@ -14,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from scripts import iphone_identity as identity
 from scripts import iphone_lan as lan
 from scripts.build_iphone_trial import build
 
@@ -42,6 +45,66 @@ def load_pair(context, pair):
                                       serialization.NoEncryption()))
         f.flush()
         context.load_cert_chain(f.name)
+
+
+class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name) / 'identity'
+        self.password = secrets.token_urlsafe(24).encode('ascii')
+
+    def test_single_encrypted_leaf_no_password_or_ca_in_profile(self):
+        data = identity.prepare(self.state, self.password)
+        profile = plistlib.loads(data)
+        self.assertFalse(profile['PayloadRemovalDisallowed'])
+        self.assertEqual(profile['PayloadType'], 'Configuration')
+        item, = profile['PayloadContent']
+        self.assertEqual(item['PayloadType'], 'com.apple.security.pkcs12')
+        self.assertNotIn('Password', item)
+        self.assertNotIn(self.password, data)
+        with self.assertRaises(ValueError):
+            pkcs12.load_key_and_certificates(item['PayloadContent'], None)
+        key, leaf, extra = pkcs12.load_key_and_certificates(item['PayloadContent'], self.password)
+        self.assertEqual(extra, [])
+        self.assertEqual(leaf.public_key(), key.public_key())
+        self.assertFalse(leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        purposes = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        self.assertEqual(list(purposes), [ExtendedKeyUsageOID.CLIENT_AUTH])
+        self.assertEqual(profile['RemovalDate'], leaf.not_valid_after_utc.replace(tzinfo=None))
+        self.assertLessEqual(leaf.not_valid_after_utc - leaf.not_valid_before_utc, timedelta(days=7))
+        self.assertFalse(identity.current(self.state, now=leaf.not_valid_after_utc))
+        self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
+        f, = self.state.iterdir()
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(b'PRIVATE KEY', f.read_bytes())
+        self.assertEqual(len(x509.load_pem_x509_certificates(f.read_bytes())), 2)
+
+    def test_revoke_survives_reload_no_reissue(self):
+        self.assertIsNone(identity.current(self.state))
+        identity.prepare(self.state, self.password)
+        self.assertIsNotNone(identity.current(self.state))
+        for revoked in (False, True):
+            if revoked:
+                identity.revoke(self.state)
+                identity.revoke(self.state)
+                self.assertIsNone(identity.current(self.state))
+            with self.assertRaises(FileExistsError):
+                identity.prepare(self.state, self.password)
+
+    def test_corrupt_or_public_state_denied(self):
+        identity.prepare(self.state, self.password)
+        f, = self.state.iterdir()
+        f.chmod(0o644)
+        self.assertIsNone(identity.current(self.state))
+        f.chmod(0o600)
+        f.write_bytes(b'bad')
+        self.assertIsNone(identity.current(self.state))
+
+    def test_missing_import_secret_produces_nothing(self):
+        with self.assertRaises(ValueError):
+            identity.prepare(self.state, b'')
+        self.assertFalse(self.state.exists())
 
 
 class GuardTests(unittest.IsolatedAsyncioTestCase):
@@ -158,6 +221,40 @@ class HttpsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(b'200 OK', await self.fetch(self.owner))
         self.assertEqual(len(errors.records), 1)
         self.assertIsInstance(errors.records[0].exc_info[1], (ConnectionResetError, ssl.SSLError))
+
+    async def test_profile_revocation_denies_existing_and_future_connections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / 'identity'
+            pw = secrets.token_urlsafe(24).encode('ascii')
+            profile = plistlib.loads(identity.prepare(state, pw))
+            key, cert, _ = pkcs12.load_key_and_certificates(profile['PayloadContent'][0]['PayloadContent'], pw)
+            pair = (cert, key)
+            root, pin = identity.current(state)
+            tls = lan.server_context(root)
+            # Replace only the simulated HTTPS identity, never the real PWA.
+            ca = issue('HTTPS only')
+            self.server_trust = ca[0].public_bytes(serialization.Encoding.PEM).decode()
+            load_pair(tls, issue(lan.HOST, ExtendedKeyUsageOID.SERVER_AUTH, ca))
+            self.service.revoke()
+            self.service = lan.Trial(identity_state=state)
+            self.addCleanup(self.service.revoke)
+            self.port = await self.service.start(tls)
+            self.request = f'GET / HTTP/1.1\r\nHost: {lan.HOST}:{self.port}\r\n\r\n'.encode()
+            self.assertIn(b'403', await self.fetch(pair))
+            self.service.approve(pin, 60)
+            self.assertIn(b'200 OK', await self.fetch(pair))
+            reader, writer = await self.connect(pair)
+            writer.write(self.request[:-2])
+            await writer.drain()
+            identity.revoke(state)
+            writer.write(b'\r\n')
+            await writer.drain()
+            self.assertIn(b'403', await reader.read())
+            writer.close()
+            self.assertIn(b'403', await self.fetch(pair))
+            self.service.revoke()
+            with self.assertRaises(ConnectionRefusedError):
+                await self.connect(pair)
 
     async def test_replacement_service_does_not_inherit_grant(self):
         self.service.approve(self.pin, 60)
