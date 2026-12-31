@@ -1,6 +1,7 @@
 """Real TLS, synthetic identity and network only. Run scripts/verify_iphone_lan.sh."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+import secrets
 import socket
 import ssl
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from scripts import iphone_lan as lan
@@ -58,23 +60,26 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(socket.if_nameindex() == [(1, 'lo')], 'requires private loopback namespace')
 class HttpsTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        root = issue('Ephemeral B20')
-        trust = root[0].public_bytes(serialization.Encoding.PEM).decode()
-        self.owner = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, root)
-        self.other = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, root)  # same name, different key
-        self.trust = trust
+        # Model a phone trusting the HTTPS issuer and a service trusting only
+        # a private client issuer. Neither side imports a system trust store.
+        server_ca = issue('Ephemeral HTTPS CA')
+        client_ca = issue('Ephemeral owner CA')
+        self.server_trust = server_ca[0].public_bytes(serialization.Encoding.PEM).decode()
+        self.owner = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, client_ca)
+        self.other = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, client_ca)
+        self.wrong_issuer = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, server_ca)
         self.pin = self.owner[0].fingerprint(hashes.SHA256())
-        ctx = lan.server_context(trust)
-        load_pair(ctx, issue(lan.HOST, ExtendedKeyUsageOID.SERVER_AUTH, root))
+        ctx = lan.server_context(client_ca[0].public_bytes(serialization.Encoding.PEM).decode())
+        load_pair(ctx, issue(lan.HOST, ExtendedKeyUsageOID.SERVER_AUTH, server_ca))
         self.service = lan.Trial()
         self.ctx = ctx
         self.port = await self.service.start(ctx)
         self.addCleanup(self.service.revoke)
         self.request = f'GET / HTTP/1.1\r\nHost: {lan.HOST}:{self.port}\r\n\r\n'.encode()
 
-    async def connect(self, pair, source='127.0.0.2', host=lan.HOST):
+    async def connect(self, pair, source='127.0.0.2', host=lan.HOST, *, trust=None):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.load_verify_locations(cadata=self.trust)
+        ctx.load_verify_locations(cadata=self.server_trust if trust is None else trust)
         if pair:
             load_pair(ctx, pair)
         return await asyncio.open_connection('127.0.0.1', self.port, ssl=ctx,
@@ -106,6 +111,7 @@ class HttpsTests(unittest.IsolatedAsyncioTestCase):
         stranger = issue('owner', ExtendedKeyUsageOID.CLIENT_AUTH, issue('Other issuer'))
         for pair, host, reason in [(None, lan.HOST, 'PEER_DID_NOT_RETURN_A_CERTIFICATE'),
                                    (stranger, lan.HOST, 'CERTIFICATE_VERIFY_FAILED'),
+                                   (self.wrong_issuer, lan.HOST, 'CERTIFICATE_VERIFY_FAILED'),
                                    (self.owner, 'untrusted.invalid', 'CALLBACK_FAILED')]:
             with self.subTest(reason=reason):
                 with self.assertLogs('asyncio', level='ERROR') as errors:
@@ -117,6 +123,41 @@ class HttpsTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(reply, b'')
                 self.assertEqual([record.exc_info[1].reason for record in errors.records], [reason])
         self.assertIn(b'200 OK', await self.fetch(self.owner))
+
+    async def test_client_identity_round_trip_without_trust_anchors(self):
+        # In-memory interoperability check, NOT a device provisioning API.
+        password = secrets.token_urlsafe(32).encode('ascii')
+        cert, key = self.owner
+        bundle = pkcs12.serialize_key_and_certificates(
+            b'trial', key, cert, None, serialization.BestAvailableEncryption(password))
+        with self.assertRaises(ValueError):
+            pkcs12.load_key_and_certificates(bundle, None)
+        imported_key, leaf, extras = pkcs12.load_key_and_certificates(bundle, password)
+        self.assertEqual(extras, [])
+        self.assertEqual(leaf.fingerprint(hashes.SHA256()), self.pin)
+        self.assertFalse(leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        purposes = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        self.assertEqual(list(purposes), [ExtendedKeyUsageOID.CLIENT_AUTH])
+        imported = (leaf, imported_key)
+        self.assertIn(b'403', await self.fetch(imported))
+        self.service.approve(self.pin, 60)
+        self.assertIn(b'200 OK', await self.fetch(imported))
+        self.assertIn(b'403', await self.fetch(imported, source='127.0.0.3'))
+
+    async def test_client_issuer_not_trusted_for_server(self):
+        # The root accepted by the server for client authentication must not
+        # authenticate that server to the phone, even with the right hostname.
+        client_roots = self.ctx.get_ca_certs(binary_form=True)
+        self.assertEqual(len(client_roots), 1)
+        self.service.approve(self.pin, 60)
+        # The client rejects the chain before the server can receive its
+        # identity. Account for the resulting peer disconnect in asyncio.
+        with self.assertLogs('asyncio', level='ERROR') as errors:
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                await self.fetch(self.owner, trust=client_roots[0])
+            self.assertIn(b'200 OK', await self.fetch(self.owner))
+        self.assertEqual(len(errors.records), 1)
+        self.assertIsInstance(errors.records[0].exc_info[1], (ConnectionResetError, ssl.SSLError))
 
     async def test_replacement_service_does_not_inherit_grant(self):
         self.service.approve(self.pin, 60)
