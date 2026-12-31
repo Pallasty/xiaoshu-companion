@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from scripts import iphone_dot as dot
 from scripts import iphone_identity as identity
 from scripts import iphone_lan as lan
 from scripts.build_iphone_trial import build
@@ -140,12 +141,12 @@ class HttpsTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.service.revoke)
         self.request = f'GET / HTTP/1.1\r\nHost: {lan.HOST}:{self.port}\r\n\r\n'.encode()
 
-    async def connect(self, pair, source='127.0.0.2', host=lan.HOST, *, trust=None):
+    async def connect(self, pair, source='127.0.0.2', host=lan.HOST, *, trust=None, address='127.0.0.1'):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.load_verify_locations(cadata=self.server_trust if trust is None else trust)
         if pair:
             load_pair(ctx, pair)
-        return await asyncio.open_connection('127.0.0.1', self.port, ssl=ctx,
+        return await asyncio.open_connection(address, self.port, ssl=ctx,
                                              server_hostname=host, local_addr=(source, 0))
 
     async def fetch(self, pair, request=None, **kw):
@@ -155,6 +156,46 @@ class HttpsTests(unittest.IsolatedAsyncioTestCase):
             return await asyncio.wait_for(reader.read(), 2)
         finally:
             writer.close()
+
+    async def start_dot(self, name='resolver.invalid'):
+        # Test fixture only. Separate synthetic trust, no phone or system roots.
+        ca = issue('Ephemeral resolver CA')
+        trust = ca[0].public_bytes(serialization.Encoding.PEM).decode()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        load_pair(context, issue(name, ExtendedKeyUsageOID.SERVER_AUTH, ca))
+        self.assertEqual(socket.if_nameindex(), [(1, 'lo')])
+        server = await asyncio.start_server(dot.serve_one, '127.0.0.1', 0, ssl=context,
+                                            ssl_handshake_timeout=2, ssl_shutdown_timeout=1)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        return server, server.sockets[0].getsockname()[1], trust
+
+    async def test_dot_address_is_not_authorization(self):
+        server, port, trust = await self.start_dot()
+        with patch('socket.getaddrinfo', side_effect=AssertionError('unexpected DNS lookup')):
+            address = await dot.resolve(port, trust)
+            self.assertEqual(address, '127.0.0.1')
+            self.assertIn(b'403', await self.fetch(self.owner, address=address))
+            self.service.approve(self.pin, 60)
+            reply = await self.fetch(self.owner, address=address)
+            self.assertEqual(reply.split(b'\r\n\r\n', 1)[1], build().encode())
+            self.assertIn(b'403', await self.fetch(self.other, address=address))
+            self.assertIn(b'403', await self.fetch(self.owner, address=address, source='127.0.0.3'))
+            server.close()
+            await server.wait_closed()
+            with self.assertRaises(ConnectionRefusedError):
+                await dot.resolve(port, trust)
+            # Losing DNS cannot recall an address. Revoke the web endpoint too.
+            self.service.revoke()
+            with self.assertRaises(ConnectionRefusedError):
+                await self.fetch(self.owner, address=address)
+
+    async def test_dot_rejects_wrong_resolver_name(self):
+        _, port, trust = await self.start_dot(name=lan.HOST)
+        # Server disconnect logging varies by event loop; check the client's TLS result.
+        with self.assertRaises(ssl.SSLCertVerificationError) as error:
+            await dot.resolve(port, trust)
+        self.assertEqual(error.exception.verify_code, 62)  # Hostname mismatch
 
     async def test_only_approved_certificate_on_home_source(self):
         self.assertIn(b'403', await self.fetch(self.owner))
