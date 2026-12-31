@@ -275,6 +275,30 @@ B25/B27 未取得网关配置回执，B26 有线端证据不能代表手机。�
 
 依据：B28 的 Apple 载荷定义、[RFC 8484 §3](https://www.rfc-editor.org/rfc/rfc8484#section-3)、[Linux 端口起点](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)、[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)、[Cloudflare 令牌权限与资源范围](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)。
 
+## B30 · 进程撤回通过，真实选路 HOLD
+
+**不进入真实部署。** 优先保留非特权高端口 DoH 作为待证候选，不把它当作已可用的 iOS 15 路线。现阶段不新增解析协议原型，不为试验给解释器提权。若必须保证解析器也验证本人或绝无默认 DNS 回退，而无法独立证明，则此路线 NO-GO。
+
+### 规范能证明什么
+
+- [RFC 8484 §3](https://www.rfc-editor.org/rfc/rfc8484#section-3) 通过 URI 模板选择 DoH 服务；[RFC 9110 §4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2) 允许 HTTPS 显式端口，省略或为空时默认 443。`https://resolver.invalid:9444/dns-query` 在语法上成立，**不是可用地址或实测结果**。
+- [Apple DNSSettings 字典](https://developer.apple.com/documentation/devicemanagement/dnssettings/dnssettings-data.dictionary) 的 `ServerURL` 用于 HTTPS 模板和证书名称验证，`ServerAddresses` 可提供引导地址，`SupplementalMatchDomains` 限定匹配域但也涵盖子域。另一个接口 [NEDNSOverHTTPSSettings.serverURL](https://developer.apple.com/documentation/networkextension/nednsoverhttpssettings/serverurl) 自 iOS 14 提供 URL 属性，不等同于手动载荷的运行行为。两者都不能据此确认 iOS 15 会连接 9444。
+- [Apple 公开的 QuerierSupport.c](https://github.com/apple-oss-distributions/mDNSResponder/blob/bad6277713e5132b78f4c47328aa2895e08f3b12/mDNSMacOSX/QuerierSupport.c#L465-L472) 把 URI 传给下层服务管理器。该片段不显示最终端口，也不是目标 iOS 构建的执行证据。保留 B29 的旧系统字段限制；解析回退、缓存和网络切换仍未知。
+
+### 隔离验收范围
+
+运行 `bash scripts/verify_iphone_lan.sh`。只在独立 Linux 网络命名空间运行，核对新用例未跳过。`tests/iphone_window.py` 是测试夹具，**没有 DoH、生产部署或设备配置功能**。父进程与两个子进程要求仅有回环、非 root、无有效 capabilities。复用 B28 的 DoT 与 B20 的 mTLS，在随机高端口用合成身份先取得 B14 原件，再保持一个未完成的 HTTPS 请求。
+
+- 启动耗时计入同一个单调截止时间，最多 900 秒；测试用短窗口，不代表实跑 15 分钟。截止只能缩短原有期限，两个服务在交付前复核。主动撤回、到期、任一子进程退出都触发双端清理。验证在途连接不再返回页面、两个旧端口拒绝新连接、两个子进程已回收、原窗口不可重启。第二进程启动失败也回收第一进程。
+- 对暂停的解析进程另测主动关停，超时后只强制回收夹具自己的子进程。**进程存活但无响应不等于已退出**，没有自动健康探测；该情形仍需主动停止或等待截止。没有验证真实 systemd 联动、设备缓存清理或家庭隔离，也无法收回已下载的页面。
+
+### 首次真机验证的最小变更清单（以下均未授权）
+
+1. 先决定是否接受中性名称在 CT 永久公开，以及在旧系统上可能向默认 DNS 暴露该名称的验证边界。沿用 B24 的域名冲突、CAA、最小权限检查；若无法排除访客、VPN、转发、IPv6 旁路或无法保证撤下，就停止。不要为了验证端口先签两张证书。
+2. 如另行批准，**只测解析，不开放 Web**：优先复用经核实的隔离测试端点；否则另批一个解析器名称的 DNS-01、独立密钥与受限限时 DoH 服务。仅使用无家庭信息的单个测试查询名。手机端由本人另行确认装卸仅限目标 Wi-Fi 和测试域的可移除配置，不安装根、不改全家 DNS。记录原设置与撤回责任，不留查询明细。
+3. 必须以本人发起的新查询与目标端口的独立服务回执对应，证明确实命中显式端口而非 443、系统 DNS 或缓存。只用合成名称验证无关域不受影响、停服与换网行为。不能由“无应答”推断无回退；意外旁路或证据不够即撤下并保留 HOLD。本人移除配置、恢复原解析、关闭监听、核对基线并按授权清理签发材料。
+4. 只有解析验收通过才单独决定是否批准第二个 Web 名称、独立服务器证书和本人 mTLS 试验。重新核对 B23 身份有效性，不自动补发；按 B29 的期限、撤权和撤下顺序复验。不向真实任务或正式服务扩围。
+
 ## 本人验收卡（有独立入口后）
 
 1. 确认标题是“小舒 / 家长体验室 B14”，显示“仅用合成数据”。若要求密码、设备权限或出现正式家庭记录，直接关闭。

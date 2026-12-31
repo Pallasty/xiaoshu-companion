@@ -1,6 +1,7 @@
 """B20 isolated HTTPS trial. No real LAN binding, production imports or HTTP admin API."""
 import asyncio
 import hashlib
+import math
 import socket
 import ssl
 
@@ -54,6 +55,16 @@ def response(body):
             + str(len(body)).encode() + b'\r\n\r\n' + body)
 
 
+def bounded_deadline(seconds, cutoff):
+    """A shared monotonic cutoff can shorten, never extend, the local limit."""
+    now = asyncio.get_running_loop().time()
+    if cutoff is None:
+        return now + seconds
+    if type(cutoff) is not float or not math.isfinite(cutoff) or cutoff <= now:
+        raise ValueError('Invalid monotonic cutoff')
+    return min(now + seconds, cutoff)
+
+
 class Trial:
     """A single event loop owns the approval, deadline and all TLS connections."""
     def __init__(self, *, identity_state=None):
@@ -83,7 +94,7 @@ class Trial:
             raise RuntimeError('Revoked during startup')
         return self._listener.sockets[0].getsockname()[1]
 
-    def approve(self, owner_pin, seconds):
+    def approve(self, owner_pin, seconds, *, cutoff=None):
         """Local operator pins one previously verified client leaf. Never learn it from HTTP."""
         if self._closed or not self._listener or self._owner is not None:
             raise RuntimeError('Not awaiting approval')
@@ -91,7 +102,8 @@ class Trial:
             raise ValueError('Invalid trial window')
         if not isinstance(owner_pin, bytes) or len(owner_pin) != 32:
             raise ValueError('Expected a SHA256 client certificate fingerprint')
-        self._timer = asyncio.get_running_loop().call_later(seconds, self.revoke)
+        deadline = bounded_deadline(seconds, cutoff)
+        self._timer = asyncio.get_running_loop().call_at(deadline, self.revoke)
         self._owner = owner_pin
 
     def revoke(self):

@@ -6,7 +6,7 @@ import socket
 import ssl
 import struct
 
-from .iphone_lan import HOME_PEER, HOST
+from .iphone_lan import HOME_PEER, HOST, bounded_deadline
 
 
 # Deliberately tiny wire subset: one literal IN question with RD, no extensions.
@@ -48,14 +48,19 @@ async def _read_frame(reader: asyncio.StreamReader) -> bytes:
     return await reader.readexactly(size)
 
 
-async def serve_one(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+async def serve_one(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, cutoff=None) -> None:
     """Test-only callback for one length-prefixed DNS question, never a forwarder."""
     try:
         if (socket.if_nameindex() != [(1, 'lo')] or not writer.get_extra_info('ssl_object')
                 or writer.get_extra_info('peername')[0] != HOME_PEER):
             return
-        async with asyncio.timeout(2):
-            writer.write(_frame(answer(await _read_frame(reader))))
+        loop = asyncio.get_running_loop()
+        deadline = bounded_deadline(2, cutoff)
+        async with asyncio.timeout_at(deadline):
+            reply = _frame(answer(await _read_frame(reader)))
+            if loop.time() >= deadline:
+                return  # The timeout callback may not have run yet.
+            writer.write(reply)
             await writer.drain()
     except (OSError, ValueError, asyncio.IncompleteReadError):
         pass  # No upstream, logging or response to unsupported questions.
