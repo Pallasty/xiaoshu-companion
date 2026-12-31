@@ -2,6 +2,8 @@
 import argparse
 import ipaddress
 import json
+from pathlib import Path
+import re
 import subprocess
 
 from .iphone_entry_check import LAN_IDENTITY
@@ -48,24 +50,56 @@ def _path(route, lan):
     return 'lan_interface' if device == lan else 'other_interface'
 
 
-def inspect():
-    first = snapshot()
-    if first != snapshot():
-        raise ValueError('route changed')
+def _kernel_flags(lan):
+    # Only the pinned IPv4 link is eligible, never a caller-supplied path.
+    if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,14}', lan) or lan in ('all', 'default'):
+        raise ValueError('unverifiable LAN interface')
+
+    def flag(relative, allowed):
+        value = (Path('/proc/sys/net') / relative).read_text().strip()
+        if value not in allowed:
+            raise ValueError('unexpected kernel flag')
+        return int(value)
+
+    return (flag('ipv4/ip_forward', ('0', '1')),
+            flag('ipv6/conf/all/forwarding', ('0', '1')),
+            flag('ipv4/conf/all/rp_filter', ('0', '1', '2')),
+            flag(f'ipv4/conf/{lan}/rp_filter', ('0', '1', '2')))
+
+
+def inspect(*, ingress=False):
+    def sample():
+        route = snapshot()
+        return route, _kernel_flags(route[0]) if ingress else None
+
+    first, flags = sample()
+    if (first, flags) != sample():
+        raise ValueError('route or policy changed')
     lan, addresses, default, v4, v6 = first
     ips = [ipaddress.ip_address(addr) for addr in addresses]
-    return {
+    report = {
         'decision': 'HOLD', 'wan_exclusive': 'unknown',
         'main_v4_lan': default[0] == lan if default else None,
         'lan_global_v6': any(ip.version == 6 and ip.is_global for ip in ips),
         'ipv4': _path(v4, lan), 'ipv6': _path(v6, lan),
     }
+    if flags is not None:
+        v4_forward, v6_forward, global_mode, link_mode = flags
+        # Linux uses max(all, interface). Even strict reverse paths are not a source ACL.
+        report['ingress'] = {
+            'ipv4_forwarding': bool(v4_forward), 'ipv6_all_forwarding': bool(v6_forward),
+            'lan_ipv4_rp_filter': ('off', 'strict', 'loose')[max(global_mode, link_mode)],
+            'source_isolation': 'unknown',
+        }
+    return report
 
 
 def main(argv=None):
-    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--ingress', action='store_true', help='include local forwarding and reverse path flags')
+    args = parser.parse_args(argv)
     try:
-        report = inspect()
+        report = inspect(ingress=args.ingress)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         print(json.dumps({'decision': 'HOLD', 'error': 'route_not_verifiable'}))
         return 1

@@ -71,3 +71,46 @@ def test_only_fixed_local_ip_queries(monkeypatch):
         check.snapshot()
     run.assert_called_once_with(['/usr/sbin/ip', '-j', 'addr'], timeout=4,
                                 stderr=check.subprocess.DEVNULL)
+
+
+@pytest.mark.parametrize('forward,v6,global_mode,link_mode,mode', [
+    (1, 0, 2, 1, 'loose'), (0, 1, 1, 2, 'loose'), (0, 0, 0, 1, 'strict'), (0, 0, 0, 0, 'off'),
+])
+def test_ingress_metadata_never_proves_filtering(routes, monkeypatch, capsys,
+                                                  forward, v6, global_mode, link_mode, mode):
+    values = {
+        '/proc/sys/net/ipv4/ip_forward': forward,
+        '/proc/sys/net/ipv6/conf/all/forwarding': v6,
+        '/proc/sys/net/ipv4/conf/all/rp_filter': global_mode,
+        '/proc/sys/net/ipv4/conf/home/rp_filter': link_mode,
+    }
+    monkeypatch.setattr(check.Path, 'read_text', lambda p: f'{values[str(p)]}\n')
+    assert check.main(['--ingress']) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report['decision'] == 'HOLD'
+    assert report['ingress'] == {
+        'ipv4_forwarding': bool(forward), 'ipv6_all_forwarding': bool(v6),
+        'lan_ipv4_rp_filter': mode, 'source_isolation': 'unknown',
+    }
+    assert 'home' not in json.dumps(report)
+
+
+@pytest.mark.parametrize('samples', [
+    ['1', '0', '2', '2', '0', '0', '2', '2'],
+    ['1', '0', '1', '2', '1', '0', '2', '2'],
+    ['2'], ['0', '1', '3'], ['0', '0', '1', '-1'], ['1', '0', 'private'], OSError('private'),
+])
+def test_ingress_unavailable_invalid_or_changed(routes, monkeypatch, capsys, samples):
+    monkeypatch.setattr(check.Path, 'read_text', Mock(side_effect=samples))
+    assert check.main(['--ingress']) == 1
+    assert json.loads(capsys.readouterr().out) == {'decision': 'HOLD', 'error': 'route_not_verifiable'}
+
+
+def test_ingress_is_opt_in_and_never_reads_an_arbitrary_path(routes, monkeypatch):
+    read = Mock()
+    monkeypatch.setattr(check.Path, 'read_text', read)
+    assert 'ingress' not in check.inspect()
+    routes[('addr',)][0]['ifname'] = '../private'
+    with pytest.raises(ValueError):
+        check.inspect(ingress=True)
+    read.assert_not_called()
