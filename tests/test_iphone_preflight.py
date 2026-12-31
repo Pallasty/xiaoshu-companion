@@ -99,3 +99,34 @@ def test_no_address_or_handshake_options(host, capsys):
         check.main(['--tls-loopback'])
     host.assert_not_called()
     assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize('bound,expected', [
+    ('', 'not_observed'), ('0 0 127.0.0.1:9444 0.0.0.0:*\n', 'observed'),
+    ('0 0 [::1]:9444 [::]:*\n', 'observed'), ('0 0 *:9444 *:*\n', 'observed'),
+])
+def test_resolver_bound_is_not_listening_or_admission(host, monkeypatch, capsys, bound, expected):
+    run = Mock(return_value=check.subprocess.CompletedProcess([], 0, bound, ''))
+    monkeypatch.setattr(check.subprocess, 'run', run)
+    assert check.main(['--resolver-port']) == 2
+    raw = capsys.readouterr().out
+    report = json.loads(raw)
+    assert report['decision'] == 'HOLD' and report['tcp']['9444'] == 'not_observed'
+    assert report['resolver_9444'] == {'tcp_bound_inactive': expected, 'ingress_policy': 'unknown'}
+    assert '127.0.0.1' not in raw and '::1' not in raw
+    assert run.call_count == 2
+    for call in run.call_args_list:
+        assert call.args[0] == ['/usr/bin/ss', '-HntB', 'sport = :9444']
+
+
+@pytest.mark.parametrize('outputs', [
+    [('0 0 127.0.0.1:9444 0.0.0.0:*', ''), ('', '')],
+    [('0 0 127.0.0.1:9444 0.0.0.0:*', ''), ('0 0 [::1]:9444 [::]:*', '')],
+    [('0 0 *:9443 *:*', '')], [('LISTEN 0 2 *:9444 *:*', '')], [('private', '')],
+    [('', 'unsupported or incomplete')],
+])
+def test_resolver_incomplete_or_changed_never_means_empty(host, monkeypatch, capsys, outputs):
+    monkeypatch.setattr(check.subprocess, 'run', Mock(side_effect=[
+        check.subprocess.CompletedProcess([], 0, out, err) for out, err in outputs]))
+    assert check.main(['--resolver-port']) == 1
+    assert json.loads(capsys.readouterr().out) == {'decision': 'HOLD', 'error': 'preflight_not_verifiable'}
