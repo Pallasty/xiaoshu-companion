@@ -225,3 +225,15 @@ def test_no_false_ack_when_broker_gone(env, remote, monkeypatch):
     response = env.client.post('/api/parent/advanced/lock', headers=grant, json={})
     assert response.json() == {'ok': True, 'broker_revoked': False}
     assert env.client.get(FH, headers=grant).status_code == 403
+
+
+def test_summary_uses_server_read_time_without_another_query(env, monkeypatch):
+    query = Mock(return_value={'ok': True, 'active_sessions': [], 'recent_plans': [],
+                               'online_presence': [{'last_heartbeat_at': 1010}], 'checked_at': 1010})
+    monkeypatch.setattr(api, 'query_node_tasks', query)
+    before = int(api.time.time())
+    response = env.client.get(TASK + '?member_id=dad&limit=8', headers=admin(env)[1])
+    assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+    assert before <= response.json()['checked_at'] <= int(api.time.time())
+    assert response.json()['online_presence'] == [{'last_heartbeat_at': 1010}]
+    query.assert_called_once_with(limit=8)

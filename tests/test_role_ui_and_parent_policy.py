@@ -262,7 +262,7 @@ def test_rest_endpoints_and_ui_elements(tmp_path: Path, monkeypatch):
     assert r_child_tasks.status_code == 403
 
     # Frontend HTML smoke check
-    html = Path("/Data/CascadeProjects/xiaoshu-companion/web/index.html").read_text(encoding="utf-8")
+    html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     for elem_id in (
         'id="stageMain"',
         'id="memberUiProfileSelect"',

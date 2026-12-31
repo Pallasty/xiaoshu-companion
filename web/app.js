@@ -697,6 +697,8 @@
   const parentWorkspaceGuardLine = document.getElementById("parentWorkspaceGuardLine");
   const refreshNodeTasksBtn = document.getElementById("refreshNodeTasksBtn");
   const nodeTasksList = document.getElementById("nodeTasksList");
+  let nodeTasksMember = null;
+  let nodeTasksVersion = 0;
   const agentPolicyEditor = document.getElementById("agentPolicyEditor");
   const policyAllowNodeTasksCheck = document.getElementById("policyAllowNodeTasksCheck");
   const policyReadPathsInput = document.getElementById("policyReadPathsInput");
@@ -2544,10 +2546,10 @@
     if (!parentWorkspaceBox) return;
     const member = getAdvTargetMemberObj();
     const isParent = member && member.role === "parent";
+    if (nodeTasksMember && (!isParent || nodeTasksMember !== member.member_id)) clearNodeTasks();
     if (!isParent) {
       if (agentPolicyEditor) agentPolicyEditor.classList.add("hidden");
       if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.add("hidden");
-      if (nodeTasksList) { nodeTasksList.classList.add("hidden"); nodeTasksList.replaceChildren(); }
       agentPolicyEditorMember = "";
       agentPolicyDirty = false;
       if (parentWorkspaceGuardLine) {
@@ -2619,12 +2621,27 @@
     });
   });
 
+  function clearNodeTasks() {
+    nodeTasksVersion++;
+    nodeTasksMember = null;
+    nodeTasksList?.classList.add('hidden');
+    nodeTasksList?.replaceChildren();
+  }
+
+  function heartbeatAge(checkedAt, stamp) {
+    if (!Number.isSafeInteger(checkedAt) || !Number.isSafeInteger(stamp) ||
+        stamp <= 0 || stamp > checkedAt) return '时间未确认';
+    return checkedAt - stamp <= 60 ? '60 秒内' : '超过 60 秒';
+  }
+
   async function refreshNodeTasks() {
-    if (!nodeTasksList) return;
     const member = getAdvTargetMemberObj();
-    if (!member || member.role !== "parent") return;
     const grant = advancedUnlockToken;
-    const current = () => grant && grant === advancedUnlockToken && member.member_id === getAdvTargetMemberObj()?.member_id;
+    if (!nodeTasksList || !grant || member?.role !== 'parent') return;
+    const version = ++nodeTasksVersion;
+    nodeTasksMember = member.member_id;
+    const current = () => version === nodeTasksVersion && grant === advancedUnlockToken &&
+      nodeTasksMember === getAdvTargetMemberObj()?.member_id;
     nodeTasksList.classList.remove("hidden");
     nodeTasksList.textContent = "正在读取电脑端节点任务…";
     const card = (tag, text) => {
@@ -2635,19 +2652,38 @@
       nodeTasksList.append(row);
     };
     try {
-      const resp = await privateFetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`);
-      const d = await resp.json();
+      const resp = await privateFetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&limit=8`, {cache:'no-store'});
       if (!current()) return;
-      if (!resp.ok || !d.ok) {
-        nodeTasksList.textContent = '任务不可用，请核对当前家长授权和任务来源';
+      if (resp.status === 401 || resp.status === 403) {
+        nodeTasksList.textContent = '当前家长授权不足或已过期';
+        return;
+      }
+      const d = resp.ok ? await resp.json().catch(() => null) : null;
+      if (!current()) return;
+      if (!resp.ok || d?.ok === false) {
+        nodeTasksList.textContent = '任务来源暂不可用，无法确认状态';
+        return;
+      }
+      const {active_sessions: active, online_presence: presence, recent_plans: plans} = d || {};
+      if (d?.ok !== true || ![active, presence, plans].every(rows => Array.isArray(rows) &&
+          rows.every(row => row && typeof row === 'object' && !Array.isArray(row)))) {
+        nodeTasksList.textContent = '任务摘要不完整，无法确认状态';
         return;
       }
       nodeTasksList.replaceChildren();
-      const active = d.active_sessions || [], presence = d.online_presence || [], plans = d.recent_plans || [];
-      card('本页摘要', `未结束会话 ${active.length} · 心跳记录 ${presence.length} · ` +
-        (d.plans_available === false ? '计划归属未核实，不展示' : `近期计划 ${plans.length}`));
+      const hidePlans = d.plans_available === false;
+      const empty = !active.length && !presence.length && (hidePlans || !plans.length);
+      const summary = empty ? '本页暂无记录' : `未结束会话 ${active.length} · 心跳记录 ${presence.length}`;
+      card('本页摘要', summary + (hidePlans ? ' · 计划归属未核实，不展示' : ` · 近期计划 ${plans.length}`));
+      const ages = presence.map(p => heartbeatAge(d.checked_at, p.last_heartbeat_at));
+      if (ages.length) {
+        const counts = ['60 秒内', '超过 60 秒', '时间未确认'].map(label =>
+          `${label} ${ages.filter(age => age === label).length} 条`);
+        card('刷新时', counts.join(' · ') + '。心跳不代表在线或任务完成。');
+      }
       active.slice(0, 4).forEach(s => card('未结束', s.project || `${s.runtime_id || 'agent'} · ${s.cwd || ''}`));
-      presence.slice(0, 4).forEach(p => card('会话心跳', `${p.name || p.role || ''} ${p.project || p.cwd || ''}`));
+      presence.slice(0, 4).forEach((p, i) => card(ages[i], `${p.name || p.role || ''} ${p.project || p.cwd || ''}`));
+      if (hidePlans) return;
       plans.slice(0, 4).forEach(pl => {
         const prog = pl.total_steps > 0 ? `${pl.done_steps}/${pl.total_steps}` : '无步骤';
         const doing = pl.in_progress?.length ? ` · 进行中：${pl.in_progress.join(' / ')}` : '';
@@ -2853,7 +2889,7 @@
     relay?.cancel();
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
-    if (nodeTasksList) nodeTasksList.replaceChildren();
+    clearNodeTasks();
     if (advancedUnlockTimer) {
       clearTimeout(advancedUnlockTimer);
       advancedUnlockTimer = null;
@@ -2887,6 +2923,7 @@
   });
 
   function unlockAdvancedConfigUI(token, ttlS, viaLabel) {
+    clearNodeTasks();
     advancedUnlockToken = token || "";
     loadSkills();
     if (advancedUnlockTimer) clearTimeout(advancedUnlockTimer);

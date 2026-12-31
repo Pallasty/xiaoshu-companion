@@ -1382,6 +1382,9 @@ async def get_parent_node_tasks(request: Request, member_id: str | None = None, 
     snap.pop('db_path', None)
     if not snap.get('ok'):
         snap = {'ok': False, 'error': '节点任务暂不可用'}
+    else:
+        # Time of this authorized snapshot, not a claim that any session is live.
+        snap['checked_at'] = int(time.time())
     return JSONResponse(snap)
 
 
