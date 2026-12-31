@@ -250,6 +250,31 @@ B25/B27 未取得网关配置回执，B26 有线端证据不能代表手机。�
 
 依据：[Apple DNS Settings](https://developer.apple.com/documentation/devicemanagement/dnssettings)、[Apple 载荷定义](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.dnsSettings.managed.yaml)、[RFC 7858](https://www.rfc-editor.org/rfc/rfc7858)。
 
+## B29 · 单终端入口部署前检查（只读，未开放）
+
+**当前决定：不借用正式站，不将端口空缺当作部署许可。** 先核实解析端能否限制来源、独立退出和安全撤下，再决定是否值得公开证书名称。无需再次询问网关或改变全家 DNS。
+
+### 只读复核
+
+使用满足项目依赖的 Python 运行 `python3 -B -m scripts.iphone_preflight`，无需参数或提权。复用 B19 的正式单元、进程和网络命名空间核对；只读固定公开证书文件，不读取密钥、不进行 TLS 握手。两次比对固定 TCP 端口、当前进程绑定权限和文件内容，8443 必须有已知正式监听作为对照。退出 2 表示取得快照但仍 HOLD；退出 1 表示证据不足，不能当作端口空闲。`observed` 包括 IPv6 和回环，不鉴别应用协议；`not_observed` 不排除未监听的已绑定套接字、其他命名空间、转发或之后的竞争。离线测试：`bash scripts/verify_memory.sh tests/test_iphone_preflight.py tests/test_iphone_entry_check.py`。
+
+- 本轮 Linux 当前命名空间未见 TCP 443、853、9443、9444 监听，另用内核套接字表交叉核对；TCP/UDP 53 只见回环。另查 systemd 系统及用户管理器已加载的常见 DNS、反向代理服务与套接字（含 resolved、Unbound、dnsdist、BIND、CoreDNS、nginx、Caddy、HAProxy、Traefik），仅见 systemd-resolved 活动。它不能作为已核实的家庭 DoT 入口。**未找到可直接复用的独立解析或 HTTPS 代理**，并非穷举容器、自定义单元、其他设备或证书库。
+- 端口起点为 1024，检查进程无有效 `CAP_NET_BIND_SERVICE`。443 和 853 低于起点；不要为试验降低全局阈值、给解释器加能力或以 root 运行。正式 8443 的固定公证书文件为自签、`CA:TRUE`、无显式 `serverAuth`；不代表本轮核对了线上握手，也绝不复用正式密钥。
+
+### 最小候选（非启动说明）
+
+1. **Web**：独立主机名和新密钥，直连家庭接口指定 IPv4 的候选高端口 9443。保持 mTLS、独立登记、逐请求批准、到期和家庭来源联合校验。仅 B14 合成页，不挂到 8443 或正式静态目录，不走公网隧道。若主网与访客、VPN、转发及 IPv6 旁路无法独立区分，停止。
+2. **解析**：B28 DoT 沿用标准 853，但本机普通进程不能假定有绑定能力。若无既有受控入口，先评估独立高端口（候选 9444）DoH 的可行性，不把它算作 B28 已验收能力。Apple 的 HTTPS 模式用 `ServerURL` 校验解析器名、`ServerAddresses` 引导；规范有 URL 字段不证明目标系统能用非标准端口。DoT 的 `ServerName` 不能当作端口配置。两条路线二选一，不同时新增两个解析服务。仅应答一个中性主机名，无递归、转发、查询日志或公网服务记录。
+3. **旧系统限制**：按 Apple 载荷，iOS 15 在手动加密 DNS 支持范围内，但 `PayloadCertificateUUID` 从 16 才支持，`AllowFailover` 从 26 才支持。不能让解析端依赖这两个字段或假定 Safari 的 B23 身份会自动用于 DNS。解析端需另证来源限制；访问者知道地址仍须通过 Web 双重准入。若要求解析器也验证本人而无独立办法，或旧系统回退不可接受，则停止，不放宽要求。
+4. **签发另批**：先分别核实两个独立名称、通配冲突、CAA 和 CT 永久公开可接受性；每个名称独立叶、独立私钥、精确 DNS SAN、`CA:FALSE`、`serverAuth` 与完整链。沿用 B24 DNS-01：优先仅委派两个确切挑战名到独立验证区；Cloudflare 令牌仅给该区 DNS Edit，客户端确需发现区域才加该区 Zone Read。区级编辑权不是单记录权限；没有隔离区或受限操作途径则停止，不扩大到生产区。委派变更由所有者另批，签发进程与两服务分离，各服务只读自己的密钥。按记录 ID 和值清理，订单不明不重试，无自动续签或客户端补发。
+
+### 限时与撤下验收
+
+- 另批后才考虑两个独立临时单元；预先记录正式单元实例和监听基线。两者共用同一截止时间，建议首次最多 15 分钟，且不得超过任一凭据有效期。禁止自动重启、开机启用或套接字唤醒。应用按单调时钟拒绝超时请求；外层按剩余时长设置 `RuntimeMaxSec`，`TimeoutStopSec=5s`、`KillMode=control-group`、`Restart=no`。任一失败即撤两端。仅离线核对过 systemd 语法，未证明真实联停、权限或超时清理；B20/B28 仍限回环。
+- 提前结束、到期或异常时先撤 Web 授权、断开在途连接、关 Web 监听；关闭专用解析端，由本人移除试验设置并恢复原解析。核验已缓存地址不能取页、两个监听消失且不会重启、正常域名和正式站基线不变。按授权清理临时密钥、挑战及委派，泄露则另走证书撤销；删除 DNS、过期或移除手机设置均不代替服务端撤权。未能核实任一步则保持 HOLD。
+
+依据：B28 的 Apple 载荷定义、[RFC 8484 §3](https://www.rfc-editor.org/rfc/rfc8484#section-3)、[Linux 端口起点](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)、[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)、[Cloudflare 令牌权限与资源范围](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)。
+
 ## 本人验收卡（有独立入口后）
 
 1. 确认标题是“小舒 / 家长体验室 B14”，显示“仅用合成数据”。若要求密码、设备权限或出现正式家庭记录，直接关闭。
