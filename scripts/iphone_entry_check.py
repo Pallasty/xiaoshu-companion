@@ -1,8 +1,10 @@
 """Check the pinned Xiaoshu entry only. Never deploy or infer a separate trial site."""
 import argparse
 import json
+import os
 import socket
 import ssl
+import stat
 import subprocess
 
 from .release_admission import BASE, RUNTIME, service
@@ -27,10 +29,30 @@ def listeners(pid):
     return any(row[3].endswith(':443') for row in bound)
 
 
+def public_pem():
+    # Reject bundles rather than reading anything after the first public certificate.
+    fd = os.open(CERT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb', buffering=0) as source:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= 65536:
+            raise ValueError('expected one public certificate')
+        lines = [source.readline(80)]
+        if lines[0].rstrip() != b'-----BEGIN CERTIFICATE-----':
+            raise ValueError('not a certificate')
+        while source.tell() < info.st_size:
+            line = source.readline(1024)
+            if not line:
+                break
+            lines.append(line)
+            if line.rstrip() == b'-----END CERTIFICATE-----':
+                if source.tell() == info.st_size:
+                    return b''.join(lines).decode('ascii')
+                break
+    raise ValueError('expected one public certificate')
+
+
 def verify_leaf():
-    if CERT.is_symlink() or not CERT.is_file():
-        raise ValueError('expected the installed public certificate')
-    pem = CERT.read_text(encoding='ascii')
+    pem = public_pem()
     expected = ssl.PEM_cert_to_DER_cert(pem)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.hostname_checks_common_name = False
@@ -39,6 +61,36 @@ def verify_leaf():
         with context.wrap_socket(local, server_hostname=LAN_IDENTITY) as peer:
             if peer.getpeercert(binary_form=True) != expected:
                 raise ValueError('different certificate')
+    return expected
+
+
+def public_profile(der):
+    # Keep the default metadata-only path independent of the TLS inspection dependency.
+    from cryptography import x509
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.x509.oid import ExtendedKeyUsageOID
+
+    cert = x509.load_der_x509_certificate(der)
+    self_signed = False
+    if cert.subject == cert.issuer:
+        try:
+            cert.verify_directly_issued_by(cert)
+            self_signed = True
+        except InvalidSignature:
+            pass  # Matching names alone do not establish a self-signature.
+    try:
+        ca = cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except x509.ExtensionNotFound:
+        ca = None
+    try:
+        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    except x509.ExtensionNotFound:
+        eku = None
+    return {
+        'self_signed': self_signed, 'ca_flag': ca, 'eku_present': eku is not None,
+        'explicit_server_auth': eku is not None and ExtendedKeyUsageOID.SERVER_AUTH in eku,
+        'lifetime_days': (cert.not_valid_after_utc - cert.not_valid_before_utc).days,
+    }
 
 
 def inspect(tls_loopback):
@@ -46,13 +98,13 @@ def inspect(tls_loopback):
     if not (proc / 'ns/net').samefile('/proc/self/ns/net'):
         raise ValueError('different network namespace')
     other = listeners(before['MainPID'])
-    if tls_loopback:
-        verify_leaf()
+    profile = public_profile(verify_leaf()) if tls_loopback else None
     if listeners(before['MainPID']) != other or service()[0] != before:
         raise ValueError('entry changed during inspection')
     return {
         'decision': 'HOLD', 'baseline': BASE, 'production_8443': 'direct_ipv4_listener',
         'local_443': 'unverified_listener' if other else 'not_observed',
+        'public_certificate': profile,
         'tls': 'pinned_leaf_and_lan_san_verified' if tls_loopback else 'not_checked',
         'unverified': ['iphone_trust', 'independent_origin', 'lan_access', 'expiry_and_withdrawal'],
     }
@@ -64,7 +116,7 @@ def main():
     args = parser.parse_args()
     try:
         report = inspect(args.tls_loopback)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+    except Exception:  # Fail closed without leaking provider, certificate or host details.
         print(json.dumps({'decision': 'HOLD', 'error': 'entry_not_verifiable'}))
         return 1
     print(json.dumps(report, sort_keys=True))
