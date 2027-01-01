@@ -1,0 +1,65 @@
+"""Only copied into the temporary tree. No real household or network."""
+import json
+import os
+from pathlib import Path
+import socket
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+
+phase = os.environ.get('PHASE')
+if (phase not in ('baseline', 'candidate', 'rollback') or Path.cwd() != Path('/app')
+        or {n for _, n in socket.if_nameindex()} != {'lo'} or os.environ.get('HOME') != '/tmp'
+        or not os.statvfs('/app').f_flag & os.ST_RDONLY):
+    raise RuntimeError('isolated transition only')
+
+from server import app, node_directory as nodes
+from server.household_store import HouseholdStore
+from tests.test_daily_readonly_role_workflows import admin, connection, env, text_turn
+from tests.test_home_operations import local
+from tests.test_task_continuity import choose, ask
+
+
+def test_lifespan_assets_and_continuity():
+    store = HouseholdStore(Path('/fixture/synthetic.db'))
+    prior = {'baseline': '', 'candidate': 'baseline', 'rollback': 'candidate'}[phase]
+    assert store.get_setting('phase') == prior
+    with TestClient(app.app) as client:
+        page = client.get('/')
+        assert page.status_code == 200 and 'no-store' in page.headers['cache-control']
+        for asset in ('app.js', 'styles.css'):
+            source = Path('web') / asset
+            url = f'/static/{asset}?v={int(source.stat().st_mtime)}'
+            assert f'"{url}"' in page.text
+            response = client.get(url)
+            assert response.status_code == 200 and 'no-cache' in response.headers['cache-control']
+            assert response.content == source.read_bytes()
+            assert ('compute_status' in response.text) == (phase == 'candidate')
+            if phase == 'baseline':
+                store.set_setting(asset, url)
+            else:
+                assert (store.get_setting(asset) == url) == (phase == 'rollback')
+    store.set_setting('phase', phase)
+
+
+@pytest.mark.skipif(phase != 'candidate', reason='only in combined overlay')
+def test_legacy_heartbeat_only(env, local, tmp_path, monkeypatch):
+    choose(env, local)
+    path = tmp_path / 'demo.json'
+    path.write_text(json.dumps(dict(windows={'ab_node':'demo'})))
+    path.chmod(0o600)
+    monkeypatch.setenv('XIAOSHU_NODE_REGISTRY', str(path))
+    monkeypatch.setattr(nodes, '_cpu', lambda: 'CPU 17%')
+    signal = Mock(return_value='AB 心跳有效（3 秒前）')
+    monkeypatch.setattr(nodes, '_presence', signal)
+    with connection(env) as ws:
+        token = admin(env)[0]
+        def check(text):
+            events = text_turn(ws, text, advanced_token=token)
+            return next(e['text'] for e in events if e.get('decision') == 'compute_center')
+        overview = check('家庭计算中心')
+        assert all(x in overview for x in ('主工作站', '17%', '未确认', '仅有近期 AB 心跳', '未见新记录'))
+        assert '不能比较' in check('哪台电脑比较空闲？')
+        signal.assert_called_once()
+        assert '未见新记录' in ask(ws, token, '那我关注的任务呢？')

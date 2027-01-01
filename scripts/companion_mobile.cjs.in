@@ -1,0 +1,42 @@
+// Browser feature removal is NOT a WebKit emulator or a real iPhone check.
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const {mkdirSync,writeFileSync,utimesSync} = require('node:fs');
+const {join} = require('node:path');
+const [base,tmp] = process.argv.slice(2);
+
+async function main() {
+  const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
+  const errors = [];
+  async function withoutDialog(page) {
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      delete HTMLDialogElement.prototype.showModal;
+      delete HTMLDialogElement.prototype.close;
+    });
+  }
+  try {
+    // INSERT SESSION
+    console.log('PASS: desktop to phone, native dialog, task, compute and result');
+    const early = await terminal('study',390,667,true);
+    assert.equal(await early.locator('dialog:visible').count(),0);
+    assert.match(await early.locator('#fhOpen').textContent(), /电脑关注任务/);
+    early.once('dialog', modal => modal.dismiss());
+    await early.evaluate(() => document.getElementById('fhOpen').click());
+    assert.equal(await early.locator('dialog:visible').count(),0);
+    // INSERT UNLOCK
+    await early.evaluate(() => {
+      const input = document.getElementById('textInput');
+      input.value='我关注的任务有结果了吗？'; input.form.requestSubmit();
+    });
+    await early.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('实验目标未通过'));
+    const card = early.locator('#visualCard[data-kind="task_focus"]');
+    await card.getByRole('button', {name:'再查一次'}).tap();
+    await card.waitFor();
+    await early.evaluate(()=>document.querySelector('#advancedLockNowBtn').click());
+    await card.waitFor({state:'hidden'});
+    assert.deepEqual(errors, []);
+    console.log('PASS: simulated missing dialog API, desktop focus, phone form, query, touch refresh, relock');
+  } finally { await browser.close(); }
+}
+main().catch(e=>{console.error(e); process.exitCode=1;});

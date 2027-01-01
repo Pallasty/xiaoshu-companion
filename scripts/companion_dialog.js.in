@@ -1,0 +1,12 @@
+  // Early iOS 15: keep the normal connection and advanced form; never emulate a modal.
+  const dialogProbe = document.createElement('dialog');
+  const nativeDialogs = typeof dialogProbe.close === 'function' && typeof dialogProbe.showModal === 'function';
+  function requireDialog() {
+    if (!nativeDialogs) window.alert('当前浏览器不支持此窗口，请在支持原生对话框的设备上操作。');
+    return nativeDialogs;
+  }
+  if (!nativeDialogs) {
+    const open = document.getElementById('fhOpen');
+    open.textContent = '请在电脑关注任务，再回这里问进度';
+    open.onclick = requireDialog;
+  }
