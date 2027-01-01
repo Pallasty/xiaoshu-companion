@@ -357,7 +357,7 @@ def check_windows_boundary():
             raise RuntimeError('router_boundary_not_isolated') from None
 
 
-async def _observe(profile, runtime, node=None, host='', *, paired=False):
+async def _observe(profile, runtime, node=None, host='', *, paired=False, cpu_only=False):
     if profile == 'local':
         resources, ab, model = await asyncio.gather(
             _bounded(asyncio.to_thread(_resources)), _bounded(runtime.ab.get_status()),
@@ -371,7 +371,7 @@ async def _observe(profile, runtime, node=None, host='', *, paired=False):
     if profile == 'windows':
         if paired:
             signal = 'AB 会话未绑定'
-            if node:
+            if node and not cpu_only:
                 value = await _bounded(asyncio.to_thread(_presence, node, now=int(time.time())))
                 signal = (value or 'AB 心跳未确认').replace('AB ', 'AB 会话', 1)
             item = await _bounded(asyncio.to_thread(_windows_node, host))
@@ -379,10 +379,12 @@ async def _observe(profile, runtime, node=None, host='', *, paired=False):
             return 'Windows 节点 / AB 会话', status, [signal, *samples]
         if node:
             now = int(time.time())
-            signal, observation = await asyncio.gather(
-                _bounded(asyncio.to_thread(_presence, node, now=now)),
-                _bounded(asyncio.to_thread(_windows_snapshot, host, node, now=now)))
-            details = [signal or 'AB 心跳未确认']
+            snapshot = _bounded(asyncio.to_thread(_windows_snapshot, host, node, now=now))
+            if cpu_only:
+                observation, details = await snapshot, []
+            else:
+                signal, observation = await asyncio.gather(_bounded(asyncio.to_thread(_presence, node, now=now)), snapshot)
+                details = [signal or 'AB 心跳未确认']
             if not observation:
                 return 'AB 节点记录', '系统状态未知', details
             status, samples = observation
@@ -411,7 +413,7 @@ async def recheck_windows(rows):
     row.update(status=status, capabilities=row['capabilities'][:1] + samples)
 
 
-async def snapshot(runtime, *, allow_presence=False):
+async def snapshot(runtime, *, allow_presence=False, profiles_only=None, cpu_only=False):
     path = os.getenv('XIAOSHU_NODE_REGISTRY')
     if not path:
         return [], '未配置'
@@ -426,7 +428,7 @@ async def snapshot(runtime, *, allow_presence=False):
             name += ' · ' + host
         binding = node if allow_presence else None
         paired = profile == 'windows' and allow_presence and _w3_configured()
-        source, status, details = await _observe(profile, runtime, binding, host, paired=paired)
+        source, status, details = await _observe(profile, runtime, binding, host, paired=paired, cpu_only=cpu_only)
         live = profile in ('local', 'automation') or bool(binding) or paired
         return dict(key='node:' + profile, kind='satellite' if profile == 'iphone6s' else 'node',
                     name=name, aliases=aliases, addresses=addresses, management_ip=management,
@@ -434,5 +436,6 @@ async def snapshot(runtime, *, allow_presence=False):
                     status=status, capabilities=details, access='L0 只读' if live else '仅登记',
                     count=1, checked_at=int(time.time()) if live else None)
 
-    entries = await asyncio.gather(*(row(k, *v) for k, v in profiles.items()))
+    entries = await asyncio.gather(*(row(k, *v) for k, v in profiles.items()
+                                     if profiles_only is None or k in profiles_only))
     return entries, f'{len(entries)} 份档案'

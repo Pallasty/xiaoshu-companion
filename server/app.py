@@ -68,7 +68,7 @@ from .onkyo_eiscp import OnkyoEiscpClient
 from .parent_workspace import query_node_tasks
 from .freehand_sessions import FreehandSessions
 from .task_broker import HeartbeatClient, TaskClient, member_call
-from . import task_focus
+from . import compute_center, task_focus
 from .broadcast_receipts import BroadcastReceipts
 from .parent_operations import build_operations
 from .router import CardPayload, CognitiveRouter, DispatchPlan, RouteDecision, TurnInput, resolve_dispatch_target
@@ -3873,29 +3873,42 @@ async def _handle_turn(
             session.state = "idle"
             await send({"type": "turn_done", "turn_id": turn_id})
             return
-        query = RUNTIME.ha_readonly.query(child_text) if not frames and not session.game_context else None
-        if query:
-            diag["intent"] = "ha_readonly"
+        plain = not frames and not session.game_context
+        compute = compute_center.requested(child_text) if plain else None
+        query = RUNTIME.ha_readonly.query(child_text) if plain and not compute else None
+        if compute or query:
+            diag["intent"] = "compute_center" if compute else "ha_readonly"
             grant = admin_token or session.admin_header
 
-            def may_read_ha():
+            include_tasks = False
+
+            def may_read_home():
                 member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
                 return bool(member and member.member_id == session.member_id and session.owns(turn)
                             and not identity_restricted and not identity_locked and not session.satellite_public_only
                             and _is_personal_terminal(session) and not _privacy_locked(member.member_id)
                             and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode)
+                            and (not include_tasks or _can_access_freehand(member))
                             and "home_status" in role_workflows.effective_tools(load_role_workflow(member.role)))
 
             denied = "未提供设备状态。请家长在个人终端解锁高级配置并核对家庭读取权限。"
-            reply = await RUNTIME.ha_readonly.answer(query) if may_read_ha() else denied
+            reply, card = denied, None
+            if may_read_home():
+                if compute:
+                    include_tasks = compute in ('overview', 'compare', 'windows') and _can_access_freehand(
+                        _resolve_admin_member(session.member_id))
+                    reply, card = await compute_center.answer(compute, RUNTIME, grant, session.member_id,
+                                                              allow_tasks=include_tasks)
+                else:
+                    reply = await RUNTIME.ha_readonly.answer(query)
             if not session.owns(turn):
                 return
-            if not may_read_ha():
-                reply = denied
+            if not may_read_home():
+                reply, card = denied, None
             await send({"type": "assistant_text", "text": reply, "route": "local", "phase": "direct",
-                        "decision": "ha_readonly", "emotion": "gentle", "card": None, "turn_id": turn_id})
-            if reply != denied and may_read_ha():
-                await _stream_tts_reply(ws, session, turn_id, reply, "gentle", relay_guard=may_read_ha)
+                        "decision": diag["intent"], "emotion": "gentle", "card": card, "turn_id": turn_id})
+            if reply != denied and may_read_home():
+                await _stream_tts_reply(ws, session, turn_id, reply, "gentle", relay_guard=may_read_home)
             if session.owns(turn):
                 session.state = "idle"
                 await send({"type": "turn_done", "turn_id": turn_id})
@@ -5177,7 +5190,7 @@ async def _handle_turn(
                         else f"identity:{identity or 'unknown'}")
                 if diag["intent"] == "conversation" and child_text:
                     diag["intent"] = local_status_query(child_text) or classify_tool_intent(child_text) or "conversation"
-                if session.privacy_locked or diag["intent"] == "freehand_sessions":
+                if session.privacy_locked or diag["intent"] in ("freehand_sessions", "compute_center"):
                     turn_diagnostics.record(RUNTIME.store, diag)
                 else:
                     turn_diagnostics.record(RUNTIME.store, diag, child_text, diag_reply)

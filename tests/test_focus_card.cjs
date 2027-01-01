@@ -57,13 +57,28 @@ async function main() {
       assert.doesNotMatch(await page.locator('body').textContent(), /自关注后有新记录|09:21/);
       await page.evaluate(() => reply(2, '上次查询后未见新记录。'));
       assert.equal(await button.count(),1);
-      await page.evaluate(() => { lock(); reply(3, '迟到的任务回复'); });
-      assert.doesNotMatch(await page.locator('body').textContent(), /迟到的任务回复|上次查询后未见新记录|09:21/);
+      await page.evaluate(() => {
+        window.machine = (scope, turn_id) => socket.onmessage({data:JSON.stringify({type:'assistant_text',
+          decision:'compute_center',route:'local',phase:'direct',turn_id,text:'主工作站 CPU 占用 18%',
+          card:{kind:'compute_status',scope,title:'家庭计算中心',points:['主工作站 CPU 占用 18%',
+            'Windows 工作站 CPU 占用 73%（7 秒前）','关注后有新记录，结果未确认','AB 可达 · 本地模型接口可达']}})});
+        machine('overview',3);
+      });
+      assert.ok(await page.locator('#visualCard').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await button.tap();
+      assert.equal(await page.evaluate(() => turns.at(-1).text), '家庭计算中心');
+      await page.evaluate(() => machine('windows',4));
+      await button.tap();
+      assert.equal(await page.evaluate(() => turns.at(-1).text), 'Windows 工作站在线吗？');
+      await page.evaluate(() => machine('action',5));
+      assert.equal(await button.count(),0);
+      await page.evaluate(() => { lock(); reply(6, '迟到的任务回复'); machine('overview',7); });
+      assert.doesNotMatch(await page.locator('body').textContent(), /迟到的任务回复|上次查询后未见新记录|09:21|CPU 占用 18%/);
       assert.equal(await button.count(),0);
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('PASS: focus card, tap once, no history clone, relock at 320/375/390/430/1280');
+    console.log('PASS: focus and compute cards, tap once, no history clone, relock at 320/375/390/430/1280');
   } finally { await browser.close(); }
 }
 main().catch(e => { console.error(e); process.exitCode=1; });

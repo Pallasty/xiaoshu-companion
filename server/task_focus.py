@@ -56,6 +56,8 @@ _PROGRESS = (r'怎么样了?|什么情况|有(?:新)?(?:进展|更新|消息|变
 
 
 def is_followup(text: str) -> bool:
+    if re.fullmatch(r'(?:小舒|小树)?那?我关注的任务呢', _compact(text)):
+        return True
     match = re.fullmatch(
         r'(?:小舒|小树)?(?:请)?(?:帮我)?(?P<check>看看|查一下|检查一下|再查一下)?'
         r'(?:(?:刚才|刚刚|之前|上次|方才)(?:的)?(?:那[个项])?|(?:我)?(?:关注|跨端关注)的)'

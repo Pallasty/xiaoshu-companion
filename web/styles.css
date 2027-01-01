@@ -3711,12 +3711,12 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
 }
 
 /* A single transient observation; keep the action thumb-sized on small phones. */
-.visual-card[data-kind="task_focus"] {
+.visual-card:is([data-kind="task_focus"], [data-kind="compute_status"]) {
   border-color: #5ab5a1;
   background: #f2fcf8;
 }
-.visual-card[data-kind="task_focus"] h2 { color: #135d52; }
-.visual-card[data-kind="task_focus"] ul {
+.visual-card:is([data-kind="task_focus"], [data-kind="compute_status"]) h2 { color: #135d52; }
+.visual-card:is([data-kind="task_focus"], [data-kind="compute_status"]) ul {
   list-style: none;
   padding: 0;
   color: #224c46;
@@ -3733,4 +3733,4 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
   font: inherit;
   font-weight: 600;
 }
-body[data-theme="aurora"] .visual-card[data-kind="task_focus"] ul { color: #e2e8f0; }
+body[data-theme="aurora"] .visual-card:is([data-kind="task_focus"], [data-kind="compute_status"]) ul { color: #e2e8f0; }

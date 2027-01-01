@@ -45,6 +45,7 @@ if os.getenv('XIAOSHU_TEST_W3')=='1':
     os.environ['XIAOSHU_WINDOWS_NODE']='/run/w3/windows-node.json'
     os.environ['XIAOSHU_WINDOWS_BINDING']='1'*32
 from server import app as api
+api.node_directory._cpu = lambda: 'CPU 18%'
 api.node_directory._resources = lambda: ['内存可用 4 GiB']
 api.node_directory._proxy_status = AsyncMock(return_value='隧道与代理可达，授权映射 0 项')
 from server.ab_bridge import AbStatus
@@ -234,6 +235,20 @@ async function main() {
     });
     await pad.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('上次查询后有新记录'));
     assert.equal(await pad.locator('.focus-refresh').count(),1);
+    const askComputer = text => pad.evaluate(value=>{
+      const input=document.querySelector('#textInput');
+      input.value=value; input.form.requestSubmit();
+    },text);
+    await askComputer('小舒，家里的电脑现在都在忙什么？');
+    const machines = pad.locator('#visualCard[data-kind="compute_status"]');
+    await machines.waitFor();
+    assert.match(await machines.textContent(), /关注后有新记录/);
+    assert.doesNotMatch(await machines.textContent(), /demo-win|demo-local|合成任务/);
+    await machines.getByRole('button', {name:'再查一次'}).tap();
+    await machines.waitFor();
+    await askComputer('那我关注的任务呢？');
+    await focusCard.waitFor();
+    console.log('Compute overview, scoped refresh and return to focused task passed');
     await pad.evaluate(()=>document.querySelector('#fhOpen').click());
     await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
     assert.equal(await pad.locator('#fhSession').inputValue(),sid);
