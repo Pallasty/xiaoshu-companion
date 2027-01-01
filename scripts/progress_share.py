@@ -2,9 +2,10 @@
 from dataclasses import dataclass
 import json
 import secrets
+import re
 
 from scripts.task_grants import Grant
-from server.freehand_sessions import FreehandSessions
+from server.freehand_sessions import FreehandSessions, _SID
 from scripts.progress_window import ProgressBroker, Window, identity
 
 
@@ -25,6 +26,8 @@ class ShareBroker(ProgressBroker):
         super().__init__(*args, **kwargs)
         self.offers = {}
         self.picked = {}
+        # Hints carry no grant. They exist only for a pre-bound desktop login.
+        self.handoffs = {}
 
     def _drop(self, member):
         row = self.offers.pop(member, None)
@@ -58,10 +61,28 @@ class ShareBroker(ProgressBroker):
             return {'state': 'pending', 'ticket': row.ticket, 'digits': row.digits}
         return {'state': 'offered'}
 
+    def _handoff(self, key, member):
+        a = self.authority
+        a.require_link()
+        if (not a.valid(key) or key in a.entries or not isinstance(member, str)
+                or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)):
+            raise ValueError('desktop unavailable')
+        hint = self.handoffs.get(key)
+        if not hint or hint['member'] != member:
+            raise ValueError('desktop not linked')
+        if hint.get('until', 0) <= a.clock():
+            hint = self.handoffs[key] = {'member':member}
+        return hint
+
     def _pick(self, data):
         if set(data) != {'op', 'member', 'reference', 'sid', 'project'}:
             raise ValueError('invalid selection')
         key = data['reference']
+        if key in self.handoffs:
+            hint = self._handoff(key, data['member'])
+            if 'sid' in hint:
+                raise ValueError('confirm pending handoff first')
+            self.handoffs.pop(key)
         result = super().control(dict(data, op='approve', ttl=45, rights=['sessions']))
         grant = self.authority.entries[key]
         try:
@@ -75,6 +96,26 @@ class ShareBroker(ProgressBroker):
     def control(self, data):
         a = self.authority
         with a.lock:
+            if isinstance(data, dict) and data.get('op') in ('listen_current', 'get_current', 'pick_current'):
+                a.require_link()
+                key, member, op = data.get('reference'), data.get('member'), data['op']
+                fields = {'op','member','reference'}
+                if op == 'listen_current':
+                    if (set(data) != fields or not a.valid(key) or not isinstance(member, str)
+                            or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member) or key in a.entries
+                            or key in self.handoffs or len(self.handoffs) >= 192):
+                        raise ValueError('invalid binding')
+                    self.handoffs[key] = {'member':member}
+                    return 'listening'
+                hint = self._handoff(key, member)
+                if op == 'get_current' and set(data) == fields:
+                    return json.dumps({k:hint[k] for k in ('sid','ticket') if k in hint})
+                if (op != 'pick_current' or set(data) != fields | {'sid','ticket','project'}
+                        or 'ticket' not in hint or data['ticket'] != hint['ticket'] or data['sid'] != hint['sid']):
+                    raise ValueError('current task changed')
+                self.handoffs.pop(key)
+                return self._pick(dict(op='desktop_pick', member=member, reference=key,
+                                       sid=hint['sid'], project=data['project']))
             if isinstance(data, dict) and data.get('op') == 'desktop_pick':
                 return self._pick(data)
             if isinstance(data, dict) and data.get('op') == 'watch':
@@ -117,11 +158,25 @@ class ShareBroker(ProgressBroker):
                 raise ValueError('stale confirmation')
             result = super().control(data)
             if result == 'revoked':
+                self.handoffs.pop(data['reference'], None)
                 for member in list(self.offers):
                     self._current(member)
             return result
 
     def dispatch(self, packet):
+        if isinstance(packet, dict) and packet.get('op') == 'suggest':
+            if (set(packet) != {'op','member','proof','sid'} or not isinstance(packet['sid'], str)
+                    or not _SID.fullmatch(packet['sid'])):
+                raise ValueError('one reference only')
+            a = self.authority
+            with a.lock:
+                key = a.identify(packet['proof'], self.generation)
+                hint = self._handoff(key, packet['member'])
+                if 'sid' in hint:
+                    raise ValueError('already pending')
+                hint.update(sid=packet['sid'], ticket=secrets.token_hex(32), until=a.clock()+30)
+                return 'queued'
+
         if (isinstance(packet, dict) and packet.get('op') == 'selected'
                 and set(packet) == {'op','proof','member'}):
             a = self.authority

@@ -9,7 +9,7 @@ from scripts.verify_router_boundary import line
 from scripts.verify_task_boundary import SID
 
 
-def exercise(control, browser, source, reference, *, elapsed=False):
+def exercise(control, browser, source, reference, *, elapsed=False, handoff=False):
     assert control({'op':'pulse'}) == 'alive'
     cmd = ['/usr/bin/bwrap','--die-with-parent','--new-session','--unshare-all','--clearenv',
            '--ro-bind','/usr','/usr','--ro-bind','/etc/fonts','/etc/fonts',
@@ -23,6 +23,8 @@ def exercise(control, browser, source, reference, *, elapsed=False):
                            GDK_BACKEND='wayland').items():
         cmd.extend(['--setenv', key, value])
     cmd.extend(['--','/usr/bin/cage','--','/usr/bin/python3','-Bs','/app/probe.py'])
+    if handoff:
+        cmd.append('--handoff')
     if elapsed:
         cmd.append('--elapsed')
     with sp.Popen(cmd, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as desktop:
@@ -34,7 +36,10 @@ def exercise(control, browser, source, reference, *, elapsed=False):
                 stage = request.get('test')
                 if stage:
                     steps.append(stage)
-                if stage == 'selected':
+                if stage == 'listening':
+                    browser.stdin.write('listening\n'); browser.stdin.flush()
+                    response = 'ok'
+                elif stage == 'selected':
                     browser.stdin.write('desktop\n'); browser.stdin.flush()
                     response = 'ok'
                 elif stage == 'verify':
@@ -64,7 +69,9 @@ def exercise(control, browser, source, reference, *, elapsed=False):
                     response = control(request)
                 desktop.stdin.write(response+'\n'); desktop.stdin.flush()
             middle = ['later','stopped'] if elapsed else []
-            assert desktop.wait(timeout=6) == 0 and steps == ['selected','verify','confirmed',*middle,'done']
+            assert desktop.wait(timeout=6) == 0 and steps == (['listening'] if handoff else []) + ['selected','verify','confirmed',*middle,'done']
+            if handoff:
+                print('PASS explicit current session handoff, native exact match and local approval')
             if elapsed:
                 print('PASS 130s native control, later change, desktop GTK stop and phone check')
             print('PASS mapped GTK chooser and confirmation, matched phone, explicit click, observed end')

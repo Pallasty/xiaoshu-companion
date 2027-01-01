@@ -19,8 +19,9 @@ def exchange(data):
 
 
 reference = input()
+handoff = '--handoff' in sys.argv
 a = Assistant(pipe_control(0, 1), 'dad', reference, (Choice('另一项工作','/demo','20261227-130000-bbbbbb'),
-                                         Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')))
+                                         Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')), current=handoff)
 w = DesktopWindow(a)
 steps = []
 elapsed = '--elapsed' in sys.argv
@@ -29,9 +30,19 @@ elapsed = '--elapsed' in sys.argv
 def drive():
     if not w.window.get_mapped():
         return True
-    if not steps:
+    if handoff and not hasattr(w, 'listening'):
         assert not w.begin.get_sensitive() and w.pick.get_active() == -1
-        w.pick.set_active(1)
+        assert exchange({'test':'listening'}) == 'ok'
+        w.listening = True
+    if not steps:
+        if handoff:
+            if not a.proposal:
+                return True
+            assert w.pick.get_active() == 1 and not w.pick.get_sensitive()
+            assert w.begin.get_sensitive() and a.selected is None
+        else:
+            assert not w.begin.get_sensitive() and w.pick.get_active() == -1
+            w.pick.set_active(1)
         w.begin.clicked()
         assert a.state == 'ready'
         steps.append('selected')

@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source, *, native=False, elapsed=False):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -38,6 +38,10 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
     try:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
         mode = 'timed' if elapsed else 'native' if native else 'web'
+        if handoff:
+            mode = 'handoff-timed' if elapsed else 'handoff'
+            if os.environ.get('XS_TEST_STATIC_WEB'):
+                env['XS_TEST_STATIC_WEB'] = os.environ['XS_TEST_STATIC_WEB']
         with sp.Popen(['/usr/bin/node', ROOT/'tests/test_progress_share.cjs', url, mode], env=env,
                       text=True, stdin=sp.PIPE, stdout=sp.PIPE) as browser:
             try:
@@ -45,7 +49,7 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
                 assert len(ref) == 64 and ref.isalnum()
                 if native:
                     from scripts.companion_native_probe import exercise
-                    exercise(control, browser, source, ref, elapsed=elapsed)
+                    exercise(control, browser, source, ref, elapsed=elapsed, handoff=handoff)
                 else:
                     assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
                                         reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
@@ -68,4 +72,6 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         except sp.TimeoutExpired:
             app.kill()
             app.wait()
+    if handoff and 'XS_TEST_STATIC_WEB' in env:
+        print('PASS installed static Freehand JS + synthetic data + GTK + two Chrome contexts')
     print('PASS desktop offer, phone without native dialog, independent matched confirmation, progress and stop')

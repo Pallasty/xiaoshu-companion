@@ -3,9 +3,31 @@ from fastapi import Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .task_broker import call, member_call
+from .freehand_sessions import _SID
 
 
 def register_share(router, runtime, authorize):
+    @router.post('/freehand/current')
+    async def suggest_current(request: Request, data: dict = Body(...)):
+        grant = authorize(request, node=True)
+        member = runtime.verify_advanced_token(grant)
+        client = runtime.freehand_sessions
+        sid = data.get('sid')
+        if set(data) != {'sid'} or not isinstance(sid, str) or not _SID.fullmatch(sid):
+            raise HTTPException(400, 'single_reference_required')
+        original = client.focus.get(member)
+        if not member or (original and original.sid != sid):
+            raise HTTPException(409, 'selection_changed')
+        try:
+            queued = await member_call(runtime, grant, call, client.path, 'suggest', sid=sid)
+        except (ValueError, OSError):
+            raise HTTPException(409, 'handoff_unavailable') from None
+        authorize(request, node=True)
+        if (runtime.verify_advanced_token(grant) != member or runtime.freehand_sessions is not client
+                or client.focus.get(member) is not original or queued != 'queued'):
+            raise HTTPException(409, 'selection_changed')
+        return JSONResponse({'queued': True}, headers={'Cache-Control':'no-store'})
+
     @router.post('/freehand/share')
     async def share(request: Request, data: dict = Body(...)):
         grant = authorize(request, node=True)

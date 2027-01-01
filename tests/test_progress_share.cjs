@@ -3,7 +3,9 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-const base = process.argv[2], native = ['native','timed'].includes(process.argv[3]);
+const current = require('./current_work_fixture.cjs');
+const handoff = process.argv[3].startsWith('handoff');
+const base = process.argv[2], native = handoff || ['native','timed'].includes(process.argv[3]);
 let historyOrList = 0;
 async function run() {
   const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
@@ -13,6 +15,14 @@ async function run() {
       const page = await browser.newPage({viewport:{width:phone?375:1280,height:740}, hasTouch:true, serviceWorkers:'block'});
       page.on('pageerror', err => errors.push(err.message));
       page.setDefaultTimeout(5500);
+      if (handoff && !phone) await page.addInitScript(origin => {
+        const observer = new MutationObserver(() => {
+          if (!document.documentElement) return;
+          document.documentElement.dataset.freehandOrigin = origin;
+          observer.disconnect();
+        });
+        observer.observe(document, {childList:true});
+      }, current.origin);
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
         if (u.pathname.startsWith('/api/parent/freehand/sessions')) historyOrList++;
@@ -48,6 +58,13 @@ async function run() {
       {headers:{'X-Advanced-Token':t}})).json()).reference, token);
     assert.match(reference,/^[0-9a-f]{64}$/);
     console.log(reference);
+    if (handoff) {
+      assert.equal((await input.next()).value,'listening');
+      if (process.env.XS_TEST_STATIC_WEB) {
+        const exercise = require('./test_freehand_source.cjs');
+        await exercise(desk.context(),process.env.XS_TEST_STATIC_WEB,base,desk);
+      } else await current.exercise(desk, base, process.argv[3] === 'handoff-timed');
+    }
     assert.equal((await input.next()).value,'desktop');
     const tap = (page,id) => page.locator('#'+id).tap();
     if (native) {
@@ -79,7 +96,7 @@ async function run() {
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已分享'));
     await ask('有新记录');
     await phone.locator('#visualCard[data-kind=task_focus]').waitFor({state:'attached'});
-    if (process.argv[3] === 'timed') {
+    if (process.argv[3].endsWith('timed')) {
       console.log('waiting');
       assert.equal((await input.next()).value,'changed');
       await ask('上次查询后有新记录');
