@@ -5,27 +5,34 @@ const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const current = require('./current_work_fixture.cjs');
 const codex = process.argv[3] === 'codex';
-const paired = codex || process.argv[3].startsWith('paired');
-const handoff = (!codex && paired) || process.argv[3].startsWith('handoff');
-const base = process.argv[2], native = codex || handoff || ['native','timed'].includes(process.argv[3]);
+const work = process.argv[3] === 'work';
+const direct = codex || work;
+const paired = direct || process.argv[3].startsWith('paired');
+const handoff = (!direct && paired) || process.argv[3].startsWith('handoff');
+const base = process.argv[2], native = direct || handoff || ['native','timed'].includes(process.argv[3]);
 let historyOrList = 0;
 async function run() {
-  const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
+  const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true,
+    args:work ? ['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] : []});
   const errors = [];
   try {
     async function terminal(phone) {
       const page = await browser.newPage({viewport:{width:phone?375:1280,height:740}, hasTouch:true, serviceWorkers:'block'});
       page.on('pageerror', err => errors.push(err.message));
       page.setDefaultTimeout(5500);
-      if ((handoff || codex) && !phone) await page.addInitScript(({origin,paired,codex}) => {
+      if ((handoff || direct) && !phone) await page.addInitScript(({origin,paired,codex,work}) => {
         const observer = new MutationObserver(() => {
           if (!document.documentElement) return;
-          if (!codex) document.documentElement.dataset.freehandOrigin = origin;
-          if (paired) document.documentElement.dataset.desktopPair = codex ? 'codex' : '1';
+          if (!codex && !work) document.documentElement.dataset.freehandOrigin = origin;
+          if (paired) document.documentElement.dataset.desktopPair = codex ? 'codex' : work ? 'work' : '1';
           observer.disconnect();
         });
         observer.observe(document, {childList:true});
-      }, {origin:current.origin, paired, codex});
+      }, {origin:current.origin, paired, codex, work});
+      if (work) await page.routeWebSocket('**/*', socket => {
+        if (socket.url() === base.replace('http:', 'ws:') + '/ws/companion') socket.connectToServer();
+        else { errors.push('unexpected socket'); socket.close(); }
+      });
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
         if (u.pathname.startsWith('/api/parent/freehand/sessions') || (paired && u.pathname.endsWith('/binding'))) historyOrList++;
@@ -58,7 +65,7 @@ async function run() {
     const {page:phone,token:phoneToken} = await terminal(true);
     assert.ok(token !== phoneToken);
     if (paired) {
-      if (codex) assert.equal(await desk.locator('#openCurrentWork').count(),0);
+      if (direct) assert.equal(await desk.locator('#openCurrentWork').count(),0);
       console.log('PAIR');
       assert.equal((await input.next()).value,'link');
       await desk.locator('#pairDesktop').tap();
@@ -104,11 +111,32 @@ async function run() {
       await phone.waitForFunction(s=>document.querySelector('#botBubble').textContent.includes(s),expected);
     };
     await ask('不可用');
+    if (work) assert.ok(await phone.locator('#sharePhoneask').isHidden());
     console.log(digits[1]+digits[2]);
     assert.equal((await input.next()).value,'approved');
     await tap(phone,'sharePhonecheck');
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已分享'));
-    if (codex) {
+    let projection;
+    if (work) {
+      await tap(phone,'sharePhoneask');
+      await phone.locator('#parentDrawer').waitFor({state:'hidden'});
+      await phone.locator('#visualCard[data-kind=task_focus]').waitFor({state:'visible'});
+      const card = await phone.locator('#visualCard').textContent();
+      assert.match(card, /小舒研发 · 工作进度/);
+      assert.doesNotMatch(card, /work-|HIDDEN|abcdef|\/demo/);
+      const state = card.match(/会话运行中|会话空闲|运行状态未确认/)[0];
+      const stamp = card.match(/\d{2}月\d{2}日 \d{2}:\d{2}/)[0];
+      projection = state + '|' + stamp;
+      await ask('小舒研发：','小舒，我们正在开发的小舒项目怎么样了？');
+      await ask('上次查询后未见新记录','刚才那个任务有新进展吗？');
+      await ask('最近记录是','最近是什么时候更新的？');
+      await ask('上次查询后未见新记录','现在还在运行吗？');
+      assert.ok((await phone.locator('#botBubble').textContent()).includes(state === '会话空闲' ? '空闲' : state));
+      await ask('无法确认是否卡住或需要你操作','需要我做什么吗？');
+      await ask('没有可核对的测试结果','测试通过了吗？');
+      await ask('上次查询后未见新记录','那现在呢？');
+      await tap(phone,'parentToggle');
+    } else if (codex) {
       await ask('另一种工具','我关注的 Freehand 任务怎么样了？');
       await ask('正在等你确认','Codex 那项工作怎么样了？');
       await ask('正在等你回复','需要我回复吗？');
@@ -137,6 +165,11 @@ async function run() {
     await desk.waitForFunction(p=>document.getElementById(p+'Note').textContent.includes('没有可用'), prefix);
     if (native) assert.equal(historyOrList, 0);
     assert.deepEqual(errors, []);
+    if (work) {
+      assert.ok(await phone.locator('#sharePhoneask').isHidden());
+      console.log(projection);
+      assert.equal((await input.next()).value,'checked');
+    }
     console.log('complete');
   } finally { await browser.close(); process.stdin.destroy(); }
 }

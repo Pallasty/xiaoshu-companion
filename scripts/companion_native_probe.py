@@ -30,7 +30,7 @@ def exercise(control, browser, source, reference, *, elapsed=False, handoff=Fals
     with sp.Popen(cmd, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as desktop:
         try:
             if alias:
-                assert paired and not handoff and not elapsed and alias.startswith('codex-')
+                assert paired and not handoff and not elapsed and alias.startswith(('codex-', 'work-'))
                 reference = alias
             desktop.stdin.write(reference+'\n'); desktop.stdin.flush()
             steps = []

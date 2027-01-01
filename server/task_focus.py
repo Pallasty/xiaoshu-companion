@@ -14,6 +14,7 @@ class Checkpoint:
     updated: int
     expires: float
     sample: task_results.Sample | None = field(default=None, repr=False)
+    topic: str | None = None
 
 
 class TaskFocus:
@@ -24,7 +25,9 @@ class TaskFocus:
         self._entries: dict[str, Checkpoint] = {}
 
     def set(self, member: str, info: dict, *, sample: task_results.Sample | None = None) -> None:
-        self._entries[member] = Checkpoint(info['id'], info['updated'], self.now() + self.ttl, sample)
+        # Only a local selection can tag work, never a project path, title or query.
+        topic = 'xiaoshu' if info.get('topic') == 'xiaoshu' and re.fullmatch(r'work-[0-9a-f]{32}', info['id']) else None
+        self._entries[member] = Checkpoint(info['id'], info['updated'], self.now() + self.ttl, sample, topic)
 
     def get(self, member: str) -> Checkpoint | None:
         current = self._entries.get(member)
@@ -62,18 +65,28 @@ _RESULT = {
 }
 _RESULT_QUERY = '|'.join(_RESULT.values())
 _PROGRESS = (r'怎么样了?|什么情况|有(?:新)?(?:进展|更新|消息|变化|结果)吗|做到哪(?:一步|儿)?了|'
-             r'需要我(?:回复|确认|做什么)吗|在等我(?:回复|确认)?吗|卡住了吗|'
+             r'需要我(?:回复|确认)吗|需要我做什么吗?|最近(?:一次)?(?:是)?什么时候更新的?|在等我(?:回复|确认)?吗|卡住了吗|'
              rf'到哪一步了|{_RESULT_QUERY}|还有?在(?:运行|跑|做)吗|'
              r'(?:进展|进度|状态)(?:如何)?')
 
 
+def asks_xiaoshu(text: str) -> bool:
+    return bool(re.fullmatch(
+        rf'(?:小舒|小树)?(?:请)?(?:帮我)?(?:看看|查一下)?(?:我们(?:正在|在)?(?:开发|研发)的)?'
+        rf'小舒(?:研发|开发)?(?:项目|任务|工作)(?:现在|最近|的)?(?:{_PROGRESS})(?:呢|啊|呀)?', _compact(text)))
+
+
 def source_matches(text: str, ref: Checkpoint) -> bool:
+    if asks_xiaoshu(text):
+        return ref.topic == 'xiaoshu'
     if re.search('codex', text, re.I):
         return ref.sid.startswith('codex-')
     return not (ref.sid.startswith('codex-') and re.search('freehand|弗里汉德', text, re.I))
 
 
 def is_followup(text: str) -> bool:
+    if asks_xiaoshu(text):
+        return True
     if re.fullmatch(rf'(?:小舒)?(?:我关注的)?Codex(?:那[个项])?(?:工作|任务|会话|线程)?(?:现在)?(?:{_PROGRESS})[呢啊呀]?',
                     _compact(text), re.I):
         return True
@@ -131,12 +144,19 @@ def answer(question: str, checkpoint: Checkpoint, info: dict, last: LastAnswer |
         text = f'还不能确认是否做完了。{change}。'
     elif codex:
         text = f'{state}。{change}。'
+    elif '什么时候更新' in compact:
+        text = f'最近记录是 {updated}。{state}。'
     elif re.search('需要我|在等我|卡住', compact):
         text = f'{state}。仅凭活动状态，无法确认是否卡住或需要你操作。'
     elif info['activity'] == 'idle':
         text = f'{change}。会话现在空闲，但不一定已经做完了。'
     else:
         text = f'{change}。{state}。'
-    card = {'kind': 'task_focus', 'title': 'Codex · 我关注的任务' if codex else '我关注的任务',
+    title = 'Codex · 我关注的任务' if codex else '我关注的任务'
+    if checkpoint.topic == 'xiaoshu':
+        title = '小舒研发 · 工作进度'
+        if asks_xiaoshu(question):
+            text = '小舒研发：' + text
+    card = {'kind': 'task_focus', 'title': title,
             'points': [state, ('线程更新' if codex else '最近记录') + f' · {updated}', '最终结果 · 尚未确认']}
     return text, card

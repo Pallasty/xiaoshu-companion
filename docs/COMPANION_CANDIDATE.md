@@ -153,3 +153,15 @@ python -IB scripts/verify_companion_candidate.py --keep-candidate
 在 B48 的隔离条件下，项目虚拟环境运行 `python -IB scripts/companion_integrated.py --codex`，合成 App Server 响应通过实际代理、GTK 及两个浏览器上下文验证：匹配两端数字，明确选择，批准前不可查，工具不符不串读，批准后连续追问，结束后不可查。`--paired` 复测 Freehand；无参数复测保护树 → 升级树 → 保护树。`tests/test_codex_progress.py` 覆盖活动标志、请求错配、超时、撤权和结果边界。以上均不以真实会话为夹具。
 
 实际单任务试用仅在本机对本人明确指定的一项 Freehand 工作做锁状态与记录修改时间比较；不打开日志正文、不列出其他任务。观察到运行中与记录更新，不是跨设备投递、代码完成、正式切换或 iPhone 本人验收。授权不延伸至其他任务、Codex 真实来源或后台采集。
+
+## B50 · 单项 Freehand 工作进度
+
+**目标**：[从手机回到对话，直接问进展](TASK_CONTINUITY.md)。复用原小舒页面和聊天连接，不另开家庭网络服务，不替换原正式入口。升级树新增明确标注的小舒研发任务问法；同一分享按钮也适用于原有已确认的手机分享。没有原生 dialog 接口时可直接使用家长任务页，不需进入历史弹窗。
+
+**集成方约定**：控制端须先独立确认成员、工作范围与这一项来源，不从目录或进程推断。`scripts.freehand_progress.SelectedSignal` 只用于已经获准的单个源目录；按需查锁和记录文件元数据，不打开记录、标题、会话配置或凭据。缺少文件、链接或已观察的身份变化则本次读取失败。仅允许 `activity` 和 `updated` 两字段通过，不将来源目录挂给网页。`SignalBroker(root, member=…, project=…, read=…, topic=…)` 由集成方提供固定只读函数，来源和授权在代理代次内不得更换；仅独立明确指定本项为小舒研发时才传 `topic='xiaoshu'`，否则省略。项目是核准范围，不是由锁文件证明的归属。不可把原会话编号、路径或正文放进本机显示标签。
+
+暂存根只有空 `view`，可信本机端使用 `Choice(标签, 项目, broker.alias)` 和 `reference=None, current=False`，网页根元素显式设 `data-desktop-pair="work"`。经独立控制管道和 `scripts.task_broker.listen(..., progress_window=True)` 走 B48 的登录配对、明确选择和手机核准。本机随机引用不适用于原 Freehand 普通接口。未连接常驻授权供给、未部署采集服务或真实手机路由。
+
+**复现**：沿用 B48 环境。项目虚拟环境运行 `python -IB scripts/companion_integrated.py --work`，默认只使用合成固定快照，没有自动发现真实路径的参数。独立 GTK、实际代理、隔离网页、桌面及移除原生 dialog 的手机 Chrome 上下文验证关联、核准前不可读、触摸提问、状态和家庭时区分钟值、项目名及短问、撤回和卡片清除。另以 `--paired`、`--codex` 和无参数复核各原路径与整树回退；`tests/test_freehand_progress.py` 用合成锁和记录时间验证变化、错项、撤回和文件替换。
+
+**本轮证据**：另有一次本人明确许可的单项快照联测。只在本机取一次锁状态及时间，隔离浏览器的显示与输入匹配；其余环境、身份、确认点击均为测试用，连续追问使用同一份冻结数据。不是实时监控、实际家长授权系统、语音识别、iPhone 实机或上线验收。该次授权已用完，不可自动复用。正式准入和恢复条件未变。

@@ -110,7 +110,7 @@ def build_pair():
     end = b'                elif continuing and (not previous_focus or ref is not previous_focus.focus):'
     # Use the same no-selection and wrong-tool replies as the development app.
     upgrade[app] = c.once(upgrade[app], c.section(upgrade[app], start, end),
-                          c.section((c.ROOT/app).read_bytes(), start, end))
+                          c.section((c.ROOT/app).read_bytes(), b'                if task_focus.asks_xiaoshu(', end))
     upgrade['server/progress_share.py'] = (c.ROOT/'server/progress_share.py').read_bytes()
     ops = 'server/parent_operations.py'
     upgrade[ops] = c.once(upgrade[ops], b'    return router', b'''    from .progress_share import register_share
@@ -122,9 +122,14 @@ def build_pair():
         '已关注 30 分钟。点“分享进度到手机”，确认后手机最多查看 5 分钟。'.encode())
     js = 'web/app.js'
     hook = b'  let advancedUnlockToken = "";'
-    upgrade[js] = c.once(upgrade[js], hook, hook + b'''
-  const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply, detectSatelliteKind);
-  const resetHandoff = setupCurrentHandoff(() => advancedUnlockToken, detectSatelliteKind);''')
+    upgrade[js] = c.once(upgrade[js], hook, hook + '''
+  const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply, detectSatelliteKind, () => {
+    if (!advancedUnlockToken || ws?.readyState !== WebSocket.OPEN || recording || startingRecording) return false;
+    parentDrawer.classList.add('hidden');
+    triggerQuestionTurn('我关注的任务怎么样了？');
+    return true;
+  });
+  const resetHandoff = setupCurrentHandoff(() => advancedUnlockToken, detectSatelliteKind);'''.encode())
     upgrade[js] = c.once(upgrade[js], b'    advancedUnlockToken = "";', b'    resetShare(); resetHandoff();\n    advancedUnlockToken = "";')
     upgrade[js] += b'\n' + (c.ROOT/'web/progress-share.js').read_bytes()
     upgrade[js] += b'\n' + (c.ROOT/'web/current-handoff.js').read_bytes()
@@ -139,7 +144,7 @@ def exchange(proc, data, expected):
     assert line(proc) == expected
 
 
-def invoke(tree, state, root, phase, *, elapsed=False):
+def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
     from scripts.verify_router_boundary import line
     from scripts.verify_task_boundary import SID, seed
     from server import presence_view, router_receipt
@@ -155,12 +160,22 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     presence_view.publish(presence, source/'tasks.db', registry)
     router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
     cmd = c.sandbox(tree, root/'empty', 'broker')
-    if phase == 'codex':
-        staging = root/'codex'
+    if phase in ('codex', 'work'):
+        staging = root/phase
         (staging/'view').mkdir(parents=True)
         staging.chmod(0o700)
         cmd[-2:-2] = ['--ro-bind', staging, '/source', '--bind', source/'view', '/source/view']
-        cmd.extend(['-c', (c.ROOT/'tests/codex_progress_probe.py.in').read_text()])
+        probe = 'codex_progress_probe.py.in'
+        if phase == 'work':
+            from scripts.freehand_progress import checked
+            if snapshot is None:
+                snapshot = {'activity': 'running', 'updated': 1780000000}
+            signal = root/'signal.json'
+            signal.touch(mode=0o600)
+            signal.write_text(json.dumps(checked(snapshot)))
+            cmd[-2:-2] = ['--ro-bind', signal, '/run/signal.json']
+            probe = 'freehand_signal_probe.py.in'
+        cmd.extend(['-c', (c.ROOT/'tests'/probe).read_text()])
     elif phase == 'paired':
         # Only the explicitly selected synthetic session, not its siblings, home or DB.
         staging = root/'single'
@@ -174,9 +189,11 @@ def invoke(tree, state, root, phase, *, elapsed=False):
         cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
                       '--setenv','PYTHONUNBUFFERED','1']
         mode = '--progress-share' if phase in ('share', 'desktop', 'handoff', 'upgrade') else '--progress-window'
-    if phase != 'codex':
+    if phase not in ('codex', 'work'):
         cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
+    if phase == 'work':
+        reader[-2:-2] = ['--setenv', 'TZ', 'America/Los_Angeles']
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
                          (receipt,'/run/receipt'),(registry,'/run/registry.json')):
         reader[-2:-2] = ['--ro-bind',folder,view]
@@ -193,12 +210,12 @@ def invoke(tree, state, root, phase, *, elapsed=False):
                          '-p','UnsetEnvironment=SSH_AUTH_SOCK','--',*args], text=True,stdin=sp.PIPE,stdout=sp.PIPE)
     with start(cmd) as broker:
         try:
-            alias = line(broker) if phase == 'codex' else None
+            alias = line(broker) if phase in ('codex', 'work') else None
             assert line(broker) == 'ready'
-            if phase in ('share','desktop','handoff','paired','codex'):
+            if phase in ('share','desktop','handoff','paired','codex','work'):
                 from scripts.companion_share_browser import mobile
                 mobile(reader, broker, root, source, native=phase != 'share', elapsed=elapsed,
-                       handoff=phase in ('handoff', 'paired'), paired=phase in ('paired', 'codex'), alias=alias)
+                       handoff=phase in ('handoff', 'paired'), paired=phase in ('paired', 'codex', 'work'), alias=alias, snapshot=snapshot)
             else:
                 with start(reader) as web:
                     try:
@@ -252,7 +269,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    if phase in ('share','desktop','handoff','paired','codex'):
+    if phase in ('share','desktop','handoff','paired','codex','work'):
         return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
@@ -260,13 +277,13 @@ def invoke(tree, state, root, phase, *, elapsed=False):
 
 
 def main():
-    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed'], ['--codex']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed'], ['--codex'], ['--work']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
     support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
                for name in ('task_broker.py', 'progress_window.py', 'progress_share.py', 'paired_progress.py',
-                            'task_grants.py', 'codex_progress.py')}
+                            'task_grants.py', 'codex_progress.py', 'freehand_progress.py')}
     support['scripts/task_receipts.py'] = c.blob(BRIDGE, 'scripts/task_receipts.py')
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
     pair['desktop'] = c.digests({'scripts/desktop_companion.py': (c.ROOT/'scripts/desktop_companion.py').read_bytes()})
@@ -295,8 +312,10 @@ def main():
             phases = ('paired',)
         if '--codex' in sys.argv:
             phases = ('codex',)
+        if '--work' in sys.argv:
+            phases = ('work',)
         for phase in phases:
-            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired', 'codex') else 'guard']
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired', 'codex', 'work') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected

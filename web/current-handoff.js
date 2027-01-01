@@ -3,8 +3,9 @@
 function setupCurrentHandoff(getToken, deviceKind) {
   const origin = document.documentElement.dataset.freehandOrigin;
   const codex = document.documentElement.dataset.desktopPair === 'codex';
-  if (!origin && !codex) return () => {};
-  if (!codex) {
+  const direct = codex || document.documentElement.dataset.desktopPair === 'work';
+  if (!origin && !direct) return () => {};
+  if (!direct) {
     let url;
     try { url = new URL(origin); } catch (_) { return () => {}; }
     if (url.origin !== origin || origin === location.origin || (url.protocol !== 'https:' &&
@@ -19,7 +20,7 @@ function setupCurrentHandoff(getToken, deviceKind) {
   const reset = () => {
     ++generation; active = null; status.textContent = ''; clearTimeout(expiry);
   };
-  if (codex || document.documentElement.dataset.desktopPair === '1') {
+  if (direct || document.documentElement.dataset.desktopPair === '1') {
     const link = document.createElement('button');
     link.id = 'pairDesktop'; link.type = 'button'; link.className = 'mini-btn';
     link.textContent = '关联本机助手';
@@ -37,14 +38,14 @@ function setupCurrentHandoff(getToken, deviceKind) {
         const {digits} = await res.json();
         if (!/^[0-9]{6}$/.test(digits)) throw Error();
         if (n !== generation || token !== getToken()) return;
-        status.textContent = `电脑关联码 ${digits.slice(0,3)} ${digits.slice(3)} · 只在本机窗口核对，确认后${codex ? '在助手中选择 Codex 任务' : '打开工作页'}。`;
+        status.textContent = `电脑关联码 ${digits.slice(0,3)} ${digits.slice(3)} · 只在本机窗口核对，确认后${direct ? '在助手中选定工作' : '打开工作页'}。`;
         expiry = setTimeout(reset, 30000);
       } catch (_) {
         if (n === generation && token === getToken()) status.textContent = '关联未确认，请检查本机助手。';
       } finally { link.disabled = false; }
     };
   }
-  if (codex) {
+  if (direct) {
     Promise.resolve().then(() => { if (deviceKind() === 'desktop') container.append(status); });
     return reset;
   }

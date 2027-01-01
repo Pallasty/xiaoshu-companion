@@ -1,0 +1,15 @@
+# Isolated test broker: one frozen signal, no session mount, ID or project input.
+import json
+import os
+from pathlib import Path
+from scripts.freehand_progress import SignalBroker, checked
+from scripts.task_broker import listen
+
+root = Path('/source')
+snapshot = Path('/run/signal.json')
+assert not Path('/home').exists() and os.statvfs(root).f_flag & os.ST_RDONLY
+assert os.statvfs(snapshot).f_flag & os.ST_RDONLY
+sample = checked(json.loads(snapshot.read_text()))
+broker = SignalBroker(root, member='dad', project='/demo', topic='xiaoshu', read=lambda: sample)
+print(broker.alias, flush=True)
+listen(broker, root, progress_window=True)

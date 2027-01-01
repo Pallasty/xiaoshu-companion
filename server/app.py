@@ -3935,7 +3935,9 @@ async def _handle_turn(
                 fh = RUNTIME.freehand_sessions
                 mid = session.member_id
                 ref = fh.focus.get(mid)
-                if not ref:
+                if task_focus.asks_xiaoshu(child_text) and (not ref or not task_focus.source_matches(child_text, ref)):
+                    reply_text = '请先在电脑上明确选择小舒研发这项工作并分享进度。没有查询其他任务。'
+                elif not ref:
                     reply_text = ('还没有关注 Codex 任务，请先在电脑端确认要分享的工作。'
                                   if re.search('codex', child_text, re.I) else
                                   '还没有关注任务。在电脑的 Freehand 窗口选中任务，点“跨端关注”就可以了。')

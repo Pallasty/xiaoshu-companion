@@ -1,5 +1,5 @@
 // Installed only in the B45 candidate. No storage, task polling or web approval.
-function setupProgressShare(getToken, clearStatusReply, deviceKind) {
+function setupProgressShare(getToken, clearStatusReply, deviceKind, askProgress) {
   const el = id => document.getElementById(id);
   const focus = el('fhFocus');
   const sides = [];
@@ -27,19 +27,25 @@ function setupProgressShare(getToken, clearStatusReply, deviceKind) {
     const start = desktop ? button('offer', '分享进度到手机') : button('join', '接收电脑进度');
     const selected = desktop ? null : button('start', '分享本机所选进度');
     const check = button('check', '查看分享状态');
+    const ask = desktop ? null : button('ask', '问问进度');
+    if (ask) ask.onclick = event => {
+      if (!event.isTrusted || ask.hidden || !getToken() || document.hidden) return;
+      if (!askProgress()) note.textContent = '请等连接恢复或录音结束，再点“问问进度”。';
+    };
     const stop = button('stop', '结束分享');
     const note = make('div', box, id + 'Note');
     note.setAttribute('role', 'status');
-    sides.push({start, selected, check, stop, note});
+    sides.push({start, selected, check, stop, note, ask});
   }
   panel(true); panel(false);
   function desktopReady() {
     el('shareDeskoffer').hidden = sharing || focus.disabled || focus.getAttribute('aria-pressed') !== 'true';
   }
   new MutationObserver(desktopReady).observe(focus, {attributes: true, attributeFilter: ['disabled', 'aria-pressed']});
-  function render(text, active, busy = false) {
+  function render(text, active, busy = false, ready = false) {
     sharing = active;
-    for (const {start, selected, check, stop, note} of sides) {
+    for (const {start, selected, check, stop, note, ask} of sides) {
+      if (ask) ask.hidden = !ready || localDesktop;
       if (selected) {
         selected.hidden = active || !localDesktop;
         selected.disabled = busy;
@@ -86,7 +92,7 @@ function setupProgressShare(getToken, clearStatusReply, deviceKind) {
       if (!Object.hasOwnProperty.call(replies, data.state)) throw Error();
       const active = ['offered','pending','active'].includes(data.state);
       if (!active) clearStatusReply();
-      render(replies[data.state], active);
+      render(replies[data.state], active, false, data.state === 'active' && data.seconds > 0);
       if (active) timer = setTimeout(() => {
         if (n !== sequence) return;
         clearStatusReply();

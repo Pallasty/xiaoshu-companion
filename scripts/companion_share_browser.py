@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False, alias=None):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False, alias=None, snapshot=None):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -38,7 +38,10 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
     try:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
         mode = 'timed' if elapsed else 'native' if native else 'web'
-        if alias:
+        if snapshot:
+            assert alias.startswith('work-')
+            mode = 'work'
+        elif alias:
             mode = 'codex'
         elif handoff:
             mode = 'handoff-timed' if elapsed else 'handoff'
@@ -64,6 +67,14 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
                     stamp = int(journal.stat().st_mtime) + 1
                     os.utime(journal, (stamp, stamp))
                     browser.stdin.write('approved\n'); browser.stdin.flush()
+                if snapshot:
+                    # Compare the test household's local time, never a real device identifier.
+                    from datetime import datetime
+                    from zoneinfo import ZoneInfo
+                    state = {'running':'会话运行中','idle':'会话空闲','unknown':'运行状态未确认'}[snapshot['activity']]
+                    stamp = datetime.fromtimestamp(snapshot['updated'], ZoneInfo('America/Los_Angeles')).strftime('%m月%d日 %H:%M')
+                    assert line(browser) == state + '|' + stamp, 'unexpected phone projection'
+                    browser.stdin.write('checked\n'); browser.stdin.flush()
                 assert line(browser) == 'complete'
                 assert browser.wait(timeout=10) == 0
             finally:
@@ -76,7 +87,9 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         except sp.TimeoutExpired:
             app.kill()
             app.wait()
-    if alias:
+    if snapshot:
+        print('PASS single Freehand snapshot, phone status and time match, natural follow-ups and stop')
+    elif alias:
         print('PASS synthetic Codex thread/read, approval, input, idle without completion, withdrawal')
     if handoff and 'XS_TEST_STATIC_WEB' in env:
         print('PASS installed static Freehand JS + synthetic data + GTK + two Chrome contexts')
