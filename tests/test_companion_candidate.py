@@ -48,3 +48,19 @@ def test_overlay_is_code_only_and_pinned(tmp_path, monkeypatch):
     assert 'if (!nativeDialogs)' in script and 'idDialog.close?.()' in script
     assert 'if (!requireDialog()) return;' in script
     assert 'nativeDialogs && msg.memory_draft' in script
+
+
+def test_closed_pair_preserves_the_rest():
+    upgrade, fallback = c.closed_pair()
+    assert set(upgrade) == set(c.EXPECTED)
+    assert set(fallback) == {'server/app.py', 'web/app.js'}
+    for tree in (upgrade, fallback):
+        assert b'query_node_tasks' not in tree['server/app.py']
+        assert b'aggregate_retired' in tree['server/app.py']
+        assert b'/api/parent/node_tasks' not in tree['web/app.js']
+        assert b'refreshNodeTasks(' not in tree['web/app.js']
+        assert b'allow_node_tasks' in tree['web/app.js']
+        assert b'freehand_sessions' in tree['server/app.py']
+    for path, content in c.candidate().items():
+        if path not in fallback:
+            assert upgrade[path] == content

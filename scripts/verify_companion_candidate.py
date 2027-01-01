@@ -165,11 +165,60 @@ def exercise(tree, state, phase):
         sp.run(['/usr/bin/node', 'tests/' + test], cwd=tree, env=env, check=True, timeout=75)
 
 
-def verify(files):
+RETIRED = {'upgrade': {'server/app.py': '8e490d8f6380c3651553bb61b5f4d187ce506aedab1a4f8ded28b1bbda68c878',
+             'web/app.js': '0288aa77511bedffc807dc03734f62528edc6312751ff538e239e58c81b69589'},
+ 'fallback': {'server/app.py': 'e0076bb01b144810ad2ff9794983426701f1e945b8041353c4036c54836220af',
+              'web/app.js': 'bd4cfbad79f155312f08af250f5364618f6be3abc3f8426c8f4884f90b14f3e7'}}
+
+
+def retire(files):
+    server = files['server/app.py']
+    server = once(server, b'from .parent_workspace import query_node_tasks\n', b'')
+    old = section(server, b'@app.get("/api/parent/node_tasks")', b'@app.get("/api/household/history")')
+    server = once(server, old, b'''@app.get("/api/parent/node_tasks")
+async def get_parent_node_tasks():
+    return JSONResponse({"ok": False, "error": "aggregate_retired"}, status_code=410,
+                        headers={"Cache-Control": "no-store"})
+
+
+''')
+    js = files['web/app.js']
+    js = once(js, section(js, b'  async function refreshNodeTasks()', b'  async function saveAgentPolicy()'), b'')
+    js = once(js, b'  if (refreshNodeTasksBtn) {\n    refreshNodeTasksBtn.addEventListener("click", refreshNodeTasks);\n  }', b'')
+    js = once(js, b'  const refreshNodeTasksBtn = document.getElementById("refreshNodeTasksBtn");',
+              b'  document.getElementById("refreshNodeTasksBtn")?.remove();')
+    for op in (b'add', b'remove'):
+        js = once(js, b'if (refreshNodeTasksBtn) refreshNodeTasksBtn.classList.' + op + b'("hidden");', b'')
+    if b'query_node_tasks' in server or b'/api/parent/node_tasks' in js:
+        raise ValueError('old reader still present')
+    return files | {'server/app.py':server, 'web/app.js':js}
+
+
+def digests(files):
+    return {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}
+
+
+def closed_pair():
+    upgrade = retire(candidate())
+    fallback = retire({p: blob(BASE, p) for p in ('server/app.py','web/app.js')})
+    if digests(fallback) != RETIRED['fallback'] or digests(upgrade) != EXPECTED | RETIRED['upgrade']:
+        raise ValueError('not the reviewed closed pair')
+    return upgrade, fallback
+
+
+def verify(files, fallback=None):
     with tempfile.TemporaryDirectory(prefix='xs-b42-', dir='/tmp') as tmp:
         tree, state = Path(tmp) / 'tree', Path(tmp) / 'state'
         state.mkdir()
         prepare(tree)
+        if fallback is not None:
+            # Both sides of the switch must already deny the aggregate. Never boot the old route.
+            if (files, fallback) != closed_pair():
+                raise ValueError('unexpected release pair')
+            for name, data in fallback.items():
+                (tree / name).write_bytes(data)
+            with (tree / 'tests/test_transition.py').open('ab') as probe:
+                probe.write((ROOT / 'scripts/retired_aggregate.py.in').read_bytes())
         saved = {p: (tree / p).read_bytes() for p in ORIGINAL}
         times = {p: (tree / p).stat().st_mtime_ns for p in ASSETS}
         original = manifest(tree)
@@ -198,7 +247,7 @@ def verify(files):
                     os.utime(tree / path, ns=(t, t))
             before = manifest(tree)
             changed = {k: v for k, v in before.items() if not k.startswith('tests/') and original.get(k) != v}
-            if changed != (EXPECTED if phase == 'candidate' else {}) or original.keys() - before.keys():
+            if changed != (digests(files) if phase == 'candidate' else {}) or original.keys() - before.keys():
                 raise ValueError('source drift')
             exercise(tree, state, phase)
             if phase == 'candidate':
@@ -258,17 +307,29 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
                 proc.wait()
 
 
-def export(files):
+def export(files, fallback=None):
     # No arbitrary destination, live data, baseline copies, test scripts or demo receipts.
-    path = Path(tempfile.mkdtemp(prefix='xs-b42-verified-', dir='/var/tmp'))
+    if fallback is not None and (files, fallback) != closed_pair():
+        raise ValueError('unexpected release pair')
+    path = Path(tempfile.mkdtemp(prefix='xs-b43a-' if fallback else 'xs-b42-verified-', dir='/var/tmp'))
     overlay = path / 'overlay'
     for name in (*ORIGINAL, *NEW):
         target = overlay / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(files[name])
-    if manifest(overlay) != EXPECTED:
+    expected = digests(files) if fallback else EXPECTED
+    if manifest(overlay) != expected:
         raise ValueError('invalid overlay export')
-    record = {'base': BASE, 'parent': PARENT, 'donor': DONOR, 'sha256': EXPECTED, 'production': 'HOLD'}
+    record = {'base': BASE, 'parent': PARENT, 'donor': DONOR, 'sha256': expected, 'production': 'HOLD'}
+    if fallback:
+        for name, data in fallback.items():
+            dest = path / 'fallback' / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        record['fallback_sha256'] = RETIRED['fallback']
+        if manifest(path / 'fallback') != record['fallback_sha256']:
+            raise ValueError('invalid fallback export')
+        record['aggregate'] = 'retired-both-sides'
     (path / 'manifest.json').write_text(json.dumps(record, sort_keys=True, indent=2) + '\n')
     return path
 
@@ -276,13 +337,14 @@ def export(files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--keep-candidate', action='store_true', help='retain only verified code and manifest')
+    parser.add_argument('--retire-aggregate', action='store_true', help='B43-A: keep aggregate closed on both sides')
     args = parser.parse_args()
     if os.geteuid() == 0 or sys.prefix == sys.base_prefix or not sys.flags.isolated or not sys.dont_write_bytecode:
         parser.error('run as a non-root user with the project venv and -IB')
-    files = candidate()
-    verify(files)
+    files, fallback = closed_pair() if args.retire_aggregate else (candidate(), None)
+    verify(files, fallback)
     if args.keep_candidate:
-        print('candidate:', export(files))
+        print('candidate:', export(files, fallback))
     print('PASS: six-file overlay verified and temporary code rollback completed; production HOLD')
 
 
