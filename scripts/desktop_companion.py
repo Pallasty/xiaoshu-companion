@@ -23,7 +23,8 @@ class Assistant:
     """Own the independent control channel while the local window is open."""
     def __init__(self, control, member, reference, choices, *, current=False):
         self.choices = tuple(choices)
-        if (not re.fullmatch('[a-f0-9]{64}', reference) or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)
+        pairing = reference is None and current and len(self.choices) == 1
+        if ((not pairing and not re.fullmatch('[a-f0-9]{64}', reference or '')) or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)
                 or not 1 <= len(self.choices) <= 32
                 or len({c.label for c in self.choices}) != len(self.choices)
                 or any(not c.label.strip() or len(c.label) > 80 or not c.label.isprintable() for c in self.choices)):
@@ -32,7 +33,8 @@ class Assistant:
         self.current = current
         self.proposal = None
         self.listening = False
-        self.state = 'choose'
+        self.state = 'link' if pairing else 'choose'
+        self.registered = False
         self.selected = self.ticket = None
         self.review_until = self.pulse_at = 0
         self.last = clock()
@@ -70,6 +72,25 @@ class Assistant:
 
     def tick(self):
         now = self._check()
+        if self.state == 'link':
+            if not self.registered:
+                choice = self.choices[0]
+                if self.control(dict(op='link_listen', member=self.member, project=choice.project,
+                                     sid=choice.sid)) != 'listening':
+                    raise ValueError('local link unavailable')
+                self.registered = True
+            status = json.loads(self.control({'op':'link_state'}))
+            if status['state'] == 'waiting':
+                return {'state':'link'}
+            if (status['state'] != 'confirm' or not re.fullmatch('[0-9]{6}',status['digits'])
+                    or not re.fullmatch('[0-9a-f]{64}',status['ticket'])):
+                raise ValueError('no active link')
+            if not self.ticket:
+                self.ticket, self.review_until = status['ticket'], now + 15
+            if status['ticket'] != self.ticket or now >= self.review_until:
+                self.end()
+                return {'state':'ended'}
+            return dict(status, state='pending', linking=True)
         if self.state == 'choose':
             if not self.current:
                 return {'state':'choose'}
@@ -105,6 +126,15 @@ class Assistant:
 
     def decide(self, ticket, allow):
         now = self._check()
+        if self.state == 'link':
+            if not ticket or ticket != self.ticket or allow is not True or now >= self.review_until:
+                self.end()
+                return
+            key = self.control(dict(op='link_accept',ticket=ticket))
+            if not re.fullmatch('[0-9a-f]{64}',key):
+                raise ValueError('link not confirmed')
+            self.reference, self.ticket, self.state = key, None, 'choose'
+            return
         if self.state != 'pending' or ticket != self.ticket or not ticket:
             raise ValueError('no current request')
         accept = allow is True and now < self.review_until
@@ -116,6 +146,11 @@ class Assistant:
             self.end()
 
     def end(self):
+        if self.state == 'link':
+            self.ticket, self.state = None, 'ended'
+            if self.control({'op':'link_end'}) != 'ended':
+                raise ValueError('link not closed')
+            return
         active = self.state != 'ended' and (self.selected is not None or self.listening)
         self.state, self.ticket = 'ended', None
         if active and self.control(dict(op='revoke', reference=self.reference)) != 'revoked':
@@ -162,13 +197,16 @@ class DesktopWindow:
     def review(self, status):
         Gtk = self.Gtk
         code, ticket = status['digits'], status['ticket']
+        linking = status.get('linking', False)
+        prompt = '请核对电脑关联码' if linking else '请核对自己手机上的数字'
         d = self.dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
             message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.NONE,
-            text=f'请核对自己手机上的数字：{code[:3]} {code[3:]}')
-        d.set_title('小舒 · 确认进度分享')
-        d.format_secondary_text(f'{self.assistant.selected.label}\n仅分享进度，最多 5 分钟。数字不一致请拒绝。')
+            text=f'{prompt}：{code[:3]} {code[3:]}')
+        d.set_title('小舒 · 关联本机助手' if linking else '小舒 · 确认进度分享')
+        d.format_secondary_text('只关联本次电脑登录，不会自动打开任务。数字不一致请拒绝。' if linking else
+                                f'{self.assistant.selected.label}\n仅分享进度，最多 5 分钟。数字不一致请拒绝。')
         d.add_button('拒绝', Gtk.ResponseType.CANCEL)
-        d.add_button('允许查看 5 分钟', Gtk.ResponseType.OK)
+        d.add_button('关联这次登录' if linking else '允许查看 5 分钟', Gtk.ResponseType.OK)
         d.set_default_response(Gtk.ResponseType.CANCEL)
 
         def answer(dialog, response):
@@ -190,7 +228,8 @@ class DesktopWindow:
             if phase == 'choose' and a.current:
                 self.title.set_text('Freehand · 交给小舒关注')
                 self.pick.set_active(a.proposal[0] if a.proposal else -1)
-            message = {'choose':'请选择一项已获准的工作。',
+            message = {'link':'请在电脑小舒的任务页点“关联本机助手”。',
+                       'choose':'请选择一项已获准的工作。',
                        'ready':'请在电脑小舒的任务页点“分享本机所选进度”。',
                        'offered':'请在自己的手机上解锁并点“接收电脑进度”。',
                        'pending':'正在等待本机确认。',

@@ -148,9 +148,19 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     presence_view.publish(presence, source/'tasks.db', registry)
     router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
     cmd = c.sandbox(tree, root/'empty', 'broker')
-    cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
-                  '--setenv','PYTHONUNBUFFERED','1']
-    mode = '--progress-share' if phase in ('share', 'desktop', 'handoff', 'upgrade') else '--progress-window'
+    if phase == 'paired':
+        # Only the explicitly selected synthetic session, not its siblings, home or DB.
+        staging = root/'single'
+        for folder in (staging, staging/'view', staging/'sessions', staging/'sessions'/SID):
+            folder.mkdir(mode=0o700)
+        cmd[-2:-2] = ['--ro-bind',staging,'/source',
+                      '--ro-bind',source/'sessions'/SID,'/source/sessions/'+SID,
+                      '--bind',source/'view','/source/view','--setenv','PYTHONUNBUFFERED','1']
+        mode = '--paired'
+    else:
+        cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
+                      '--setenv','PYTHONUNBUFFERED','1']
+        mode = '--progress-share' if phase in ('share', 'desktop', 'handoff', 'upgrade') else '--progress-window'
     cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
@@ -170,10 +180,10 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     with start(cmd) as broker:
         try:
             assert line(broker) == 'ready'
-            if phase in ('share','desktop','handoff'):
+            if phase in ('share','desktop','handoff','paired'):
                 from scripts.companion_share_browser import mobile
                 mobile(reader, broker, root, source, native=phase != 'share', elapsed=elapsed,
-                       handoff=phase == 'handoff')
+                       handoff=phase in ('handoff', 'paired'), paired=phase == 'paired')
             else:
                 with start(reader) as web:
                     try:
@@ -227,7 +237,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    if phase in ('share','desktop','handoff'):
+    if phase in ('share','desktop','handoff','paired'):
         return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
@@ -235,12 +245,12 @@ def invoke(tree, state, root, phase, *, elapsed=False):
 
 
 def main():
-    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
     support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
-               for name in ('task_broker.py', 'progress_window.py', 'progress_share.py')}
+               for name in ('task_broker.py', 'progress_window.py', 'progress_share.py', 'paired_progress.py')}
     for name in ('scripts/task_grants.py', 'scripts/task_receipts.py'):
         support[name] = c.blob(BRIDGE, name)
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
@@ -266,12 +276,14 @@ def main():
             phases = ('desktop',)
         if '--handoff' in sys.argv:
             phases = ('handoff',)
+        if '--paired' in sys.argv:
+            phases = ('paired',)
         for phase in phases:
-            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff') else 'guard']
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected
-            invoke(tree, state, root, phase, elapsed=phase in ('upgrade', 'desktop', 'handoff') and '--elapsed' in sys.argv)
+            invoke(tree, state, root, phase, elapsed=phase in ('upgrade', 'desktop', 'handoff', 'paired') and '--elapsed' in sys.argv)
             assert c.manifest(tree)==expected
     print('HOLD: no real Freehand delivery or confirmed router control in this composition')
 

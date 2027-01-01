@@ -12,8 +12,35 @@ function setupCurrentHandoff(getToken, deviceKind) {
   button.id = 'openCurrentWork'; button.type = 'button'; button.className = 'mini-btn';
   button.textContent = '从 Freehand 交接当前任务';
   const status = document.createElement('div'); status.setAttribute('role','status');
-  let active;
-  const reset = () => { active = null; status.textContent = ''; };
+  let active, expiry, generation = 0;
+  const reset = () => {
+    ++generation; active = null; status.textContent = ''; clearTimeout(expiry);
+  };
+  if (document.documentElement.dataset.desktopPair === '1') {
+    const link = document.createElement('button');
+    link.id = 'pairDesktop'; link.type = 'button'; link.className = 'mini-btn';
+    link.textContent = '关联本机助手';
+    Promise.resolve().then(() => { if (deviceKind() === 'desktop') container.append(link); });
+    link.onclick = async event => {
+      const token = getToken();
+      if (!event.isTrusted || !token || link.disabled) return;
+      reset();
+      const n = generation;
+      link.disabled = true;
+      try {
+        const res = await fetch('/api/parent/freehand/desktop-link', {method:'POST', cache:'no-store',
+          headers:{'Content-Type':'application/json','X-Advanced-Token':token},body:'{"action":"request"}'});
+        if (!res.ok) throw Error();
+        const {digits} = await res.json();
+        if (!/^[0-9]{6}$/.test(digits)) throw Error();
+        if (n !== generation || token !== getToken()) return;
+        status.textContent = `电脑关联码 ${digits.slice(0,3)} ${digits.slice(3)} · 只在本机窗口核对，确认后打开工作页。`;
+        expiry = setTimeout(reset, 30000);
+      } catch (_) {
+        if (n === generation && token === getToken()) status.textContent = '关联未确认，请检查本机助手。';
+      } finally { link.disabled = false; }
+    };
+  }
   Promise.resolve().then(() => { if (deviceKind() === 'desktop') container.append(button, status); });
   button.onclick = event => {
     if (!event.isTrusted || !getToken()) return;

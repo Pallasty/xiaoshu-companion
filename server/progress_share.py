@@ -7,6 +7,23 @@ from .freehand_sessions import _SID
 
 
 def register_share(router, runtime, authorize):
+    @router.post('/freehand/desktop-link')
+    async def desktop_link(request: Request, data: dict = Body(...)):
+        grant = authorize(request, node=True)
+        member = runtime.verify_advanced_token(grant)
+        if not member or data != {'action':'request'}:
+            raise HTTPException(400, 'link_request_required')
+        client = runtime.freehand_sessions
+        try:
+            result = await member_call(runtime, grant, call, client.path, 'link')
+        except (ValueError, OSError):
+            raise HTTPException(409, 'link_unavailable') from None
+        authorize(request, node=True)
+        if (runtime.verify_advanced_token(grant) != member or client is not runtime.freehand_sessions
+                or not isinstance(result, dict) or set(result) != {'digits'}):
+            raise HTTPException(409, 'link_changed')
+        return JSONResponse(result, headers={'Cache-Control':'no-store'})
+
     @router.post('/freehand/current')
     async def suggest_current(request: Request, data: dict = Body(...)):
         grant = authorize(request, node=True)

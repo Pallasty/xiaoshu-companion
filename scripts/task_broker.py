@@ -251,8 +251,8 @@ def check_heartbeat_root(root: Path):
             raise ValueError('private read-only source required')
 
 
-def serve(root, projects, evidence=False, heartbeat_node=None, *, progress_window=False, progress_share=False):
-    progress_window = progress_window or progress_share
+def serve(root, projects, evidence=False, heartbeat_node=None, *, progress_window=False, progress_share=False, paired=False):
+    progress_window = progress_window or progress_share or paired
     if progress_window and (evidence or heartbeat_node is not None):
         raise ValueError('progress mode cannot accept other sources')
     if heartbeat_node is not None:
@@ -260,6 +260,10 @@ def serve(root, projects, evidence=False, heartbeat_node=None, *, progress_windo
             raise ValueError('heartbeat cannot accept synthetic evidence')
         broker = Broker(root, projects, heartbeat_node=heartbeat_node)
         check_heartbeat_root(root)
+    elif paired:
+        from scripts.paired_progress import PairedBroker, check_mount
+        check_mount(root)
+        broker = PairedBroker(root, projects)
     elif progress_share:
         from scripts.progress_share import ShareBroker
         broker = ShareBroker(root, projects)
@@ -320,10 +324,11 @@ if __name__ == '__main__':
     parser.add_argument('--project', action='append', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--synthetic-evidence', action='store_true')
+    mode.add_argument('--paired', action='store_true', help='single task with independent native login pairing')
     mode.add_argument('--progress-share', action='store_true', help='two-end invitation with local review')
     mode.add_argument('--progress-window', action='store_true', help='bounded status-only phone windows; no simulation')
     mode.add_argument('--heartbeat-node', help='one authorized heartbeat read only; no tasks, history or messages')
     args = parser.parse_args()
     os.umask(0o077)
     serve(args.root, set(args.project), args.synthetic_evidence, args.heartbeat_node, progress_window=args.progress_window,
-          progress_share=args.progress_share)
+          progress_share=args.progress_share, paired=args.paired)

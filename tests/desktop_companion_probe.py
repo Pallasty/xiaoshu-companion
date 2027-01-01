@@ -19,9 +19,11 @@ def exchange(data):
 
 
 reference = input()
+paired = reference == 'PAIR'
 handoff = '--handoff' in sys.argv
-a = Assistant(pipe_control(0, 1), 'dad', reference, (Choice('另一项工作','/demo','20261227-130000-bbbbbb'),
-                                         Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')), current=handoff)
+chosen = Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')
+choices = (chosen,) if paired else (Choice('另一项工作','/demo','20261227-130000-bbbbbb'), chosen)
+a = Assistant(pipe_control(0, 1), 'dad', None if paired else reference, choices, current=handoff)
 w = DesktopWindow(a)
 steps = []
 elapsed = '--elapsed' in sys.argv
@@ -29,6 +31,18 @@ elapsed = '--elapsed' in sys.argv
 
 def drive():
     if not w.window.get_mapped():
+        return True
+    if a.state == 'link':
+        assert a.reference is None and a.selected is None and not w.begin.get_sensitive()
+        if not hasattr(w, 'requested'):
+            assert exchange({'test':'link'}) == 'ok'
+            w.requested = True
+        if w.dialog and w.dialog.get_mapped():
+            code = w.dialog.get_property('text').split('：')[-1].replace(' ', '')
+            assert w.dialog.get_default_widget() == w.dialog.get_widget_for_response(w.Gtk.ResponseType.CANCEL)
+            assert exchange({'test':'match','digits':code}) == 'match'
+            w.dialog.get_widget_for_response(w.Gtk.ResponseType.OK).clicked()
+            assert a.state == 'choose' and not a.selected
         return True
     if handoff and not hasattr(w, 'listening'):
         assert not w.begin.get_sensitive() and w.pick.get_active() == -1
@@ -38,7 +52,7 @@ def drive():
         if handoff:
             if not a.proposal:
                 return True
-            assert w.pick.get_active() == 1 and not w.pick.get_sensitive()
+            assert w.pick.get_active() == (0 if paired else 1) and not w.pick.get_sensitive()
             assert w.begin.get_sensitive() and a.selected is None
         else:
             assert not w.begin.get_sensitive() and w.pick.get_active() == -1

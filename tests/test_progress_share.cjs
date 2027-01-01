@@ -4,7 +4,8 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const current = require('./current_work_fixture.cjs');
-const handoff = process.argv[3].startsWith('handoff');
+const paired = process.argv[3].startsWith('paired');
+const handoff = paired || process.argv[3].startsWith('handoff');
 const base = process.argv[2], native = handoff || ['native','timed'].includes(process.argv[3]);
 let historyOrList = 0;
 async function run() {
@@ -15,17 +16,18 @@ async function run() {
       const page = await browser.newPage({viewport:{width:phone?375:1280,height:740}, hasTouch:true, serviceWorkers:'block'});
       page.on('pageerror', err => errors.push(err.message));
       page.setDefaultTimeout(5500);
-      if (handoff && !phone) await page.addInitScript(origin => {
+      if (handoff && !phone) await page.addInitScript(({origin,paired}) => {
         const observer = new MutationObserver(() => {
           if (!document.documentElement) return;
           document.documentElement.dataset.freehandOrigin = origin;
+          if (paired) document.documentElement.dataset.desktopPair = '1';
           observer.disconnect();
         });
         observer.observe(document, {childList:true});
-      }, current.origin);
+      }, {origin:current.origin, paired});
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
-        if (u.pathname.startsWith('/api/parent/freehand/sessions')) historyOrList++;
+        if (u.pathname.startsWith('/api/parent/freehand/sessions') || (paired && u.pathname.endsWith('/binding'))) historyOrList++;
         const allowed = /^\/(?:$|static\/|api\/household\/members|api\/parent\/(?:advanced\/|freehand\/))/;
         return u.origin===base && allowed.test(u.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
@@ -54,10 +56,20 @@ async function run() {
     const {page:desk,token} = await terminal(false);
     const {page:phone,token:phoneToken} = await terminal(true);
     assert.ok(token !== phoneToken);
-    const reference = await desk.evaluate(async t => (await (await fetch('/api/parent/freehand/binding',
-      {headers:{'X-Advanced-Token':t}})).json()).reference, token);
-    assert.match(reference,/^[0-9a-f]{64}$/);
-    console.log(reference);
+    if (paired) {
+      console.log('PAIR');
+      assert.equal((await input.next()).value,'link');
+      await desk.locator('#pairDesktop').tap();
+      const message = desk.getByText(/电脑关联码 [0-9]{3} [0-9]{3}/);
+      await message.waitFor();
+      const digits = (await message.textContent()).match(/(\d{3}) (\d{3})/);
+      console.log(digits[1]+digits[2]);
+    } else {
+      const reference = await desk.evaluate(async t => (await (await fetch('/api/parent/freehand/binding',
+        {headers:{'X-Advanced-Token':t}})).json()).reference, token);
+      assert.match(reference,/^[0-9a-f]{64}$/);
+      console.log(reference);
+    }
     if (handoff) {
       assert.equal((await input.next()).value,'listening');
       if (process.env.XS_TEST_STATIC_WEB) {

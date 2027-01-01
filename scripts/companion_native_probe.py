@@ -9,7 +9,7 @@ from scripts.verify_router_boundary import line
 from scripts.verify_task_boundary import SID
 
 
-def exercise(control, browser, source, reference, *, elapsed=False, handoff=False):
+def exercise(control, browser, source, reference, *, elapsed=False, handoff=False, paired=False):
     assert control({'op':'pulse'}) == 'alive'
     cmd = ['/usr/bin/bwrap','--die-with-parent','--new-session','--unshare-all','--clearenv',
            '--ro-bind','/usr','/usr','--ro-bind','/etc/fonts','/etc/fonts',
@@ -36,7 +36,15 @@ def exercise(control, browser, source, reference, *, elapsed=False, handoff=Fals
                 stage = request.get('test')
                 if stage:
                     steps.append(stage)
-                if stage == 'listening':
+                if stage == 'link':
+                    assert paired
+                    browser.stdin.write('link\n'); browser.stdin.flush()
+                    response = 'ok'
+                elif stage == 'match':
+                    code = line(browser)
+                    assert paired and len(code)==6 and code.isdecimal() and request['digits']==code
+                    response = 'match'
+                elif stage == 'listening':
                     browser.stdin.write('listening\n'); browser.stdin.flush()
                     response = 'ok'
                 elif stage == 'selected':
@@ -69,7 +77,9 @@ def exercise(control, browser, source, reference, *, elapsed=False, handoff=Fals
                     response = control(request)
                 desktop.stdin.write(response+'\n'); desktop.stdin.flush()
             middle = ['later','stopped'] if elapsed else []
-            assert desktop.wait(timeout=6) == 0 and steps == (['listening'] if handoff else []) + ['selected','verify','confirmed',*middle,'done']
+            assert desktop.wait(timeout=6) == 0 and steps == (['link','match'] if paired else []) + (['listening'] if handoff else []) + ['selected','verify','confirmed',*middle,'done']
+            if paired:
+                print('PASS native login paired from independent codes; no injected desktop reference')
             if handoff:
                 print('PASS explicit current session handoff, native exact match and local approval')
             if elapsed:

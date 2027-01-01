@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -40,16 +40,18 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         mode = 'timed' if elapsed else 'native' if native else 'web'
         if handoff:
             mode = 'handoff-timed' if elapsed else 'handoff'
+            if paired:
+                mode = 'paired-timed' if elapsed else 'paired'
             if os.environ.get('XS_TEST_STATIC_WEB'):
                 env['XS_TEST_STATIC_WEB'] = os.environ['XS_TEST_STATIC_WEB']
         with sp.Popen(['/usr/bin/node', ROOT/'tests/test_progress_share.cjs', url, mode], env=env,
                       text=True, stdin=sp.PIPE, stdout=sp.PIPE) as browser:
             try:
                 ref = line(browser)
-                assert len(ref) == 64 and ref.isalnum()
+                assert ref == 'PAIR' if paired else len(ref) == 64 and ref.isalnum()
                 if native:
                     from scripts.companion_native_probe import exercise
-                    exercise(control, browser, source, ref, elapsed=elapsed, handoff=handoff)
+                    exercise(control, browser, source, ref, elapsed=elapsed, handoff=handoff, paired=paired)
                 else:
                     assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
                                         reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
