@@ -27,6 +27,9 @@ class ProgressBroker(Broker):
         info = FreehandSessions(self.sessions.home, {project}).session_info(sid)
         return {'activity': info['activity'], 'updated': info['updated']}
 
+    def _baseline(self, project, sid):
+        return self._progress(project, sid)
+
     def control(self, data):
         if not isinstance(data, dict):
             raise ValueError
@@ -53,7 +56,7 @@ class ProgressBroker(Broker):
             if key in a.entries or len(a.entries) >= 192:
                 raise ValueError
             try:
-                self._progress(project, sid)
+                self._baseline(project, sid)
                 source = self._source(sid)
             except OSError as exc:
                 raise ValueError('session unavailable') from exc

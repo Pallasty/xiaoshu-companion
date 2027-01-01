@@ -1,5 +1,5 @@
 """Build and exercise the B43-A pair with existing restricted readers. Not an installer."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 import hashlib
 import json
 import os
@@ -144,7 +144,7 @@ def exchange(proc, data, expected):
     assert line(proc) == expected
 
 
-def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
+def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None, live_reader=None):
     from scripts.verify_router_boundary import line
     from scripts.verify_task_boundary import SID, seed
     from server import presence_view, router_receipt
@@ -160,13 +160,16 @@ def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
     presence_view.publish(presence, source/'tasks.db', registry)
     router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
     cmd = c.sandbox(tree, root/'empty', 'broker')
-    if phase in ('codex', 'work'):
+    live = phase == 'live'
+    if phase in ('codex', 'work', 'live'):
         staging = root/phase
         (staging/'view').mkdir(parents=True)
         staging.chmod(0o700)
         cmd[-2:-2] = ['--ro-bind', staging, '/source', '--bind', source/'view', '/source/view']
         probe = 'codex_progress_probe.py.in'
-        if phase == 'work':
+        if live:
+            probe = 'freehand_live_probe.py.in'
+        elif phase == 'work':
             from scripts.freehand_progress import checked
             if snapshot is None:
                 snapshot = {'activity': 'running', 'updated': 1780000000}
@@ -189,10 +192,10 @@ def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
         cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
                       '--setenv','PYTHONUNBUFFERED','1']
         mode = '--progress-share' if phase in ('share', 'desktop', 'handoff', 'upgrade') else '--progress-window'
-    if phase not in ('codex', 'work'):
+    if phase not in ('codex', 'work', 'live'):
         cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
-    if phase == 'work':
+    if phase in ('work', 'live'):
         reader[-2:-2] = ['--setenv', 'TZ', 'America/Los_Angeles']
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
                          (receipt,'/run/receipt'),(registry,'/run/registry.json')):
@@ -208,14 +211,43 @@ def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
         return sp.Popen(['/usr/bin/systemd-run','--user','--quiet','--wait','--pipe','--collect',
                          '-p','NoNewPrivileges=yes','-p','Restart=no','-p','RuntimeMaxSec=185' if elapsed else 'RuntimeMaxSec=50',
                          '-p','UnsetEnvironment=SSH_AUTH_SOCK','--',*args], text=True,stdin=sp.PIPE,stdout=sp.PIPE)
-    with start(cmd) as broker:
+    with ExitStack() as stack:
+        observations = None
+        if live:
+            from scripts.signal_channel import provide
+            from scripts.freehand_progress import SelectedSignal, checked
+            observations = []
+            if live_reader is None:
+                # A synthetic journal changes only for the second phone question.
+                folder = source/'sessions'/SID
+                (folder/'.state').mkdir(exist_ok=True)
+                (folder/'.state/session.lock').touch()
+                journal = folder/'log/journal.jsonl'
+                sample = SelectedSignal(folder)
+                def live_reader():
+                    stamp = 1780000060 if len(observations) == 2 else 1780000000
+                    os.utime(journal, (stamp, stamp))
+                    return sample()
+            def read():
+                current = checked(live_reader())
+                observations.append(current)
+                return current
+            peer = stack.enter_context(provide(read, limit=3))
+            # Only the anonymous endpoint survives into the isolated broker.
+            fd = peer.fileno()
+            cmd.append(str(fd))
+            process = sp.Popen(cmd, pass_fds=(fd,), stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+        else:
+            process = start(cmd)
+        broker = stack.enter_context(process)
         try:
-            alias = line(broker) if phase in ('codex', 'work') else None
+            alias = line(broker) if phase in ('codex', 'work', 'live') else None
             assert line(broker) == 'ready'
-            if phase in ('share','desktop','handoff','paired','codex','work'):
+            if phase in ('share','desktop','handoff','paired','codex','work','live'):
                 from scripts.companion_share_browser import mobile
                 mobile(reader, broker, root, source, native=phase != 'share', elapsed=elapsed,
-                       handoff=phase in ('handoff', 'paired'), paired=phase in ('paired', 'codex', 'work'), alias=alias, snapshot=snapshot)
+                       handoff=phase in ('handoff', 'paired'), paired=phase in ('paired', 'codex', 'work', 'live'),
+                       alias=alias, snapshot=snapshot, observations=observations)
             else:
                 with start(reader) as web:
                     try:
@@ -269,21 +301,21 @@ def invoke(tree, state, root, phase, *, elapsed=False, snapshot=None):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    if phase in ('share','desktop','handoff','paired','codex','work'):
+    if phase in ('share','desktop','handoff','paired','codex','work','live'):
         return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
     print('PASS',phase,'desktop focus, phone progress only, separate revocation, router receipt, single heartbeat, closed aggregate',flush=True)
 
 
-def main():
-    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed'], ['--codex'], ['--work']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+def main(*, live_reader=None):
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed'], ['--codex'], ['--work'], ['--live']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
     support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
                for name in ('task_broker.py', 'progress_window.py', 'progress_share.py', 'paired_progress.py',
-                            'task_grants.py', 'codex_progress.py', 'freehand_progress.py')}
+                            'task_grants.py', 'codex_progress.py', 'freehand_progress.py', 'signal_channel.py')}
     support['scripts/task_receipts.py'] = c.blob(BRIDGE, 'scripts/task_receipts.py')
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
     pair['desktop'] = c.digests({'scripts/desktop_companion.py': (c.ROOT/'scripts/desktop_companion.py').read_bytes()})
@@ -314,12 +346,15 @@ def main():
             phases = ('codex',)
         if '--work' in sys.argv:
             phases = ('work',)
+        if '--live' in sys.argv:
+            phases = ('live',)
         for phase in phases:
-            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired', 'codex', 'work') else 'guard']
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired', 'codex', 'work', 'live') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected
-            invoke(tree, state, root, phase, elapsed=phase in ('upgrade', 'desktop', 'handoff', 'paired') and '--elapsed' in sys.argv)
+            invoke(tree, state, root, phase, elapsed=phase in ('upgrade', 'desktop', 'handoff', 'paired') and '--elapsed' in sys.argv,
+                   live_reader=live_reader)
             assert c.manifest(tree)==expected
     print('HOLD: no real Freehand delivery or confirmed router control in this composition')
 

@@ -112,7 +112,7 @@ def test_explicit_selection_and_phone_withdrawal(tmp_path):
     assert not reads
     a.choose(0)
     picked = b.dispatch(dict(desktop, op='selected'))
-    assert picked == {'id': b.alias, 'topic': 'xiaoshu', 'updated': 102}
+    assert picked == {'id': b.alias, 'topic': 'xiaoshu', 'updated': 101}
     f = focus.TaskFocus()
     f.set('dad', picked)
     ref = f.get('dad')
@@ -123,16 +123,16 @@ def test_explicit_selection_and_phone_withdrawal(tmp_path):
     query = dict(request, **phone, op='progress')
     with pytest.raises(ValueError):
         b.dispatch(query)
-    assert len(reads) == 2
+    assert len(reads) == 1
     a.tick()
     a.decide(a.ticket, True)
     for change in [dict(member='mom'), dict(sid='work-'+'f'*32), dict(selection='c'*64), dict(topic='xiaoshu')]:
         with pytest.raises(ValueError):
             b.dispatch(query | change)
-    assert len(reads) == 3
+    assert len(reads) == 1
     text, card = focus.answer('小舒项目有新进展吗？', ref, b.dispatch(query), None)
     assert '有新记录' in text and card['title'] == '小舒研发 · 工作进度'
     assert b.dispatch(dict(request, **phone, action='stop')) == {'state':'stopped'}
     with pytest.raises(ValueError):
         b.dispatch(query)
-    assert len(reads) == 4
+    assert len(reads) == 2

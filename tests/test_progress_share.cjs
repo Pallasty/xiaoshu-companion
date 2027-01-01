@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const current = require('./current_work_fixture.cjs');
 const codex = process.argv[3] === 'codex';
-const work = process.argv[3] === 'work';
+const live = process.argv[3] === 'live';
+const work = live || process.argv[3] === 'work';
 const direct = codex || work;
 const paired = direct || process.argv[3].startsWith('paired');
 const handoff = (!direct && paired) || process.argv[3].startsWith('handoff');
@@ -121,20 +122,31 @@ async function run() {
       await tap(phone,'sharePhoneask');
       await phone.locator('#parentDrawer').waitFor({state:'hidden'});
       await phone.locator('#visualCard[data-kind=task_focus]').waitFor({state:'visible'});
-      const card = await phone.locator('#visualCard').textContent();
-      assert.match(card, /小舒研发 · 工作进度/);
-      assert.doesNotMatch(card, /work-|HIDDEN|abcdef|\/demo/);
-      const state = card.match(/会话运行中|会话空闲|运行状态未确认/)[0];
-      const stamp = card.match(/\d{2}月\d{2}日 \d{2}:\d{2}/)[0];
-      projection = state + '|' + stamp;
-      await ask('小舒研发：','小舒，我们正在开发的小舒项目怎么样了？');
-      await ask('上次查询后未见新记录','刚才那个任务有新进展吗？');
-      await ask('最近记录是','最近是什么时候更新的？');
-      await ask('上次查询后未见新记录','现在还在运行吗？');
-      assert.ok((await phone.locator('#botBubble').textContent()).includes(state === '会话空闲' ? '空闲' : state));
-      await ask('无法确认是否卡住或需要你操作','需要我做什么吗？');
-      await ask('没有可核对的测试结果','测试通过了吗？');
-      await ask('上次查询后未见新记录','那现在呢？');
+      async function readCard() {
+        const card = await phone.locator('#visualCard').textContent();
+        assert.match(card, /小舒研发 · 工作进度/);
+        assert.doesNotMatch(card, /work-|HIDDEN|abcdef|\/demo/);
+        const state = card.match(/会话运行中|会话空闲|运行状态未确认/)[0];
+        const stamp = card.match(/\d{2}月\d{2}日 \d{2}:\d{2}/)[0];
+        return state + '|' + stamp;
+      }
+      projection = await readCard();
+      if (live) {
+        const change = async () => (await phone.locator('#botBubble').textContent()).match(/未见新记录|有新记录|无法判断/)[0];
+        const initial = await change();
+        await ask('小舒研发：','小舒，我们正在开发的小舒项目怎么样了？');
+        projection = JSON.stringify([projection, await readCard(), initial, await change()]);
+      } else {
+        const state = projection.split('|')[0];
+        await ask('小舒研发：','小舒，我们正在开发的小舒项目怎么样了？');
+        await ask('上次查询后未见新记录','刚才那个任务有新进展吗？');
+        await ask('最近记录是','最近是什么时候更新的？');
+        await ask('上次查询后未见新记录','现在还在运行吗？');
+        assert.ok((await phone.locator('#botBubble').textContent()).includes(state === '会话空闲' ? '空闲' : state));
+        await ask('无法确认是否卡住或需要你操作','需要我做什么吗？');
+        await ask('没有可核对的测试结果','测试通过了吗？');
+        await ask('上次查询后未见新记录','那现在呢？');
+      }
       await tap(phone,'parentToggle');
     } else if (codex) {
       await ask('另一种工具','我关注的 Freehand 任务怎么样了？');

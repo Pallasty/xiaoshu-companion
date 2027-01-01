@@ -83,6 +83,7 @@ class SignalBroker(PairedBroker):
         self.alias = 'work-' + secrets.token_hex(16)
         self._owner, self._read, self._topic = member, read, topic
         self.sessions = None
+        self._initial = None
 
     def control(self, data):
         if isinstance(data, dict) and data.get('op') == 'link_listen':
@@ -100,6 +101,17 @@ class SignalBroker(PairedBroker):
         if self.projects != (project,):
             raise ValueError('wrong project')
         return checked(self._read())
+
+    def _baseline(self, project, sid):
+        # Only the once-paired native choice reads the source during setup.
+        # Reuse its timestamp for selection and invitation; never answer a query from it.
+        with self.authority.lock:
+            self._source(sid)
+            if self.projects != (project,):
+                raise ValueError('wrong project')
+            if self._initial is None:
+                self._initial = self._progress(project, sid)['updated']
+            return {'updated': self._initial}
 
     def dispatch(self, packet):
         result = super().dispatch(packet)

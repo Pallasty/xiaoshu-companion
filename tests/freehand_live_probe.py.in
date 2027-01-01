@@ -1,0 +1,16 @@
+# Isolated broker. No real session, source path or snapshot on disk.
+from pathlib import Path
+import os
+import socket
+import sys
+from scripts.freehand_progress import SignalBroker
+from scripts.signal_channel import SignalClient
+from scripts.task_broker import listen
+
+root = Path('/source')
+assert os.statvfs(root).f_flag & os.ST_RDONLY and not Path('/home').exists()
+assert not Path('/run/signal.json').exists()
+with socket.socket(fileno=int(sys.argv[1])) as peer:
+    broker = SignalBroker(root, member='dad', project='/demo', topic='xiaoshu', read=SignalClient(peer))
+    print(broker.alias, flush=True)
+    listen(broker, root, progress_window=True)

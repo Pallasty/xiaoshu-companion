@@ -86,7 +86,7 @@ class ShareBroker(ProgressBroker):
         result = super().control(dict(data, op='approve', ttl=45, rights=['sessions']))
         grant = self.authority.entries[key]
         try:
-            self._progress(grant.project, grant.sid)
+            self._baseline(grant.project, grant.sid)
             self.picked[key] = self._source(grant.sid)
         except (ValueError, OSError) as exc:
             self.authority.entries[key] = None
@@ -185,7 +185,7 @@ class ShareBroker(ProgressBroker):
             grant = a.check(key, packet['member'], check)
             if key not in self.picked or self._source(grant.sid) != self.picked[key]:
                 raise ValueError('desktop selection required')
-            info = self._progress(grant.project, grant.sid)
+            info = self._baseline(grant.project, grant.sid)
             if a.check(key, packet['member'], check) is not grant:
                 raise ValueError('selection changed')
             return {'id': grant.sid, 'updated': info['updated']}

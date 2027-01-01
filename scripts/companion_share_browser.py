@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False, alias=None, snapshot=None):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False, alias=None, snapshot=None, observations=None):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -38,7 +38,10 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
     try:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
         mode = 'timed' if elapsed else 'native' if native else 'web'
-        if snapshot:
+        if observations is not None:
+            assert alias.startswith('work-')
+            mode = 'live'
+        elif snapshot:
             assert alias.startswith('work-')
             mode = 'work'
         elif alias:
@@ -67,13 +70,24 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
                     stamp = int(journal.stat().st_mtime) + 1
                     os.utime(journal, (stamp, stamp))
                     browser.stdin.write('approved\n'); browser.stdin.flush()
-                if snapshot:
+                if snapshot or observations is not None:
                     # Compare the test household's local time, never a real device identifier.
                     from datetime import datetime
                     from zoneinfo import ZoneInfo
-                    state = {'running':'会话运行中','idle':'会话空闲','unknown':'运行状态未确认'}[snapshot['activity']]
-                    stamp = datetime.fromtimestamp(snapshot['updated'], ZoneInfo('America/Los_Angeles')).strftime('%m月%d日 %H:%M')
-                    assert line(browser) == state + '|' + stamp, 'unexpected phone projection'
+                    def display(item):
+                        state = {'running':'会话运行中','idle':'会话空闲','unknown':'运行状态未确认'}[item['activity']]
+                        stamp = datetime.fromtimestamp(item['updated'], ZoneInfo('America/Los_Angeles')).strftime('%m月%d日 %H:%M')
+                        return state + '|' + stamp
+                    actual = line(browser)
+                    if observations is None:
+                        assert actual == display(snapshot), 'unexpected phone projection'
+                    else:
+                        baseline, first, second = observations
+                        changes = []
+                        for before, after in ((baseline, first), (first, second)):
+                            delta = after['updated'] - before['updated']
+                            changes.append('有新记录' if delta > 0 else '未见新记录' if delta == 0 else '无法判断')
+                        assert json.loads(actual) == [display(first), display(second), *changes], 'wrong live status'
                     browser.stdin.write('checked\n'); browser.stdin.flush()
                 assert line(browser) == 'complete'
                 assert browser.wait(timeout=10) == 0
@@ -87,7 +101,9 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         except sp.TimeoutExpired:
             app.kill()
             app.wait()
-    if snapshot:
+    if observations is not None:
+        print('PASS on-demand baseline + two separate phone queries, status, time and both changes matched')
+    elif snapshot:
         print('PASS single Freehand snapshot, phone status and time match, natural follow-ups and stop')
     elif alias:
         print('PASS synthetic Codex thread/read, approval, input, idle without completion, withdrawal')
