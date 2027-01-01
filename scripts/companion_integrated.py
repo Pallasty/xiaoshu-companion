@@ -103,6 +103,22 @@ def build_pair():
                     b'from . import node_directory as nodes\nfrom .task_broker import member_call')
     upgrade[name] = c.once(center, b'asyncio.to_thread(fh.session_info, ref.sid)',
                            b'member_call(runtime, grant, fh.focus_info, ref)')
+    # Only the upgrade receives sharing UI. Keep the protected app untouched.
+    upgrade['server/progress_share.py'] = (c.ROOT/'server/progress_share.py').read_bytes()
+    ops = 'server/parent_operations.py'
+    upgrade[ops] = c.once(upgrade[ops], b'    return router', b'''    from .progress_share import register_share
+    register_share(router, runtime, authorize)
+    return router''')
+    home = 'web/home-operations.js'
+    upgrade[home] = c.once(c.blob(c.BASE, home),
+        '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”'.encode(),
+        '已关注 30 分钟。点“分享进度到手机”，确认后手机最多查看 5 分钟。'.encode())
+    js = 'web/app.js'
+    hook = b'  let advancedUnlockToken = "";'
+    upgrade[js] = c.once(upgrade[js], hook, hook + b'\n  const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply);')
+    upgrade[js] = c.once(upgrade[js], b'    advancedUnlockToken = "";', b'    resetShare();\n    advancedUnlockToken = "";')
+    upgrade[js] += b'\n' + (c.ROOT/'web/progress-share.js').read_bytes()
+    upgrade['web/styles.css'] += b'\n' + (c.ROOT/'web/progress-share.css').read_bytes()
     return upgrade, guard
 
 
@@ -131,7 +147,8 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     cmd = c.sandbox(tree, root/'empty', 'broker')
     cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
                   '--setenv','PYTHONUNBUFFERED','1']
-    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo','--progress-window'])
+    mode = '--progress-share' if phase in ('share', 'upgrade') else '--progress-window'
+    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
                          (receipt,'/run/receipt'),(registry,'/run/registry.json')):
@@ -150,60 +167,76 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     with start(cmd) as broker:
         try:
             assert line(broker) == 'ready'
-            with start(reader) as web:
-                try:
-                    ref = line(web)
-                    assert len(ref) == 64 and ref.isalnum()
-                    exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
-                                         ttl=40,rights=['sessions','history'],reference=ref),'approved')
-                    web.stdin.write('approved\n'); web.stdin.flush()
-                    phone_ref, selection = line(web).split()
-                    assert len(phone_ref) == 64 and phone_ref.isalnum() and phone_ref != ref
-                    journal = source/'sessions'/SID/'log'/'journal.jsonl'
-                    # Only the synthetic fixture changes, never an external session.
-                    stamp = int(journal.stat().st_mtime) + 1
-                    os.utime(journal, (stamp, stamp))
-                    exchange(broker, dict(op='watch', member='dad', project='/demo', sid=SID,
-                                          seconds=180, selection=selection, reference=phone_ref), 'watching')
-                    web.stdin.write('phone-approved\n'); web.stdin.flush()
-                    if elapsed:
-                        assert line(web) == 'waiting'
-                        start_wait = time.monotonic()
-                        # Maintain only the control link. No grant renewal, no task polling.
-                        for _ in range(13):
-                            time.sleep(10)
-                            exchange(broker, {'op': 'pulse'}, 'alive')
-                        assert time.monotonic() - start_wait >= 130
-                        os.utime(journal, None)
-                        web.stdin.write('changed\n'); web.stdin.flush()
-                    assert line(web) == 'withdraw-phone'
-                    exchange(broker,dict(op='revoke',reference=phone_ref),'revoked')
-                    web.stdin.write('phone-revoked\n'); web.stdin.flush()
-                    assert line(web) == 'withdraw'
-                    exchange(broker,dict(op='revoke',reference=ref),'revoked')
-                    web.stdin.write('revoked\n'); web.stdin.flush()
-                    assert web.wait(timeout=16)==0
-                finally:
-                    if web.poll() is None:
-                        web.terminate()
+            if phase == 'share':
+                from scripts.companion_share_browser import mobile
+                mobile(reader, broker, root, source)
+            else:
+                with start(reader) as web:
+                    try:
+                        ref = line(web)
+                        assert len(ref) == 64 and ref.isalnum()
+                        exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
+                                             ttl=40,rights=['sessions','history'],reference=ref),'approved')
+                        web.stdin.write('approved\n'); web.stdin.flush()
+                        reply = line(web)
+                        journal = source/'sessions'/SID/'log'/'journal.jsonl'
+                        # Only the synthetic fixture changes, never an external session.
+                        stamp = int(journal.stat().st_mtime) + 1
+                        os.utime(journal, (stamp, stamp))
+                        if phase == 'upgrade':
+                            from scripts.companion_share_browser import synthetic_confirmation
+                            def control(data):
+                                broker.stdin.write(json.dumps(data)+'\n')
+                                broker.stdin.flush()
+                                return line(broker)
+                            synthetic_confirmation(control, reply)
+                        else:
+                            phone_ref, selection = reply.split()
+                            assert len(phone_ref) == 64 and phone_ref.isalnum() and phone_ref != ref
+                            exchange(broker, dict(op='watch', member='dad', project='/demo', sid=SID,
+                                                  seconds=180, selection=selection, reference=phone_ref), 'watching')
+                        web.stdin.write('phone-approved\n'); web.stdin.flush()
+                        if elapsed:
+                            assert line(web) == 'waiting'
+                            start_wait = time.monotonic()
+                            # Maintain only the control link. No grant renewal, no task polling.
+                            for _ in range(13):
+                                time.sleep(10)
+                                exchange(broker, {'op': 'pulse'}, 'alive')
+                            assert time.monotonic() - start_wait >= 130
+                            os.utime(journal, None)
+                            web.stdin.write('changed\n'); web.stdin.flush()
+                        assert line(web) == 'withdraw-phone'
+                        if phase != 'upgrade':
+                            exchange(broker,dict(op='revoke',reference=phone_ref),'revoked')
+                        web.stdin.write('phone-revoked\n'); web.stdin.flush()
+                        assert line(web) == 'withdraw'
+                        exchange(broker,dict(op='revoke',reference=ref),'revoked')
+                        web.stdin.write('revoked\n'); web.stdin.flush()
+                        assert web.wait(timeout=16)==0
+                    finally:
+                        if web.poll() is None:
+                            web.terminate()
             broker.stdin.close()
             assert broker.wait(timeout=8)==0
         finally:
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
+    if phase == 'share':
+        return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
     print('PASS',phase,'desktop focus, phone progress only, separate revocation, router receipt, single heartbeat, closed aggregate',flush=True)
 
 
 def main():
-    if (sys.argv[1:] not in ([], ['--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
     support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
-               for name in ('task_broker.py', 'progress_window.py')}
+               for name in ('task_broker.py', 'progress_window.py', 'progress_share.py')}
     for name in ('scripts/task_grants.py', 'scripts/task_receipts.py'):
         support[name] = c.blob(BRIDGE, name)
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
@@ -222,8 +255,9 @@ def main():
             for name, content in support.items():
                 (tree/name).write_bytes(content)
             trees[label] = tree,c.manifest(tree)
-        for phase in ('guard','upgrade','fallback'):
-            tree, expected = trees['upgrade' if phase=='upgrade' else 'guard']
+        phases = ('share',) if '--share' in sys.argv else ('guard','upgrade','fallback')
+        for phase in phases:
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected

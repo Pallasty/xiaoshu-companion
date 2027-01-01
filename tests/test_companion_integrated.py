@@ -5,7 +5,9 @@ def test_both_trees_retain_b43a_and_use_only_views():
     pair = ic.build_pair()
     for files, pinned in zip(pair, ic.c.closed_pair(), strict=True):
         for path, content in pinned.items():
-            if path not in ('server/app.py','server/compute_center.py'):
+            if files is pair[0] and path in ('web/app.js','web/styles.css'):
+                assert b'shareDesk' in files[path]
+            elif path not in ('server/app.py','server/compute_center.py'):
                 assert files[path] == content
         for path, content in files.items():
             if path.endswith('.py'):
@@ -19,6 +21,8 @@ def test_both_trees_retain_b43a_and_use_only_views():
         assert b'/rehearsal' not in files['server/parent_operations.py']
     assert b'member_call(runtime, grant, fh.focus_info' in pair[0]['server/compute_center.py']
     assert 'server/compute_center.py' not in pair[1]
+    assert b'register_share' in pair[0]['server/parent_operations.py']
+    assert b'register_share' not in pair[1]['server/parent_operations.py']
 
 
 def test_no_synthetic_routes_and_no_direct_reader():

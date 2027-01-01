@@ -1,0 +1,66 @@
+"""B45: real isolated local web app, two Chrome contexts, synthetic desktop confirmation."""
+import json
+import os
+import socket
+import subprocess as sp
+from unittest.mock import patch
+
+from scripts import progress_review
+from scripts.verify_companion_candidate import ROOT
+from scripts.verify_router_boundary import line
+from scripts.verify_task_boundary import SID
+
+
+def synthetic_confirmation(control, digits):
+    assert len(digits) == 6 and digits.isdecimal()
+    assert control({'op':'pulse'}) == 'alive'
+    with patch.object(progress_review, 'confirm', side_effect=lambda m, d: (m, d) == ('dad', digits)) as local:
+        assert progress_review.review_once(control) == 'shared'
+        local.assert_called_once_with('dad', digits)
+
+
+def mobile(reader, broker, root, source):
+    def control(packet):
+        broker.stdin.write(json.dumps(packet)+'\n')
+        broker.stdin.flush()
+        return line(broker)
+
+    reader[-1] = reader[-1].split('with TestClient(api.app)')[0] + '''
+import uvicorn
+sock = socket.socket(fileno=0)
+uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(sockets=[sock])
+'''
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        url = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        app = sp.Popen(reader, stdin=listener)
+    try:
+        env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
+        with sp.Popen(['/usr/bin/node', ROOT/'tests/test_progress_share.cjs', url], env=env,
+                      text=True, stdin=sp.PIPE, stdout=sp.PIPE) as browser:
+            try:
+                ref = line(browser)
+                assert len(ref) == 64 and ref.isalnum()
+                assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
+                                    reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
+                browser.stdin.write('desktop\n'); browser.stdin.flush()
+                digits = line(browser)
+                synthetic_confirmation(control, digits)
+                journal = source/'sessions'/SID/'log'/'journal.jsonl'
+                stamp = int(journal.stat().st_mtime) + 1
+                os.utime(journal, (stamp, stamp))
+                browser.stdin.write('approved\n'); browser.stdin.flush()
+                assert line(browser) == 'complete'
+                assert browser.wait(timeout=10) == 0
+            finally:
+                if browser.poll() is None:
+                    browser.terminate()
+    finally:
+        app.terminate()
+        try:
+            app.wait(timeout=6)
+        except sp.TimeoutExpired:
+            app.kill()
+            app.wait()
+    print('PASS desktop offer, phone without native dialog, independent matched confirmation, progress and stop')

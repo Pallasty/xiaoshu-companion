@@ -67,10 +67,25 @@ with TestClient(api.app) as client:
         assert denied['card'] is None and sid not in denied['text'] and '新记录' not in denied['text']
         assert '已保留关注' in denied['text']
         assert rt.freehand_sessions.focus.get('dad') is selected, 'phone read failure erased desktop focus'
-        binding = client.get(path+'binding', headers=other).json()
-        phone_ref = binding['reference']
-        assert phone_ref != bound['reference']
-        print(phone_ref, binding['selection'], flush=True)
+        def share(login, action, **kwargs):
+            response = client.post(path+'share', headers=login, json=dict(action=action, **kwargs))
+            assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+            assert sid not in response.text and 'reference' not in response.text
+            return response.json()
+
+        if stage == 'upgrade':
+            assert share(headers, 'offer', sid=sid)['state'] == 'offered'
+            assert client.post(path+'share', headers=other, json={'action':'accept'}).status_code == 400
+            pending = share(other, 'join')
+            assert pending['state'] == 'pending' and share(headers, 'check')['digits'] == pending['digits']
+            assert '不可用' in progress('我关注的任务怎么样了？')['text']
+            print(pending['digits'], flush=True)
+        else:
+            assert client.post(path+'share', headers=other, json={'action':'join'}).status_code == 404
+            binding = client.get(path+'binding', headers=other).json()
+            phone_ref = binding['reference']
+            assert phone_ref != bound['reference']
+            print(phone_ref, binding['selection'], flush=True)
         assert input() == 'phone-approved'
         # The phone can see activity without reading even the synthetic journal body.
         assert client.get(path+'sessions/'+sid, headers=other).status_code == 404
@@ -89,6 +104,9 @@ with TestClient(api.app) as client:
             later = progress('小舒，我关注的任务有新进展吗？')
             assert '上次查询后有新记录' in later['text'] and sid not in str(later)
             assert '还不能确认' in progress('做完了吗？')['text']
+        if stage == 'upgrade':
+            assert share(headers, 'stop')['state'] == 'stopped'
+            assert share(other, 'check')['state'] == 'absent'
         print('withdraw-phone', flush=True)
         assert input() == 'phone-revoked'
         revoked = progress('刚才那个任务怎么样了？')

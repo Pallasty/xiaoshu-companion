@@ -1,0 +1,5 @@
+.progress-share { flex:1 0 100%; box-sizing:border-box; min-width:0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 0; }
+.progress-share button.mini-btn { min-height:44px; max-width:100%; white-space:normal; }
+.progress-share button[hidden] { display:none !important; }
+.progress-share [role=status] { flex-basis:100%; font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
+#fhDialog #shareDesk { order:3; padding:0; }
