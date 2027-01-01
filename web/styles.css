@@ -3709,3 +3709,28 @@ body[data-thinking-motion="minimal"] .avatar-fx-overlay * { animation: none !imp
   .advanced-config-panel { padding: 10px; gap: 10px; }
   .advanced-categories button { font-size: 13px; }
 }
+
+/* A single transient observation; keep the action thumb-sized on small phones. */
+.visual-card[data-kind="task_focus"] {
+  border-color: #5ab5a1;
+  background: #f2fcf8;
+}
+.visual-card[data-kind="task_focus"] h2 { color: #135d52; }
+.visual-card[data-kind="task_focus"] ul {
+  list-style: none;
+  padding: 0;
+  color: #224c46;
+  overflow-wrap: anywhere;
+}
+.visual-card .focus-refresh {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: none;
+  border-radius: 12px;
+  background: #146858;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+}
+body[data-theme="aurora"] .visual-card[data-kind="task_focus"] ul { color: #e2e8f0; }

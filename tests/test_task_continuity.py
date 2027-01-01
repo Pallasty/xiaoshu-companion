@@ -147,3 +147,96 @@ def test_no_focus_leak_when_session_loses_visibility(env, local):
     local.fh.projects.clear()
     data = env.client.get(local.path, headers=local.headers).json()
     assert local.sid not in str(data) and data['focus_unavailable']
+
+
+@pytest.mark.parametrize('query', [
+    '小舒，帮我看看刚才那个任务做到哪一步了？', '我关注的任务做完了没？',
+    '之前那项任务还有在跑吗', '刚刚那个任务有新消息吗？', '我关注的 Freehand 会话有更新吗',
+    '上次那个任务现在什么情况？', '小舒，查一下我关注的任务',
+])
+def test_conversational_task_requests(query):
+    from server.task_focus import is_followup
+    assert is_followup(query)
+
+
+@pytest.mark.parametrize('query', ['做完了吗？', '那现在呢？', '我关注的任务继续执行',
+                                   '帮我看看刚才那道题', '怎么让刚才那个任务停下来？'])
+def test_not_a_standalone_task_request(query):
+    from server.task_focus import is_followup
+    assert not is_followup(query)
+
+
+def focus_reply(events):
+    reply, = [e for e in events if e.get('decision') == 'freehand_sessions']
+    return reply
+
+
+def test_phone_short_questions_compare_with_previous_answer(env, local, monkeypatch):
+    from tests.test_daily_readonly_role_workflows import voice_turn
+    ts = int(local.journal.stat().st_mtime) - 300
+    os.utime(local.journal, (ts, ts))
+    choose(env, local)
+    token = admin(env)[0]
+    os.utime(local.journal, (ts + 60, ts + 60))
+    monkeypatch.setattr(local.fh, 'sessions', lambda: pytest.fail('do not list other tasks'))
+    with connection(env) as ws:
+        first = focus_reply(text_turn(ws, '刚才那个任务怎么样了？', advanced_token=token))
+        assert '自关注后有新记录' in first['text']
+        assert first['card']['kind'] == 'task_focus'
+        assert '最近记录' in str(first['card']) and '尚未确认' in str(first['card'])
+        assert not any(x in str(first) for x in (local.sid, 'SECRET', '/demo', '任务跟踪'))
+        # The microphone sends an interrupt before the actual audio turn.
+        ws.send_json({'type': 'interrupt'})
+        assert ws.receive_json()['state'] == 'listening'
+        second = focus_reply(voice_turn(env, ws, '那现在呢？', member='dad', token=token))
+        assert '上次查询后未见新记录' in second['text']
+        os.utime(local.journal, (ts + 120, ts + 120))
+        assert '上次查询后有新记录' in ask(ws, token, '再查这项任务的进度')
+        assert ask(ws, token, '做完了吗？').startswith('还不能确认')
+    # Another terminal starts from the original focus, not this phone's most recent read.
+    with connection(env) as other:
+        assert '自关注后有新记录' in ask(other, token)
+    assert not env.calls and not env.store.list_turns(member_id='dad')
+    env.external.assert_not_awaited()
+
+
+def test_short_question_does_not_outlive_topic(env, local):
+    choose(env, local)
+    token = admin(env)[0]
+    with connection(env) as ws:
+        assert '未见新记录' in ask(ws, token)
+        text_turn(ws, '给我讲一个小故事', advanced_token=token)
+        events = text_turn(ws, '那现在呢？', advanced_token=token)
+        assert all(e.get('decision') != 'freehand_sessions' for e in events)
+
+
+@pytest.mark.parametrize('change', ['cancel', 'replace', 'expire', 'revoke'])
+def test_refresh_cannot_silently_change_target(env, local, monkeypatch, change):
+    choose(env, local)
+    token = admin(env)[0]
+    with connection(env) as ws:
+        assert '未见新记录' in ask(ws, token)
+        if change == 'cancel':
+            local.fh.focus.clear('dad')
+        elif change == 'replace':
+            choose(env, local)
+        elif change == 'expire':
+            monkeypatch.setattr(local.fh.focus, 'now', lambda: float('inf'))
+        else:
+            env.rt.revoke_advanced_token(token)
+        monkeypatch.setattr(local.fh, 'session_info', lambda *_: pytest.fail('unexpected read'))
+        reply = focus_reply(text_turn(ws, '再查这项任务的进度', advanced_token=token))
+        assert reply['card'] is None and '记录' not in reply['text']
+    assert not env.calls
+
+
+def test_short_question_timeout_and_timestamp_rollback():
+    from server import task_focus as focus
+    ref = focus.Checkpoint('demo', 100, 2000)
+    last = focus.LastAnswer(ref, 200, focus.time.monotonic() - 121)
+    assert not focus.continues_answer('那现在呢？', last)
+    text, card = focus.answer('刚才那个任务怎么样了？', ref, {'activity': 'idle', 'updated': 110}, last)
+    assert '无法判断' in text and '不一定' in text and '尚未确认' in str(card)
+    for activity in ('idle', 'running', 'unknown'):
+        text, _ = focus.answer('之前那项任务好了吗？', ref, {'activity': activity, 'updated': 210}, last)
+        assert text.startswith('还不能确认') and '有新记录' in text

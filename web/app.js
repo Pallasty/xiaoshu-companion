@@ -327,6 +327,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden && draftDialog.open) closeDraft(); });
 
   function clearPersonalAccess() {
+    clearFocusReply();
     if (recording || startingRecording) stopRecording(false);
     clearTimeout(personalTimer);
     personalKey = "";
@@ -1332,6 +1333,7 @@
   }
 
   function beginNewUserTurn(displayText) {
+    clearFocusReply();
     archiveCurrentTurnToHistory();
     const cleanQ = (displayText || "").replace(/^我：/, "").trim();
     userBubble.textContent = `我：${cleanQ}`;
@@ -1654,7 +1656,21 @@
     return a;
   }
 
-  function renderCard(card) {
+  function clearFocusReply() {
+    if (!currentReply?.taskFocus) return;
+    currentReply.taskFocus = false;
+    currentReply.fullText = '';
+    liveTurnMeta.botText = '';
+    botBubble.textContent = '';
+    renderCard(null);
+  }
+
+  function renderCard(card, taskFocus = false) {
+    if (visualCard.dataset.kind === 'task_focus') {
+      visualCard.querySelector('.focus-refresh')?.remove();
+      cardTitle.textContent = cardPoints.textContent = '';
+      delete visualCard.dataset.kind;
+    }
     const hasLinks = card && Array.isArray(card.links) && card.links.length > 0;
     const hasPoints = card && Array.isArray(card.points) && card.points.length > 0;
     if (!card || (!card.title && !hasPoints && !hasLinks)) {
@@ -1665,9 +1681,9 @@
       }
       return;
     }
-    const kind = CARD_KIND_ICON[card.kind] ? card.kind : "summary";
+    const kind = taskFocus ? 'task_focus' : (CARD_KIND_ICON[card.kind] ? card.kind : "summary");
     visualCard.dataset.kind = kind;
-    cardTitle.textContent = `${CARD_KIND_ICON[kind]}${card.title || "小树小笔记"}`;
+    cardTitle.textContent = `${taskFocus ? "" : CARD_KIND_ICON[kind]}${card.title || "小树小笔记"}`;
     cardPoints.innerHTML = "";
     (card.points || []).forEach((pt) => {
       const li = document.createElement("li");
@@ -1687,6 +1703,18 @@
       } else {
         cardLinks.classList.add("hidden");
       }
+    }
+    if (taskFocus) {
+      const refresh = document.createElement('button');
+      refresh.type = 'button';
+      refresh.className = 'focus-refresh';
+      refresh.textContent = '再查一次';
+      refresh.onclick = () => {
+        if (advancedUnlockToken && ws?.readyState === WebSocket.OPEN && !recording && !startingRecording) {
+          triggerQuestionTurn('再查这项任务的进度');
+        }
+      };
+      visualCard.appendChild(refresh);
     }
     visualCard.classList.remove("hidden");
     scrollFeedToBottom(false);
@@ -2887,6 +2915,7 @@
     skillResources.textContent = "";
     if (historyList) historyList.replaceChildren();
     relay?.cancel();
+    clearFocusReply();
     const prevTok = advancedUnlockToken;
     advancedUnlockToken = "";
     clearNodeTasks();
@@ -2923,6 +2952,7 @@
   });
 
   function unlockAdvancedConfigUI(token, ttlS, viaLabel) {
+    clearFocusReply();
     clearNodeTasks();
     advancedUnlockToken = token || "";
     loadSkills();
@@ -3884,6 +3914,8 @@
           break;
         }
         case "assistant_text": {
+          const taskFocus = msg.decision === 'freehand_sessions' && msg.card?.kind === 'task_focus';
+          if (taskFocus && (!advancedUnlockToken || msg.turn_id < activeTurnId)) break;
           if (msg.decision === "status_relay") {
             relay?.reset();
             beginNewUserTurn("跨端接力 · 状态摘要");
@@ -3892,6 +3924,7 @@
           clearReplyFallbackTimer();
           currentReply = {
             turnId: msg.turn_id || activeTurnId,
+            taskFocus,
             fullText: msg.text || "",
             emotion: msg.emotion || "happy",
             chunksShown: [],
@@ -3932,11 +3965,13 @@
             if (liveBotActions && msg.phase !== "bridge") {
               liveBotActions.classList.remove("hidden");
             }
-            liveTurnArchived = false;
+            // A live observation is not a reusable answer or a historical task result.
+            liveTurnArchived = taskFocus;
+            if (taskFocus) liveBotActions?.classList.add('hidden');
             scrollFeedToBottom(false);
           }
 
-          renderCard(msg.card);
+          renderCard(msg.card, taskFocus);
           routeBadge.classList.remove("hidden", "cloud");
           if (msg.route === "cloud") {
             routeBadge.classList.add("cloud");
@@ -3948,7 +3983,7 @@
           } else {
             routeBadge.textContent = msg.phase === "safety" ? "安全护栏" : "本地快答";
           }
-          metaLine.textContent = `路由=${msg.route}/${msg.phase} · 模型=${msg.elapsed_ms}ms`;
+          metaLine.textContent = taskFocus ? '可接着问“那现在呢？”' : `路由=${msg.route}/${msg.phase} · 模型=${msg.elapsed_ms}ms`;
           break;
         }
         case "audio_chunk": {

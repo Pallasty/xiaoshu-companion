@@ -276,6 +276,7 @@ class SessionRecord:
     avatar_id: str = "xiaoshu"
     active_task: asyncio.Task[None] | None = None
     last_routing_log_id: int = 0
+    last_focus_answer: task_focus.LastAnswer | None = field(default=None, repr=False)
     last_public_topic: str = ""
     public_lesson: str = ""
     public_lesson_until: float = 0.0
@@ -3623,6 +3624,8 @@ async def _handle_turn(
     if turn.turn_id != turn_id:
         return
 
+    # Consume only on an actual turn, not the microphone's preceding interrupt.
+    previous_focus, session.last_focus_answer = session.last_focus_answer, None
     done_sent = False
 
     diag: dict[str, Any] = {
@@ -3898,7 +3901,8 @@ async def _handle_turn(
                 await send({"type": "turn_done", "turn_id": turn_id})
             return
         # Keep desktop session information out of ordinary model prompts, history and speech transcripts.
-        followup = task_focus.is_followup(child_text)
+        continuing = task_focus.continues_answer(child_text, previous_focus)
+        followup = continuing or task_focus.is_followup(child_text)
         if followup or (re.search(r"free\s*hand|弗里汉德", child_text, re.I) and re.search(
             r"会话|进度|任务状态|历史记录|注入|发送消息|session", child_text, re.I
         )):
@@ -3913,12 +3917,15 @@ async def _handle_turn(
 
             reply_text = "请管理员先解锁高级配置，并在成员权限和角色工作流中允许节点任务。"
             rows = None
+            focus_card = None
             if followup and allowed():
                 fh = RUNTIME.freehand_sessions
                 mid = session.member_id
                 ref = fh.focus.get(mid)
                 if not ref:
-                    reply_text = '没有有效的关注任务。请在 Freehand 窗口选择会话并点“跨端关注”。'
+                    reply_text = '还没有关注任务。在电脑的 Freehand 窗口选中任务，点“跨端关注”就可以了。'
+                elif continuing and (not previous_focus or ref is not previous_focus.focus):
+                    reply_text = '上次的任务已变更或无法接续。请问“我关注的任务怎么样了？”来查当前任务。'
                 else:
                     try:
                         info = await member_call(RUNTIME, grant, fh.session_info, ref.sid)
@@ -3933,7 +3940,9 @@ async def _handle_turn(
                             fh.focus.clear(mid)
                             reply_text = '原会话已不可用，请在 Freehand 窗口重新选择。'
                         else:
-                            reply_text = task_focus.describe(ref, info)
+                            last = previous_focus if previous_focus and previous_focus.focus is ref else None
+                            reply_text, focus_card = task_focus.answer(child_text, ref, info, last)
+                            session.last_focus_answer = task_focus.LastAnswer(ref, info['updated'], time.monotonic())
             elif allowed():
                 try:
                     rows = await member_call(RUNTIME, grant, RUNTIME.freehand_sessions.sessions)
@@ -3953,7 +3962,7 @@ async def _handle_turn(
                 reply_text = (f"Freehand 可见 {len(rows)} 个会话，{running} 个正在运行，{unknown} 个状态未确认。{latest}"
                               "请在高级配置的 Freehand 窗口查看任务进展或确认发送消息。")
             await send({"type": "assistant_text", "text": reply_text, "route": "local", "phase": "direct",
-                        "decision": "freehand_sessions", "emotion": "gentle", "card": None, "turn_id": turn_id})
+                        "decision": "freehand_sessions", "emotion": "gentle", "card": focus_card, "turn_id": turn_id})
             if followup:
                 # A follow-up is answered only on the asking terminal. Do not forward
                 # via a previously paired status relay, even during speech synthesis.
@@ -5282,6 +5291,7 @@ async def _set_privacy_lock(source: SessionRecord, locked: bool) -> None:
 def _bind_session_member(session: SessionRecord, member: MemberProfile) -> None:
     """Switch a live WS session to a household member, hydrate history, and sync their voice + avatar."""
     if session.member_id != member.member_id:
+        session.last_focus_answer = None
         session.abort_playback()
         session.turn.close()
         _clear_personal(session, "member_switch" if (session.private_member or session.admin_header) else "")
@@ -5824,6 +5834,7 @@ async def companion_ws(ws: WebSocket):
                 )
 
             elif mtype == "stop":
+                session.last_focus_answer = None
                 await _cancel_active_turn(session)
                 session.state = "stopped"
                 await _send_json(ws, {"type": "stopped", "reason": "user_button", "turn_id": session.turn_seq})

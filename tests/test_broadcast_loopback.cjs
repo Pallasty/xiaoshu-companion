@@ -223,6 +223,17 @@ async function main() {
       input.value='刚才那个任务现在怎么样了？'; input.form.requestSubmit();
     });
     await pad.waitForFunction(()=>document.body.textContent.includes('自关注后有新记录'));
+    const focusCard = pad.locator('#visualCard[data-kind="task_focus"]');
+    assert.match(await focusCard.textContent(), /我关注的任务.*最近记录.*尚未确认/s);
+    await focusCard.getByRole('button', {name:'再查一次'}).tap();
+    await pad.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('上次查询后未见新记录'));
+    utimesSync(journal,1700000300,1700000300);
+    await pad.evaluate(()=>{
+      const input=document.querySelector('#textInput');
+      input.value='那现在呢？'; input.form.requestSubmit();
+    });
+    await pad.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('上次查询后有新记录'));
+    assert.equal(await pad.locator('.focus-refresh').count(),1);
     await pad.evaluate(()=>document.querySelector('#fhOpen').click());
     await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
     assert.equal(await pad.locator('#fhSession').inputValue(),sid);
