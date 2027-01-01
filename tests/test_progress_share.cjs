@@ -65,6 +65,13 @@ async function run() {
     const {page:desk,token} = await terminal(false);
     const {page:phone,token:phoneToken} = await terminal(true);
     assert.ok(token !== phoneToken);
+    if (live) {
+      assert.equal(await desk.locator('#singleWork').count(),0);
+      assert.equal(await phone.locator('#singleWork').count(),0);
+      await phone.locator('#checkWorkFocus').tap();
+      await phone.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('刷新列表不会自动关注'));
+      await phone.locator('#parentToggle').tap();
+    }
     if (paired) {
       if (direct) assert.equal(await desk.locator('#openCurrentWork').count(),0);
       console.log('PAIR');
@@ -93,6 +100,24 @@ async function run() {
       await tap(desk,'sharePhonestart');
       await desk.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('请用自己的手机'));
     } else {
+      // Exercise the direct form first, before the original list-based offer.
+      const direct = desk.locator('#singleWork');
+      await direct.locator('summary').tap();
+      await direct.locator('input').fill('20261227-111111-abcdef');
+      desk.once('dialog', d=>d.accept());
+      await direct.locator('button').tap();
+      await direct.getByText(/已关注。/).waitFor();
+      await tap(phone,'checkWorkFocus');
+      await phone.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('已关注一项工作'));
+      await tap(phone,'parentToggle');
+      desk.once('dialog', d=>d.accept());
+      await direct.locator('button').tap();
+      await direct.getByText(/已取消这次关注/).waitFor();
+      await tap(phone,'checkWorkFocus');
+      await phone.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('关注已取消'));
+      await tap(phone,'parentToggle');
+      assert.equal(historyOrList, 0);
+      await direct.locator('summary').tap();
       await tap(desk,'fhOpen');
       await tap(desk,'fhFocus');
       await tap(desk,'shareDeskoffer');
@@ -117,6 +142,11 @@ async function run() {
     assert.equal((await input.next()).value,'approved');
     await tap(phone,'sharePhonecheck');
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已分享'));
+    if (live) {
+      await tap(phone,'checkWorkFocus');
+      await phone.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('已关注一项工作'));
+      await tap(phone,'parentToggle');
+    }
     let projection;
     if (work) {
       await tap(phone,'sharePhoneask');
@@ -176,6 +206,18 @@ async function run() {
     await tap(desk,prefix+'check');
     await desk.waitForFunction(p=>document.getElementById(p+'Note').textContent.includes('没有可用'), prefix);
     if (native) assert.equal(historyOrList, 0);
+    if (live) {
+      const category = await phone.locator('#turnDiagnosticsRefresh').evaluate(el => el.closest('[data-category]').dataset.category);
+      await phone.locator(`#advancedCategories [data-select="${category}"]`).tap();
+      await phone.locator('#turnDiagnosticsSection > summary').tap();
+      await phone.locator('#turnDiagnosticsRefresh').tap();
+      await phone.waitForFunction(()=>document.querySelector('#turnDiagnosticsList').textContent.includes('已读取进度'));
+      const summary = await phone.locator('#turnDiagnosticsList').textContent();
+      assert.match(summary,/未找到关注/);
+      assert.match(summary,/关注有效/);
+      assert.match(summary,/本次读取不可用/);
+      assert.doesNotMatch(summary,/小舒研发|work-|abcdef|我关注的任务怎么样了/);
+    }
     assert.deepEqual(errors, []);
     if (work) {
       assert.ok(await phone.locator('#sharePhoneask').isHidden());

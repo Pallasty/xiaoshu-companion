@@ -144,7 +144,7 @@ def build_operations(runtime, resolve_admin, member_policy, can_access_freehand)
         if set(data) == {'clear'} and isinstance(data['clear'], str):
             if current and current.sid != data['clear']:
                 raise HTTPException(409, 'selection_changed')
-            fh.focus.clear(member)
+            fh.focus.end(member, 'cancelled')
             return {'sid': None}
         if set(data) != {'sid'} or not isinstance(data['sid'], str):
             raise HTTPException(400, 'session_required')

@@ -1,6 +1,7 @@
 """P4-B3: one explicit, ephemeral task reference per member, never a grant."""
 from __future__ import annotations
 
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -23,24 +24,47 @@ class TaskFocus:
 
     def __init__(self):
         self._entries: dict[str, Checkpoint] = {}
+        # Short-lived reason only. Never keep a cancelled/expired SID or sample.
+        self._ended: dict[str, tuple[str, float]] = {}
 
     def set(self, member: str, info: dict, *, sample: task_results.Sample | None = None) -> None:
         # Only a local selection can tag work, never a project path, title or query.
         topic = 'xiaoshu' if info.get('topic') == 'xiaoshu' and re.fullmatch(r'work-[0-9a-f]{32}', info['id']) else None
         self._entries[member] = Checkpoint(info['id'], info['updated'], self.now() + self.ttl, sample, topic)
+        self._ended.pop(member, None)
 
     def get(self, member: str) -> Checkpoint | None:
         current = self._entries.get(member)
         if current and self.now() >= current.expires:
             self.clear(member)
+            self._ended[member] = ('expired', current.expires + self.ttl)
             return None
         return current
 
     def clear(self, member: str) -> None:
         self._entries.pop(member, None)
+        self._ended.pop(member, None)
+
+    def end(self, member: str, reason: str) -> None:
+        if reason not in ('cancelled', 'unavailable'):
+            raise ValueError('invalid end reason')
+        if self.get(member) is not None:
+            self.clear(member)
+            self._ended[member] = (reason, self.now() + self.ttl)
+
+    def status(self, member: str) -> tuple[str, int]:
+        current = self.get(member)
+        if current:
+            return 'active', max(1, math.ceil(current.expires - self.now()))
+        reason, until = self._ended.get(member, ('missing', 0))
+        if self.now() >= until:
+            self._ended.pop(member, None)
+            return 'missing', 0
+        return reason, 0
 
     def reset(self) -> None:
         self._entries.clear()
+        self._ended.clear()
 
 
 @dataclass(frozen=True)
@@ -84,7 +108,27 @@ def source_matches(text: str, ref: Checkpoint) -> bool:
     return not (ref.sid.startswith('codex-') and re.search('freehand|弗里汉德', text, re.I))
 
 
+def asks_status(text: str) -> bool:
+    return bool(re.fullmatch(
+        r'(?:小舒|小树)?(?:帮我)?(?:看看|查一下|查看)?(?:我的?)?(?:跨端)?关注'
+        r'(?:状态|还有效吗|还剩多久|到期了吗|过期了吗|任务了吗|了任务吗)', _compact(text)))
+
+
+def describe_status(state: str, seconds: int) -> str:
+    if state == 'active':
+        duration = '不到 1 分钟' if seconds < 60 else f'约 {math.ceil(seconds / 60)} 分钟'
+        return f'已关注一项工作，还剩{duration}。关注不代表手机已获准查看进度。'
+    return {
+        'missing': '当前没有关注任务。在电脑上选定一项工作并确认跨端关注；刷新列表不会自动关注。',
+        'expired': '30 分钟的跨端关注已过期。请在电脑上重新确认这项工作。',
+        'cancelled': '这项跨端关注已取消。需要继续查看时，请在电脑上重新选定。',
+        'unavailable': '原会话已不可用。请在电脑上核对来源和查看权限，再重新关注。',
+    }[state]
+
+
 def is_followup(text: str) -> bool:
+    if asks_status(text):
+        return True
     if asks_xiaoshu(text):
         return True
     if re.fullmatch(rf'(?:小舒)?(?:我关注的)?Codex(?:那[个项])?(?:工作|任务|会话|线程)?(?:现在)?(?:{_PROGRESS})[呢啊呀]?',

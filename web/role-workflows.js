@@ -148,6 +148,8 @@
   }
 
   const diagList = $("turnDiagnosticsList");
+  const heading = $("turnDiagnosticsSection")?.querySelector('summary');
+  if (heading) heading.textContent = '语音、任务查询与受限对话诊断';
   const diagCheck = $("turnDiagnosticsStoreText");
   const diagStatus = $("turnDiagnosticsStatus");
   let diagSeq = 0;
@@ -160,7 +162,7 @@
   const intentNames = {
     home_status: "家庭设备查询", home: "家庭设备查询", assistant_status: "小舒状态查询",
     memory: "个人记忆", weather: "天气", story: "故事", incomplete: "未说完的句子",
-    conversation: "普通对话",
+    conversation: "普通对话", freehand_sessions: "工作进度",
   };
   const memberName = (id) => {
     const options = Array.from(document.querySelectorAll("#advTargetMemberSelect option"));
@@ -169,6 +171,13 @@
   };
   const fmt = (v) => typeof v === "number" ? v.toFixed(2) : "—";
 
+  const focusReasons = {
+    active: '关注有效（未读取任务）', missing: '未找到关注', expired: '关注已过期', cancelled: '已主动取消关注',
+    changed: '关注对象已变更或无法接续', unavailable: '原会话不可用', mismatch: '工作或工具不匹配',
+    read_unavailable: '本次读取不可用，关注保留', read_ok: '已读取进度，不代表任务完成',
+    unlock: '需同一家长重新解锁', terminal: '非个人终端', identity: '本轮身份未确认',
+    denied: '成员或工作流不允许查看', interrupted: '未取得查询结果',
+  };
   function renderDiagnostics(result) {
     if (!diagList) return;
     const until = Number(result.text_until || 0);
@@ -189,6 +198,12 @@
       const lines = [];
       const access = e.identity_locked ? "已锁定" : e.restricted ? "限制本轮" : "正常";
       lines.push(`${new Date(e.ts * 1000).toLocaleTimeString()} · ${memberName(e.member_id)} · ${e.input === "voice" ? "语音" : "文字"} · ${access}`);
+      if (e.focus_result) {
+        const reason = focusReasons[e.focus_result] || '状态未确认';
+        li.textContent = `${new Date(e.ts * 1000).toLocaleTimeString()} · ${e.input === 'voice' ? '语音' : '文字'} · 工作进度：${reason}`;
+        diagList.appendChild(li);
+        return;
+      }
       const v = e.voiceprint;
       if (v) {
         let text = `声纹：${vpReasons[v.reason] || v.reason || "未知"}`;

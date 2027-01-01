@@ -3,3 +3,5 @@
 .progress-share button[hidden] { display:none !important; }
 .progress-share [role=status] { flex-basis:100%; font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
 #fhDialog #shareDesk { order:3; padding:0; }
+/* The advanced-section is a column; a 100% basis would cover the next section. */
+#sharePhone { flex:0 0 auto; }

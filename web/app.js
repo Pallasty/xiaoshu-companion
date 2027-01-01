@@ -115,7 +115,12 @@
   const familyDailyModeCheck = document.getElementById("familyDailyModeCheck");
   let familyDailyModeEnabled = false;
   let privacyLocked = false, publicOnly = false;
-  const closeOperations = window.setupHomeOperations?.(() => advancedUnlockToken);
+  const closeOperations = window.setupHomeOperations?.(() => advancedUnlockToken, () => {
+    if (!advancedUnlockToken || ws?.readyState !== WebSocket.OPEN || recording || startingRecording) return false;
+    parentDrawer.classList.add('hidden');
+    triggerQuestionTurn('我的跨端关注还有效吗？');
+    return true;
+  }, () => detectSatelliteKind() === 'desktop');
   const resumeDaily = document.getElementById("resumeDaily");
   const advMemberPolicyHint = document.getElementById("advMemberPolicyHint");
   const advMemberBackendSelect = document.getElementById("advMemberBackendSelect");
@@ -3921,7 +3926,8 @@
         }
         case "assistant_text": {
           const compute = msg.decision === 'compute_center' && msg.card?.kind === 'compute_status';
-          const statusCard = compute || (msg.decision === 'freehand_sessions' && msg.card?.kind === 'task_focus');
+          const focusNotice = msg.decision === 'freehand_sessions' && msg.focus_notice === true;
+          const statusCard = compute || focusNotice || (msg.decision === 'freehand_sessions' && msg.card?.kind === 'task_focus');
           if (statusCard && (!advancedUnlockToken || msg.turn_id < activeTurnId)) break;
           if (msg.decision === "status_relay") {
             relay?.reset();
@@ -3991,7 +3997,7 @@
             routeBadge.textContent = msg.phase === "safety" ? "安全护栏" : "本地快答";
           }
           metaLine.textContent = compute ? (msg.card.scope === 'action' ? '能力说明' : '本次查询 · 不自动刷新')
-            : statusCard ? '可接着问“那现在呢？”' : `路由=${msg.route}/${msg.phase} · 模型=${msg.elapsed_ms}ms`;
+            : focusNotice ? '跨端关注 · 本机提示' : statusCard ? '可接着问“那现在呢？”' : `路由=${msg.route}/${msg.phase} · 模型=${msg.elapsed_ms}ms`;
           break;
         }
         case "audio_chunk": {

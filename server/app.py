@@ -3921,29 +3921,53 @@ async def _handle_turn(
         )):
             diag["intent"] = "freehand_sessions"
             grant = admin_token or session.admin_header
-            def allowed() -> bool:
+            def denial() -> str:
+                if identity_restricted:
+                    return 'identity'
+                if session.satellite_public_only or (followup and not _is_personal_terminal(session)):
+                    return 'terminal'
                 member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
-                return bool(not identity_restricted and not session.satellite_public_only
-                            and (not followup or _is_personal_terminal(session))
-                            and _can_access_freehand(member) and member.member_id == session.member_id
-                            and session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode))
+                if not member or member.member_id != session.member_id:
+                    return 'unlock'
+                if not _can_access_freehand(member) or not session.daily_access(
+                        family_daily_mode=RUNTIME.controls.family_daily_mode):
+                    return 'denied'
+                return ''
 
+            def allowed() -> bool:
+                return not denial()
+
+            denied = {
+                'identity': '这次没能确认说话人。请在自己的手机上解锁后改用文字查询。',
+                'terminal': '请在个人手机或个人电脑上独立解锁后查询，不能在共享终端查看。',
+                'unlock': '请在这台设备选择与电脑相同的家长，解锁高级配置后再问。',
+                'denied': '请核对成员隐私锁、节点任务权限和家长角色工作流。',
+            }
             reply_text = "请管理员先解锁高级配置，并在成员权限和角色工作流中允许节点任务。"
             rows = None
             focus_card = None
-            if followup and allowed():
+            if followup:
+                reason = denial()
+                diag['focus_result'] = reason or 'interrupted'
                 fh = RUNTIME.freehand_sessions
                 mid = session.member_id
-                ref = fh.focus.get(mid)
-                if task_focus.asks_xiaoshu(child_text) and (not ref or not task_focus.source_matches(child_text, ref)):
-                    reply_text = '请先在电脑上明确选择小舒研发这项工作并分享进度。没有查询其他任务。'
-                elif not ref:
-                    reply_text = ('还没有关注 Codex 任务，请先在电脑端确认要分享的工作。'
-                                  if re.search('codex', child_text, re.I) else
-                                  '还没有关注任务。在电脑的 Freehand 窗口选中任务，点“跨端关注”就可以了。')
+                ref = None if reason else fh.focus.get(mid)
+                if reason:
+                    reply_text = denied[reason]
+                elif task_focus.asks_status(child_text) or not ref:
+                    state, seconds = fh.focus.status(mid)
+                    diag['focus_result'] = state
+                    reply_text = task_focus.describe_status(state, seconds)
+                    if state == 'missing' and task_focus.asks_xiaoshu(child_text):
+                        reply_text = '请先在电脑上明确选择小舒研发这项工作并分享进度。没有查询其他任务。'
+                    elif state == 'missing' and re.search('codex', child_text, re.I):
+                        reply_text = '还没有关注 Codex 任务，请先在电脑端确认要分享的工作。'
                 elif not task_focus.source_matches(child_text, ref):
-                    reply_text = '当前关注的是另一种工具的任务，没有改选或查询它。'
+                    diag['focus_result'] = 'mismatch'
+                    reply_text = ('请先在电脑上明确选择小舒研发这项工作并分享进度。没有查询其他任务。'
+                                  if task_focus.asks_xiaoshu(child_text) else '当前关注的是另一种工具的任务，没有改选或查询它。')
                 elif continuing and (not previous_focus or ref is not previous_focus.focus):
+                    diag['focus_result'] = 'changed'
                     reply_text = '上次的任务已变更或无法接续。请问“我关注的任务怎么样了？”来查当前任务。'
                 else:
                     try:
@@ -3952,16 +3976,27 @@ async def _handle_turn(
                         info = None
                     if not session.owns(turn):
                         return
-                    if allowed():
-                        if fh.focus.get(mid) is not ref:
-                            reply_text = '关注的任务已变更或过期，请重新查询。'
-                        elif info is None:
-                            fh.focus.clear(mid)
-                            reply_text = '原会话已不可用，请在 Freehand 窗口重新选择。'
+                    reason = denial()
+                    if reason:
+                        diag['focus_result'] = reason
+                        reply_text = denied[reason]
+                    elif RUNTIME.freehand_sessions is not fh or fh.focus.get(mid) is not ref:
+                        diag['focus_result'] = 'changed'
+                        reply_text = '关注的任务已变更或过期，请重新查询。'
+                    elif info is None:
+                        if isinstance(fh, TaskClient):
+                            # A mobile grant may lapse while the desktop still has access.
+                            diag['focus_result'] = 'read_unavailable'
+                            reply_text = '这次查询暂时不可用，已保留关注。请核对电脑连接和手机的分享许可。'
                         else:
-                            last = previous_focus if previous_focus and previous_focus.focus is ref else None
-                            reply_text, focus_card = task_focus.answer(child_text, ref, info, last)
-                            session.last_focus_answer = task_focus.LastAnswer(ref, info['updated'], time.monotonic())
+                            fh.focus.end(mid, 'unavailable')
+                            diag['focus_result'] = 'unavailable'
+                            reply_text = task_focus.describe_status('unavailable', 0)
+                    else:
+                        last = previous_focus if previous_focus and previous_focus.focus is ref else None
+                        reply_text, focus_card = task_focus.answer(child_text, ref, info, last)
+                        session.last_focus_answer = task_focus.LastAnswer(ref, info['updated'], time.monotonic())
+                        diag['focus_result'] = 'read_ok'
             elif allowed():
                 try:
                     rows = await member_call(RUNTIME, grant, RUNTIME.freehand_sessions.sessions)
@@ -3981,7 +4016,8 @@ async def _handle_turn(
                 reply_text = (f"Freehand 可见 {len(rows)} 个会话，{running} 个正在运行，{unknown} 个状态未确认。{latest}"
                               "请在高级配置的 Freehand 窗口查看任务进展或确认发送消息。")
             await send({"type": "assistant_text", "text": reply_text, "route": "local", "phase": "direct",
-                        "decision": "freehand_sessions", "emotion": "gentle", "card": focus_card, "turn_id": turn_id})
+                        "decision": "freehand_sessions", "emotion": "gentle", "card": focus_card, "turn_id": turn_id,
+                        "focus_notice": bool(followup and not focus_card and allowed())})
             if followup:
                 # A follow-up is answered only on the asking terminal. Do not forward
                 # via a previously paired status relay, even during speech synthesis.
@@ -5179,7 +5215,17 @@ async def _handle_turn(
             await send({"type": "error", "message": "小树刚才走神了一下，我们再试一次吧！"})
             await send({"type": "turn_done", "turn_id": turn_id})
     finally:
-        if audio_bytes is not None or identity_restricted:
+        if 'focus_result' in diag:
+            # Same bounded store for text and voice. Never persist the session,
+            # source, transcripts, voiceprint or reply, even during text capture.
+            try:
+                turn_diagnostics.record(RUNTIME.store, {
+                    'member_id': turn.member_id, 'input': diag['input'], 'intent': 'freehand_sessions',
+                    'focus_result': diag['focus_result'], 'outcome': diag['outcome'],
+                })
+            except Exception as exc:
+                logger.warning("Failed to record focus category (%s)", type(exc).__name__)
+        elif audio_bytes is not None or identity_restricted:
             try:
                 diag.update(
                     member_id=turn.member_id,

@@ -106,13 +106,20 @@ def build_pair():
     # Only the upgrade receives sharing UI. Keep the protected app untouched.
     upgrade['server/task_focus.py'] = (c.ROOT/'server/task_focus.py').read_bytes()
     app = 'server/app.py'
-    start = b'                if not ref:\n'
-    end = b'                elif continuing and (not previous_focus or ref is not previous_focus.focus):'
-    # Use the same no-selection and wrong-tool replies as the development app.
+    # Only the task conversation and its text/voice diagnostic branch move forward.
+    current = (c.ROOT/app).read_bytes()
+    start = b'        # Keep desktop session information out of ordinary model prompts'
+    end = b'        if not frames and incomplete_utterance(child_text):'
+    section = c.once(c.section(current, start, end), b'fh.session_info, ref.sid', b'fh.focus_info, ref')
+    upgrade[app] = c.once(upgrade[app], c.section(upgrade[app], start, end), section)
+    start = b'        if audio_bytes is not None or identity_restricted:'
+    end = b'            try:\n                diag.update('
     upgrade[app] = c.once(upgrade[app], c.section(upgrade[app], start, end),
-                          c.section((c.ROOT/app).read_bytes(), b'                if task_focus.asks_xiaoshu(', end))
+                          c.section(current, b"        if 'focus_result' in diag:", end))
     upgrade['server/progress_share.py'] = (c.ROOT/'server/progress_share.py').read_bytes()
     ops = 'server/parent_operations.py'
+    upgrade[ops] = c.once(upgrade[ops], b'            fh.focus.clear(member)',
+                          b"            fh.focus.end(member, 'cancelled')")
     upgrade[ops] = c.once(upgrade[ops], b'    return router', b'''    from .progress_share import register_share
     register_share(router, runtime, authorize)
     return router''')
@@ -121,6 +128,19 @@ def build_pair():
         '30 分钟内，在另一台个人设备独立解锁后问“刚才那个任务怎么样了？”'.encode(),
         '已关注 30 分钟。点“分享进度到手机”，确认后手机最多查看 5 分钟。'.encode())
     js = 'web/app.js'
+    controls = (c.ROOT/home).read_bytes()
+    block = c.section(controls, b'  // B52 focus controls:', b'    closePanel();')
+    upgrade[home] = c.once(upgrade[home], b'  function clear() {\n', block)
+    upgrade[home] = c.once(upgrade[home], b'function setupHomeOperations(getGrant)',
+                           b'function setupHomeOperations(getGrant, askStatus, desktop)')
+    upgrade['web/role-workflows.js'] = (c.ROOT/'web/role-workflows.js').read_bytes()
+    page = (c.ROOT/js).read_bytes()
+    for start, end in ((b'  const closeOperations =', b'  const resumeDaily ='),
+                       (b'          const statusCard = compute', b'          if (statusCard &&'),
+                       (b'            : statusCard ?', '`路由='.encode())):
+        new_start = {b'          const statusCard = compute': b'          const focusNotice =',
+                     b'            : statusCard ?': b'            : focusNotice ?'}.get(start, start)
+        upgrade[js] = c.once(upgrade[js], c.section(upgrade[js], start, end), c.section(page, new_start, end))
     hook = b'  let advancedUnlockToken = "";'
     upgrade[js] = c.once(upgrade[js], hook, hook + '''
   const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply, detectSatelliteKind, () => {

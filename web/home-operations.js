@@ -1,5 +1,5 @@
 // Native dialog, untrusted journal content rendered strictly as text nodes.
-window.setupHomeOperations = function setupHomeOperations(getGrant) {
+window.setupHomeOperations = function setupHomeOperations(getGrant, askStatus, desktop) {
   const el = id => document.getElementById(id);
   const dialog = el('fhDialog'), select = el('fhSession'), log = el('fhLog');
   const status = el('fhStatus'), note = el('fhNote'), input = el('fhInput');
@@ -214,7 +214,86 @@ window.setupHomeOperations = function setupHomeOperations(getGrant) {
       if (current()) state.textContent = '心跳通道未连接或未授权。可关闭此窗口，继续查看开发任务。';
     }
   };
+  // B52 focus controls: no history or task lookup on page load.
+  const checkFocus = node('button', '查看关注状态');
+  checkFocus.id = 'checkWorkFocus'; checkFocus.type = 'button'; checkFocus.className = 'mini-btn';
+  checkFocus.style.minHeight = '44px';
+  const focusNote = node('div'); focusNote.setAttribute('role', 'status');
+  if (askStatus) {
+    el('fhOpen').parentElement.append(checkFocus, focusNote);
+    checkFocus.onclick = event => {
+      if (!event.isTrusted || document.hidden || !getGrant()) return;
+      focusNote.textContent = askStatus() ? '' : '请等连接恢复或录音结束，再查看关注状态。';
+    };
+  }
+  const pairedOnly = Boolean(document.documentElement.dataset.desktopPair);
+  function setupDirect() {
+  // Desktop-only compatibility candidate for the original, authenticated focus API.
+  // No task discovery, URLs, persistence, new login or history request.
+  const direct = (() => {
+    if (window.top !== window || /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) ||
+        (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) return () => {};
+    const box = node('details');
+    box.id = 'singleWork';
+    const heading = node('summary', '只关注一项工作 · 不开历史');
+    const help = node('p', '从已打开的 Freehand 工作页复制 # 后面的编号。只粘贴你获准查看的这一项，不要粘贴完整网址。');
+    const field = node('input');
+    field.type = 'text'; field.autocomplete = 'off'; field.spellcheck = false;
+    field.setAttribute('aria-label', '选定工作的编号');
+    field.autocapitalize = 'none';
+    const action = node('button', '关注这一项');
+    action.type = 'button'; action.className = 'mini-btn';
+    const message = node('div'); message.setAttribute('role', 'status');
+    box.append(heading, help, field, action, message);
+    el('fhOpen').closest('.advanced-section').prepend(box);
+    let selected = '', generation = 0;
+    function reset() {
+      generation++;
+      selected = field.value = message.textContent = '';
+      box.open = action.disabled = field.hidden = false;
+      action.textContent = '关注这一项';
+    }
+    action.onclick = async event => {
+      const token = getGrant(), n = generation;
+      if (!event.isTrusted || !token || document.hidden || action.disabled) return;
+      const ending = Boolean(selected);
+      const id = selected || field.value.trim();
+      if (!/^[0-9]{8}-[0-9]{6}-[a-f0-9]{6,32}$/.test(id)) {
+        field.value = '';
+        message.textContent = '请只粘贴工作编号。没有发出查询。';
+        return;
+      }
+      const question = ending ? '取消这一项关注？' : '确认这是你获准查看的工作？将替换原关注，同一家长的个人设备可查询 30 分钟。';
+      if (!confirm(`${question}\n${id}`) || token !== getGrant() || n !== generation || document.hidden) return;
+      field.value = '';
+      action.disabled = true;
+      try {
+        const result = await api('/api/parent/freehand/focus', ending ? {clear:id} : {sid:id});
+        if (n !== generation || token !== getGrant()) return;
+        if (result.sid !== (ending ? null : id) || (!ending && result.expires_in_s !== 1800)) throw Error();
+        selected = ending ? '' : id;
+        field.hidden = !ending;
+        action.textContent = ending ? '关注这一项' : '取消这次关注';
+        message.textContent = ending ? '已取消这次关注。' : '已关注。请在自己的手机上独立解锁，问“我关注的任务进度如何？”';
+      } catch (_) {
+        if (n === generation && token === getGrant()) message.textContent = '关注状态未确认，未自动重试。请核对权限与工作编号。';
+      } finally {
+        if (n === generation) action.disabled = false;
+      }
+    };
+    return reset;
+  })();
+    return direct;
+  }
+  let clearDirect = () => {};
+  // Satellite constants are initialized later in app.js.
+  Promise.resolve().then(() => {
+    if (!pairedOnly && (!desktop || desktop())) clearDirect = setupDirect();
+  });
+  // End B52 focus controls.
   function clear() {
+    clearDirect();
+    focusNote.textContent = '';
     closePanel();
     resetHeartbeat();
     forgetReceipt();

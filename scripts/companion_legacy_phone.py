@@ -15,7 +15,8 @@ from scripts.verify_task_boundary import SID, seed
 
 def desktop_asset():
     old = c.blob(c.BASE, 'web/home-operations.js')
-    insert = (c.ROOT/'scripts/legacy_direct_focus.js.in').read_bytes()
+    insert = c.section((c.ROOT/'web/home-operations.js').read_bytes(),
+                       b'  // Desktop-only compatibility candidate', b'    return direct;')
     hook = b'  function clear() {\n'
     return c.once(old, hook, insert + hook + b'    direct();\n')
 
