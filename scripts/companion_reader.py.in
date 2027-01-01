@@ -1,0 +1,70 @@
+"""In-process synthetic client only; projected inputs mounted by companion_integrated."""
+import asyncio
+import os
+from pathlib import Path
+import socket
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from fastapi.testclient import TestClient
+
+assert {name for _, name in socket.if_nameindex()} == {'lo'} and os.environ['HOME'] == '/tmp'
+assert not any(Path(p).exists() for p in ('/home', '/run/user', '/source', '/fixture/tasks.db', '/fixture/sessions'))
+for path in ('/app', '/run/tasks', '/run/receipt', '/run/presence'):
+    assert os.statvfs(path).f_flag & os.ST_RDONLY
+from server import app as api
+from server.ab_bridge import AbStatus
+from server.task_broker import TaskClient
+from tests.test_daily_readonly_role_workflows import connection, text_turn
+
+stage = os.environ['PHASE']
+rt = api.RUNTIME
+assert isinstance(rt.freehand_sessions, TaskClient) and not rt.freehand_sessions.can_send()
+assert not rt.home_gateway.internet_router.allow_reboot
+rt.controls.family_daily_mode = True
+rt.ab.get_status = AsyncMock(return_value=AbStatus(True, 'demo'))
+rt.router.check_fast_llm_health = AsyncMock(return_value=True)
+api._stream_tts_reply = AsyncMock()
+api.node_directory._cpu = lambda: 'CPU 12%'
+api.node_directory._resources = lambda: ['CPU 12%']
+api.record_and_sync_op_logs = AsyncMock()
+sid = '20261227-111111-abcdef'
+with TestClient(api.app) as client:
+    assert rt.store.get_setting('stage') == {'guard':'','upgrade':'guard','fallback':'upgrade'}[stage]
+    rt.store.set_setting('stage',stage)
+    headers = {'X-Advanced-Token':rt.issue_advanced_token('dad')[0]}
+    path = '/api/parent/freehand/'
+    def get(resource):
+        return client.get('/api/parent/' + resource, headers=headers)
+    assert get('node_tasks').status_code == 410
+    assert get('freehand/sessions').status_code == 503
+    bound = get('freehand/binding').json()
+    assert bound['member'] == 'dad' and bound['independent'] and not bound['heartbeat_only']
+    print(bound['reference'],flush=True)
+    assert input() == 'approved'
+    # A second phone login has to obtain its own grant.
+    other = {'X-Advanced-Token':rt.issue_advanced_token('dad')[0]}
+    assert client.get(path+'sessions', headers=other).status_code == 503
+    rows = get('freehand/sessions').json()
+    assert not rows['can_send'] and not rows['can_rehearse']
+    assert [s['id'] for s in rows['sessions']] == [sid]
+    assert client.post(path+'focus', json={'sid':sid}, headers=headers).status_code == 200
+    history = get('freehand/sessions/'+sid)
+    assert history.status_code == 200 and 'HIDDEN' not in history.text
+    status = asyncio.run(rt.home_gateway.internet_router.status())
+    assert status['reachable'] is True and status['uptime_s'] == 1234
+    directory = get('device-directory?scope=nodes')
+    assert directory.status_code == 200 and '心跳有效' in directory.text
+    with connection(SimpleNamespace(client=client)) as ws:
+        def ask(text, intent):
+            events = text_turn(ws,text,advanced_token=headers['X-Advanced-Token'])
+            return next(e['text'] for e in events if e.get('decision')==intent)
+        assert '未见新记录' in ask('刚才那个任务怎么样了？','freehand_sessions')
+        if stage == 'upgrade':
+            overview = ask('家庭计算中心','compute_center')
+            assert '仅有近期 AB 心跳' in overview and '关注后未见新记录' in overview
+            assert '没有本人验收记录' in ask('我关注的任务验收了吗？','freehand_sessions')
+        print('withdraw',flush=True)
+        assert input() == 'revoked'
+        assert '不可用' in ask('刚才那个任务怎么样了？','freehand_sessions')
+        assert get('freehand/sessions').status_code == 503
+        assert get('node_tasks').status_code == 410

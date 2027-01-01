@@ -1,0 +1,193 @@
+"""Build and exercise the B43-A pair with existing restricted readers. Not an installer."""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess as sp
+import sys
+import tempfile
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import verify_companion_candidate as c
+from scripts.companion_unit_rehearsal import MANIFEST
+
+
+# The pre-B39 version already contains the bounded clients and revocation plumbing.
+BRIDGE = c.PARENT
+
+
+def adapter(server, ref):
+    # Keep the B43-A closed route and the B39–41 or pre-B39 conversation, respectively.
+    app = c.blob(ref, 'server/app.py')
+    start = b'@app.get("/api/parent/node_tasks")'
+    end = b'@app.get("/api/household/history")'
+    app = c.once(app, c.section(app, start, end), c.section(server, start, end))
+    app = c.once(app, b'from .parent_workspace import query_node_tasks\n', b'')
+    app = c.once(app, b'self.freehand_sessions = FreehandSessions.configured()', b'''self.freehand_sessions = TaskClient()
+        if self.freehand_sessions.heartbeat_only:
+            raise RuntimeError('task reader required')
+''')
+    app = c.once(app, b'node_directory.check_windows_boundary()\nRUNTIME = CompanionRuntime()', b'''def _require_views():
+    import os
+    from . import presence_view
+    if ('XIAOSHU_ROUTER_RECEIPT' not in os.environ or any(k in os.environ for k in (
+            'XIAOSHU_ROUTER_SSH', 'SSH_AUTH_SOCK', 'XIAOSHU_ROUTER_REHEARSAL_VIEW',
+            'XIAOSHU_HEARTBEAT_VIEW', 'XIAOSHU_WINDOWS_NODE', 'XIAOSHU_WINDOWS_BINDING'))):
+        raise RuntimeError('restricted readers required')
+    presence_view.mounted()
+
+
+_require_views()
+RUNTIME = CompanionRuntime()''')
+    app = c.once(app, b'    node_directory.check_windows_boundary()', b'    _require_views()')
+    app = c.once(app, b"    if allow_presence:\n        await node_directory.recheck_windows(entries if scope == 'nodes' else nodes)\n", b'')
+    return app
+
+
+def common():
+    # No new submission/rehearsal API. Reuse the original router confirmation routes.
+    parent = 'server/parent_operations.py'
+    ops = c.blob(BRIDGE, parent)
+    ops = c.once(ops, c.section(ops, b"    @router.get('/freehand/heartbeat/binding')",
+                               b"    @router.get('/freehand/sessions')"), b'')
+    old = c.blob(c.BASE, parent)
+    ops = ops[:ops.index(b'    def rehearsal_action(')] + old[old.index(b'    def reboot_action('):]
+    nodes = c.blob(c.BASE, 'server/node_directory.py')
+    nodes = c.once(nodes, c.section(nodes, b'def _presence(', b'async def _observe('), b'''def _presence(node: str, *, now: int) -> str:
+    from . import presence_view
+    try:
+        return presence_view.read(node, now)
+    except (ValueError, OSError, RuntimeError, KeyError):
+        return 'AB heartbeat unavailable'
+
+
+''')
+    files = {f'server/{key}.py': c.blob(BRIDGE, f'server/{key}.py') for key in (
+        'task_broker', 'internet_router', 'router_executor', 'router_receipt', 'presence_view')}
+    # Rebinding must not expose the broker's synthetic rehearsal mode either.
+    files['server/task_broker.py'] = c.once(files['server/task_broker.py'],
+        b'self.rehearsal = not self.heartbeat_only', b'self.rehearsal = False')
+    return files | {parent: ops, 'server/node_directory.py': nodes}
+
+
+def build_pair():
+    upgrade, guard = c.closed_pair()
+    manifest = dict(base=c.BASE, parent=c.PARENT, donor=c.DONOR, sha256=c.digests(upgrade),
+                    fallback_sha256=c.digests(guard), production='HOLD', aggregate='retired-both-sides')
+    if hashlib.sha256((json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()).hexdigest() != MANIFEST:
+        raise ValueError('B43-A drift')
+    for files, ref in ((upgrade, c.DONOR), (guard, BRIDGE)):
+        files.update(common())
+        files['server/app.py'] = adapter(files['server/app.py'], ref)
+    name = 'server/compute_center.py'
+    center = upgrade[name]
+    center = c.once(center, b'from . import node_directory as nodes',
+                    b'from . import node_directory as nodes\nfrom .task_broker import member_call')
+    upgrade[name] = c.once(center, b'asyncio.to_thread(fh.session_info, ref.sid)',
+                           b'member_call(runtime, grant, fh.session_info, ref.sid)')
+    return upgrade, guard
+
+
+def exchange(proc, data, expected):
+    from scripts.verify_router_boundary import line
+    proc.stdin.write(json.dumps(data)+'\n')
+    proc.stdin.flush()
+    assert line(proc) == expected
+
+
+def invoke(tree, state, root, phase):
+    from scripts.verify_router_boundary import line
+    from scripts.verify_task_boundary import SID, seed
+    from server import presence_view, router_receipt
+    source, presence, receipt = root/'source', root/'projection', root/'receipt'
+    for folder in (source, source/'view', source/'ledger', presence, presence/'view', receipt):
+        folder.mkdir(mode=0o700)
+    seed(source)
+    with closing(sqlite3.connect(source/'tasks.db')) as db, db:
+        db.execute("INSERT INTO agent_presence VALUES ('win','only-win','/demo',?)",(presence_view.wall(),))
+    registry = root/'registry.json'
+    registry.write_text(json.dumps({'windows':{'host':'fixture','ab_node':'only-win'}}))
+    registry.chmod(0o600)
+    presence_view.publish(presence, source/'tasks.db', registry)
+    router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
+    cmd = c.sandbox(tree, root/'empty', 'broker')
+    cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
+                  '--bind', source/'ledger', '/source/ledger', '--setenv','PYTHONUNBUFFERED','1']
+    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo'])
+    reader = c.sandbox(tree, state, phase)
+    for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
+                         (receipt,'/run/receipt'),(registry,'/run/registry.json')):
+        reader[-2:-2] = ['--ro-bind',folder,view]
+    for key, value in {'TASK_VIEW':'/run/tasks','PRESENCE_VIEW':'/run/presence',
+                       'ROUTER_RECEIPT':'/run/receipt/'+router_receipt.NAME,
+                       'NODE_REGISTRY':'/run/registry.json','RUNTIME_DIR':'/fixture',
+                       'HOUSEHOLD_DB':'/fixture/demo.db','AB_DB':'/fixture/family/state.db',
+                       'AB_CLI_BIN':'/bin/false','DEFAULT_MEMBER_ID':'dad'}.items():
+        reader[-2:-2] = ['--setenv','XIAOSHU_'+key,value]
+    reader.extend(['-c', (c.ROOT/'scripts/companion_reader.py.in').read_text()])
+    def start(args):
+        return sp.Popen(['/usr/bin/systemd-run','--user','--quiet','--wait','--pipe','--collect',
+                         '-p','NoNewPrivileges=yes','-p','Restart=no','-p','RuntimeMaxSec=50',
+                         '-p','UnsetEnvironment=SSH_AUTH_SOCK','--',*args], text=True,stdin=sp.PIPE,stdout=sp.PIPE)
+    with start(cmd) as broker:
+        try:
+            assert line(broker) == 'ready'
+            with start(reader) as web:
+                try:
+                    ref = line(web)
+                    assert len(ref) == 64 and ref.isalnum()
+                    exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
+                                         ttl=40,rights=['sessions','history'],reference=ref),'approved')
+                    web.stdin.write('approved\n'); web.stdin.flush()
+                    assert line(web) == 'withdraw'
+                    exchange(broker,dict(op='revoke',reference=ref),'revoked')
+                    web.stdin.write('revoked\n'); web.stdin.flush()
+                    assert web.wait(timeout=16)==0
+                finally:
+                    if web.poll() is None:
+                        web.terminate()
+            broker.stdin.close()
+            assert broker.wait(timeout=8)==0
+        finally:
+            if broker.poll() is None:
+                broker.terminate()
+    assert not any((source/'view').iterdir())
+    print('PASS',phase,'restricted task, revoke, router receipt, single heartbeat, closed aggregate',flush=True)
+
+
+def main():
+    if (len(sys.argv)!=1 or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+            or not sys.dont_write_bytecode or not __debug__):
+        raise SystemExit('Use the non-root project venv with -IB')
+    upgrade, guard = build_pair()
+    pair = {'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
+    print('pair SHA256:', hashlib.sha256(json.dumps(pair, sort_keys=True).encode()).hexdigest(), flush=True)
+    with tempfile.TemporaryDirectory(prefix='xs-readers-',dir='/tmp') as tmp:
+        base = Path(tmp)
+        state = base/'family'
+        state.mkdir(mode=0o700)
+        trees = {}
+        for label, files in [('guard',guard),('upgrade',upgrade)]:
+            tree = base/('tree-'+label)
+            c.prepare(tree)
+            for name, content in files.items():
+                (tree/name).write_bytes(content)
+            (tree/'scripts').mkdir()
+            for name in ('task_broker.py','task_grants.py','task_receipts.py'):
+                (tree/'scripts'/name).write_bytes(c.blob(BRIDGE,'scripts/'+name))
+            trees[label] = tree,c.manifest(tree)
+        for phase in ('guard','upgrade','fallback'):
+            tree, expected = trees['upgrade' if phase=='upgrade' else 'guard']
+            root = base/phase
+            (root/'empty').mkdir(parents=True)
+            assert c.manifest(tree)==expected
+            invoke(tree,state,root,phase)
+            assert c.manifest(tree)==expected
+    print('HOLD: no real Freehand delivery or confirmed router control in this composition')
+
+
+if __name__ == '__main__':
+    main()
