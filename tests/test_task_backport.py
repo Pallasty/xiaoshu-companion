@@ -25,3 +25,16 @@ def test_drift_must_not_be_patched(path):
     source[path] += b'\n'
     with pytest.raises(ValueError):
         probe.backport(source)
+
+
+def test_owner_candidate_replaces_only_summary_read_and_view():
+    original = {p: probe.blob(probe.BASE, p) for p in probe.TARGETS}
+    old = probe.backport(original)
+    scoped = probe.owner_candidate(original)
+    assert scoped.keys() == old.keys()
+    server = scoped['server/app.py']
+    assert server.startswith(old['server/app.py'].split(probe.START)[0])
+    assert server.endswith(old['server/app.py'].split(probe.END)[1])
+    assert b'query_node_tasks(' not in server.split(probe.START)[1].split(probe.END)[0]
+    assert b'owner-v1' in server and b'owner-v1' in scoped['web/app.js']
+    assert b'last_heartbeat_at' not in scoped['web/app.js'].split(b'async function refreshNodeTasks()')[1].split(b'async function saveAgentPolicy')[0]

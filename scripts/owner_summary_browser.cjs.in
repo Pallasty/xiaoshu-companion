@@ -1,0 +1,33 @@
+    // Continues the pinned B35 in-memory, offline Playwright fixture after application startup.
+    const counts = {ok:true,summary:'owner-v1',unclosed:2,recent:1,stale:1,unknown:1};
+    const refresh = (body,status=200) => page.evaluate(async reply => {
+      window.reply = reply;
+      await fixture.refreshNodeTasks();
+      return document.getElementById('nodeTasksList').textContent;
+    }, {status,body});
+    assert.match(await refresh(counts), /未结束会话 2.*60 秒内 1.*超过 60 秒 1.*时间未确认 1/);
+    assert.deepEqual(await page.evaluate(()=>calls[0]),
+      ['/api/parent/node_tasks?member_id=dad&summary=owner-v1','GET','fixture']);
+    for (const body of [{ok:true,active_sessions:[{cwd:'PRIVATE'}]}, {...counts,pid:123},
+                        {...counts,recent:9}, {...counts,unknown:-1}, {...counts,unclosed:'PRIVATE'}]) {
+      const text = await refresh(body);
+      assert.match(text,/无法确认/);
+      assert.doesNotMatch(text,/PRIVATE|未结束会话/);
+    }
+    assert.match(await refresh({},409),/归属未确认/);
+    assert.match(await refresh({},403),/授权/);
+    await refresh(counts);
+    await page.evaluate(()=>fixture.selectAdvTargetMember('mom'));
+    assert.equal(await page.locator('#nodeTasksList').textContent(), '');
+    await page.evaluate(async body => {
+      window.reply = {body,status:200,hold:true};
+      const pending = fixture.refreshNodeTasks();
+      fixture.lockAdvancedConfig();
+      resume(); await pending;
+    }, counts);
+    assert.equal(await page.locator('#nodeTasksList').textContent(), '');
+    assert.deepEqual(errors, []);
+    console.log('PASS: owner-only counts, rejected legacy/extra fields, member change and relock');
+  } finally { await browser.close(); }
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

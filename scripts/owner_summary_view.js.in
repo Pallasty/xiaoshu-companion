@@ -1,0 +1,33 @@
+  async function refreshNodeTasks() {
+    const member = getAdvTargetMemberObj();
+    const grant = advancedUnlockToken;
+    if (!nodeTasksList || !grant || member?.role !== 'parent') return;
+    const version = ++nodeTasksVersion;
+    nodeTasksMember = member.member_id;
+    const current = () => version === nodeTasksVersion && grant === advancedUnlockToken &&
+      nodeTasksMember === getAdvTargetMemberObj()?.member_id;
+    nodeTasksList.classList.remove('hidden');
+    nodeTasksList.textContent = '正在核对本人任务…';
+    try {
+      const resp = await privateFetch(`/api/parent/node_tasks?member_id=${encodeURIComponent(member.member_id)}&summary=owner-v1`, {cache:'no-store'});
+      if (!current()) return;
+      if (!resp.ok) {
+        nodeTasksList.textContent = resp.status === 409 ? '任务归属未确认，未读取任务' :
+          [401,403].includes(resp.status) ? '本人授权不足或已过期' : '任务来源暂不可用';
+        return;
+      }
+      const d = await resp.json().catch(() => null);
+      if (!current()) return;
+      const fields = ['unclosed','recent','stale','unknown'];
+      if (d?.ok !== true || d.summary !== 'owner-v1' || Object.keys(d).length !== 6 ||
+          !fields.every(k => Number.isSafeInteger(d[k]) && d[k] >= 0 && d[k] <= 8) ||
+          d.recent + d.stale + d.unknown > 8 || d.unclosed > d.recent + d.stale + d.unknown) {
+        nodeTasksList.textContent = '无法确认本人摘要，请核对版本';
+        return;
+      }
+      nodeTasksList.textContent = `本人获准范围 · 未结束会话 ${d.unclosed}。刷新时心跳：60 秒内 ${d.recent}，` +
+        `超过 60 秒 ${d.stale}，时间未确认 ${d.unknown}。不代表在线或任务完成。`;
+    } catch (_) {
+      if (current()) nodeTasksList.textContent = '网络异常，无法确认本人摘要';
+    }
+  }

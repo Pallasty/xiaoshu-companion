@@ -1,0 +1,82 @@
+# Offline overlay for the legacy service only. No enrollment or client-provided bindings.
+from dataclasses import dataclass as _owner_record
+
+
+@_owner_record(frozen=True)
+class _SummaryScope:
+    owner: str
+    expires: float  # CLOCK_BOOTTIME deadline, never persisted
+    # Trusted exact (session, started_at, cwd, node, project) tuples, not directory grants.
+    entries: tuple
+
+
+_summary_scopes: dict[str, _SummaryScope] = {}
+
+
+def _owner_counts(entries):
+    import sqlite3
+    from contextlib import closing
+    from .parent_workspace import DEFAULT_AB_STATE_DB
+
+    if not isinstance(entries, tuple) or not 1 <= len(entries) <= 8:
+        raise ValueError('no unambiguous scope')
+    seen = set()
+    open_count = 0
+    stamps = []
+    with closing(sqlite3.connect(DEFAULT_AB_STATE_DB.as_uri() + '?mode=ro', uri=True, timeout=.4)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA query_only=ON')
+        db.execute('BEGIN')
+        if db.execute("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('sessions','agent_presence')").fetchone() != (2,):
+            raise ValueError('unknown schema')
+        for sid, start, cwd, node, project in entries:
+            if (not all(type(s) is str and s.strip() for s in (sid, cwd, node, project))
+                    or type(start) is not int or start <= 0 or sid in seen):
+                raise ValueError('invalid binding')
+            seen.add(sid)
+            # Require one unique session incarnation. Never read names, PID, plans or messages.
+            row, = db.execute('''SELECT started_at = ? AND cwd COLLATE BINARY = ?,
+                                       ended_at IS NULL OR ended_at = 0 OR ended_at = ''
+                                  FROM sessions WHERE id COLLATE BINARY = ? LIMIT 2''',
+                              (start, cwd, sid)).fetchall()
+            if row[0] != 1:
+                raise ValueError('stale binding')
+            open_count += row[1]
+            rows = db.execute('''SELECT last_heartbeat_at FROM agent_presence
+                                 WHERE session_id COLLATE BINARY = ? AND cwd COLLATE BINARY = ?
+                                   AND node COLLATE BINARY = ? AND project COLLATE BINARY = ? LIMIT 2''',
+                              (sid, cwd, node, project)).fetchall()
+            (stamp,), = rows or [(None,)]
+            stamps.append(stamp if type(stamp) is int and stamp >= start else None)
+    now = int(time.time())
+    recent = sum(t is not None and 0 <= now - t <= 60 for t in stamps)
+    stale = sum(t is not None and now - t > 60 for t in stamps)
+    return dict(unclosed=open_count, recent=recent, stale=stale, unknown=len(stamps) - recent - stale)
+
+
+@app.get("/api/parent/node_tasks")
+async def get_parent_node_tasks(request: Request, member_id: str | None = None, summary: str | None = None):
+    import sqlite3
+    grant = request.headers.get('X-Advanced-Token')
+
+    def permitted():
+        member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
+        return bool(member and member.member_id == member_id and _can_access_freehand(member))
+
+    def valid(scope):
+        return (scope is not None and scope is _summary_scopes.get(member_id) and scope.owner == member_id
+                and time.clock_gettime(time.CLOCK_BOOTTIME) < scope.expires)
+
+    denied = JSONResponse({'ok': False}, status_code=403, headers={'Cache-Control': 'no-store'})
+    if not permitted() or summary != 'owner-v1':
+        return denied
+    scope = _summary_scopes.get(member_id)
+    if not valid(scope):
+        return JSONResponse({'ok': False, 'error': 'scope_unconfirmed'}, status_code=409)
+    try:
+        counts = await asyncio.to_thread(_owner_counts, scope.entries)
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
+        return JSONResponse({'ok': False}, status_code=503)
+    if not permitted() or not valid(scope):
+        return denied
+    return JSONResponse({'ok': True, 'summary': 'owner-v1', **counts})

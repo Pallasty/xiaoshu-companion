@@ -9,6 +9,7 @@ import pytest
 
 # Check isolation before importing the temporary server or allocating data.
 PHASE = os.environ.get('PHASE')
+OWNER = os.environ.get('OWNER_TEST') == '1'
 if (PHASE not in ('baseline', 'candidate', 'rollback') or Path.cwd() != Path('/app')
         or os.environ.get('HOME') != '/tmp' or {n for _, n in socket.if_nameindex()} != {'lo'}
         or not os.statvfs('/app').f_flag & os.ST_RDONLY):
@@ -52,19 +53,24 @@ def test_transition(env, monkeypatch):
         assert (path == store.get_setting('fixture_asset')) == (PHASE == 'rollback')
     asset = client.get(path)
     assert asset.content == js.read_bytes() and 'no-cache' in asset.headers['cache-control']
-    assert ('function heartbeatAge(' in asset.text) == (PHASE == 'candidate')
+    marker = 'owner-v1' if OWNER else 'function heartbeatAge('
+    assert (marker in asset.text) == (PHASE == 'candidate')
     assert client.get(TASK).status_code == 403
     token, headers = admin(env)
-    start = int(time.time())
-    result = client.get(TASK, headers=headers)
-    assert result.status_code == 200 and result.headers['cache-control'] == 'no-store'
-    data = result.json()
-    assert data['ok'] and data['active_sessions'][0]['id'] == 's'
-    assert data['recent_plans'][0]['plan_id'] == 'p' and data['online_presence'][0]['last_heartbeat_at'] == 1
-    if PHASE == 'candidate':
-        assert start <= data['checked_at'] <= int(time.time()) and 'db_path' not in data
+    if OWNER and PHASE == 'candidate':
+        assert client.get(TASK, headers=headers).status_code == 403
+        assert client.get(TASK + '&summary=owner-v1', headers=headers).status_code == 409
     else:
-        assert 'checked_at' not in data
+        start = int(time.time())
+        result = client.get(TASK, headers=headers)
+        assert result.status_code == 200 and result.headers['cache-control'] == 'no-store'
+        data = result.json()
+        assert data['ok'] and data['active_sessions'][0]['id'] == 's'
+        assert data['recent_plans'][0]['plan_id'] == 'p' and data['online_presence'][0]['last_heartbeat_at'] == 1
+        if PHASE == 'candidate':
+            assert start <= data['checked_at'] <= int(time.time()) and 'db_path' not in data
+        else:
+            assert 'checked_at' not in data
     env.rt.revoke_advanced_token(token)
     assert client.get(TASK, headers=headers).status_code == 403
     assert db.read_bytes() == before
@@ -75,8 +81,8 @@ def test_transition(env, monkeypatch):
 
 @pytest.mark.parametrize('case', ['other_member', 'relock', 'unavailable'])
 def test_candidate_guards(env, monkeypatch, case):
-    if PHASE != 'candidate':
-        pytest.skip('candidate only')
+    if PHASE != 'candidate' or OWNER:
+        pytest.skip('B36 only; B37 uses separate owner guards')
     token, headers = admin(env)
     calls = []
 

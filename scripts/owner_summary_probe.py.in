@@ -1,0 +1,87 @@
+"""Only injected into the B37 sandbox candidate, never into the running service."""
+from tests.test_transition import TASK, api, admin, env, parent_workspace  # noqa: F401
+import sqlite3
+import time
+import pytest
+
+
+@pytest.fixture
+def owner(env, tmp_path, monkeypatch):
+    db = tmp_path / 'private.db'
+    now = int(time.time())
+    with sqlite3.connect(db) as sql:
+        sql.executescript('''CREATE TABLE sessions(id,started_at,cwd,ended_at,proc_pid);
+            CREATE TABLE agent_presence(session_id,cwd,node,project,last_heartbeat_at,name);
+            INSERT INTO sessions VALUES ('other',1,'/secret',NULL,1234);
+            INSERT INTO agent_presence VALUES ('other','/secret','n','p',1,'hidden');''')
+        for sid, stamp in [('a', now), ('b', now-3600), ('c', now+3600)]:
+            sql.execute("INSERT INTO sessions VALUES (?,1,'/secret',?,888)", (sid, 2 if sid == 'b' else None))
+            sql.execute("INSERT INTO agent_presence VALUES (?,'/secret','n','p',?,'private')", (sid, stamp))
+    monkeypatch.setattr(parent_workspace, 'DEFAULT_AB_STATE_DB', db)
+    monkeypatch.setattr(api, 'query_node_tasks', lambda **kw: pytest.fail('unscoped read'))
+    entries = tuple((sid, 1, '/secret', 'n', 'p') for sid in 'abc')
+    scope = api._SummaryScope('dad', time.clock_gettime(time.CLOCK_BOOTTIME) + 30, entries)
+    monkeypatch.setattr(api, '_summary_scopes', {'dad': scope})
+    return admin(env)[1], scope
+
+
+URL = TASK + '&summary=owner-v1'
+
+
+def test_owner_only(env, owner):
+    headers, _ = owner
+    reply = env.client.get(URL, headers=headers)
+    assert reply.status_code == 200 and reply.headers['cache-control'] == 'no-store'
+    assert reply.json() == dict(ok=True, summary='owner-v1', unclosed=2, recent=1, stale=1, unknown=1)
+
+
+@pytest.mark.parametrize('reason', ['missing', 'expired', 'wrong_owner', 'other_member', 'legacy', 'locked'])
+def test_no_access_before_query(env, owner, monkeypatch, reason):
+    headers, scope = owner
+    monkeypatch.setattr(api, '_owner_counts', lambda *_: pytest.fail('unexpected read'))
+    url = URL
+    if reason == 'missing':
+        api._summary_scopes.clear()
+    elif reason == 'expired':
+        api._summary_scopes['dad'] = api._SummaryScope('dad', 0, scope.entries)
+    elif reason == 'wrong_owner':
+        api._summary_scopes['dad'] = api._SummaryScope('mom', scope.expires, scope.entries)
+    elif reason == 'other_member':
+        url = URL.replace('dad', 'mom')
+    elif reason == 'legacy':
+        url = TASK
+    else:
+        env.store.set_setting('privacy_lock:dad', '1')
+    reply = env.client.get(url, headers=headers)
+    assert reply.status_code in (403, 409) and 'unclosed' not in reply.json()
+
+
+@pytest.mark.parametrize('change', ['revoke', 'replace', 'lock'])
+def test_recheck(env, owner, monkeypatch, change):
+    headers, scope = owner
+    read = api._owner_counts
+
+    def interrupted(entries):
+        counts = read(entries)
+        if change == 'lock':
+            env.store.set_setting('privacy_lock:dad', '1')
+        elif change == 'replace':
+            api._summary_scopes['dad'] = api._SummaryScope('dad', scope.expires, scope.entries)
+        else:
+            api._summary_scopes.clear()
+        return counts
+
+    monkeypatch.setattr(api, '_owner_counts', interrupted)
+    result = env.client.get(URL, headers=headers)
+    assert result.status_code == 403 and result.json() == {'ok': False}
+
+
+@pytest.mark.parametrize('change', ['incarnation', 'duplicate', 'no_table'])
+def test_no_partial_summary(env, owner, change):
+    headers, _ = owner
+    with sqlite3.connect(parent_workspace.DEFAULT_AB_STATE_DB) as db:
+        db.execute({'incarnation': "UPDATE sessions SET started_at=10 WHERE id='b'",
+                    'duplicate': "INSERT INTO agent_presence SELECT * FROM agent_presence WHERE session_id='a'",
+                    'no_table': 'DROP TABLE sessions'}[change])
+    result = env.client.get(URL, headers=headers)
+    assert result.status_code == 503 and result.json() == {'ok': False}
