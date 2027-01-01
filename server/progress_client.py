@@ -21,8 +21,11 @@ class ProgressClient(TaskClient):
 
     def focus_info(self, ref):
         result = call(self.path, 'progress', sid=ref.sid, selection=self._selections.get(ref))
+        states = ('idle', 'running', 'unknown')
+        if ref.sid.startswith('codex-'):
+            states = ('idle', 'running', 'approval', 'input', 'waiting_both', 'unloaded', 'error')
         if (not isinstance(result, dict) or set(result) != {'activity', 'updated'}
-                or result['activity'] not in ('idle', 'running', 'unknown')
+                or result['activity'] not in states
                 or type(result['updated']) is not int or result['updated'] < 0):
             raise ValueError('invalid progress')
         return result

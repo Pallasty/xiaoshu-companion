@@ -145,3 +145,11 @@ python -IB scripts/verify_companion_candidate.py --keep-candidate
 **验证**：沿用 B47 的离线条件，运行 `python -IB scripts/companion_integrated.py --paired`，追加 `--elapsed` 实际等待 130 秒。可选 `XS_TEST_STATIC_WEB` 加载本机 Freehand 发行包静态页面。测试不再请求旧的 `/binding` 传递关联引用，由隔离 GTK 与本次登录经过代理核对；手机登录独立。已批准任务与成员仍使用合成输入，程序点击图形控件。没有启用真实授权供给、部署、安装常驻组件或 iPhone 真机体验。真实试用需本人确认具体的工作任务与可用范围。
 
 [Codex、Cursor 会话接口对照](AGENT_SESSION_INTERFACES.md)：只评估，不接入真实查询或指令投递。
+
+## B49 · 问进度时也能问“需要我确认吗？”
+
+[Codex 单线程接入说明](AGENT_SESSION_INTERFACES.md#b49--codex-单线程进度升级候选非正式接入)。升级树复用 B48 一次性电脑关联和最多 5 分钟的手机窗口，不接受网页指定的 Codex 线程。Freehand 的锁和时间只说明活动及记录变化，无法证明是否卡住或需要操作。保护树不增加分享界面；两版保留旧任务汇总停用。
+
+在 B48 的隔离条件下，项目虚拟环境运行 `python -IB scripts/companion_integrated.py --codex`，合成 App Server 响应通过实际代理、GTK 及两个浏览器上下文验证：匹配两端数字，明确选择，批准前不可查，工具不符不串读，批准后连续追问，结束后不可查。`--paired` 复测 Freehand；无参数复测保护树 → 升级树 → 保护树。`tests/test_codex_progress.py` 覆盖活动标志、请求错配、超时、撤权和结果边界。以上均不以真实会话为夹具。
+
+实际单任务试用仅在本机对本人明确指定的一项 Freehand 工作做锁状态与记录修改时间比较；不打开日志正文、不列出其他任务。观察到运行中与记录更新，不是跨设备投递、代码完成、正式切换或 iPhone 本人验收。授权不延伸至其他任务、Codex 真实来源或后台采集。

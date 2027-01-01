@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False, handoff=False, paired=False, alias=None):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -38,7 +38,9 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
     try:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
         mode = 'timed' if elapsed else 'native' if native else 'web'
-        if handoff:
+        if alias:
+            mode = 'codex'
+        elif handoff:
             mode = 'handoff-timed' if elapsed else 'handoff'
             if paired:
                 mode = 'paired-timed' if elapsed else 'paired'
@@ -51,7 +53,7 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
                 assert ref == 'PAIR' if paired else len(ref) == 64 and ref.isalnum()
                 if native:
                     from scripts.companion_native_probe import exercise
-                    exercise(control, browser, source, ref, elapsed=elapsed, handoff=handoff, paired=paired)
+                    exercise(control, browser, source, ref, elapsed=elapsed, handoff=handoff, paired=paired, alias=alias)
                 else:
                     assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
                                         reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
@@ -74,6 +76,8 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         except sp.TimeoutExpired:
             app.kill()
             app.wait()
+    if alias:
+        print('PASS synthetic Codex thread/read, approval, input, idle without completion, withdrawal')
     if handoff and 'XS_TEST_STATIC_WEB' in env:
         print('PASS installed static Freehand JS + synthetic data + GTK + two Chrome contexts')
     print('PASS desktop offer, phone without native dialog, independent matched confirmation, progress and stop')

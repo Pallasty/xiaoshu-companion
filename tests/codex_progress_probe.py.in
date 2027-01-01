@@ -1,0 +1,27 @@
+# Synthetic private RPC in the isolated broker only. Never imported by the app.
+import os
+from pathlib import Path
+from scripts.codex_progress import CodexBroker
+from scripts.task_broker import listen
+
+root = Path('/source')
+assert os.statvfs(root).f_flag & os.ST_RDONLY and not Path('/home').exists()
+thread = '01900000-0000-7000-8000-000000000001'
+reads = []
+
+
+def rpc(request, *, timeout):
+    assert request == dict(method='thread/read', id=request['id'], params=dict(threadId=thread, includeTurns=False))
+    assert timeout == 1 and request['id'] not in reads
+    reads.append(request['id'])
+    flags = ['waitingOnApproval'] if len(reads) == 4 else ['waitingOnUserInput']
+    status = dict(type='active', activeFlags=flags) if len(reads) < 6 else dict(type='idle')
+    row = dict(id=thread, cwd='/demo', status=status, updatedAt=1780000000+len(reads),
+               turns=[], preview='HIDDEN', path='/demo/HIDDEN')
+    return dict(id=request['id'], result=dict(thread=row))
+
+
+broker = CodexBroker(root, member='dad', project='/demo', thread_id=thread, rpc=rpc)
+print(broker.alias, flush=True)  # private pipe to the test desktop, not Web
+listen(broker, root, progress_window=True)
+assert len(reads) == 6

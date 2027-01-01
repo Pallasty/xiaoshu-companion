@@ -23,7 +23,8 @@ class Assistant:
     """Own the independent control channel while the local window is open."""
     def __init__(self, control, member, reference, choices, *, current=False):
         self.choices = tuple(choices)
-        pairing = reference is None and current and len(self.choices) == 1
+        pairing = reference is None and len(self.choices) == 1 and (
+            current or re.fullmatch('codex-[0-9a-f]{32}', self.choices[0].sid))
         if ((not pairing and not re.fullmatch('[a-f0-9]{64}', reference or '')) or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)
                 or not 1 <= len(self.choices) <= 32
                 or len({c.label for c in self.choices}) != len(self.choices)
@@ -151,7 +152,7 @@ class Assistant:
             if self.control({'op':'link_end'}) != 'ended':
                 raise ValueError('link not closed')
             return
-        active = self.state != 'ended' and (self.selected is not None or self.listening)
+        active = self.state != 'ended' and (self.registered or self.selected is not None or self.listening)
         self.state, self.ticket = 'ended', None
         if active and self.control(dict(op='revoke', reference=self.reference)) != 'revoked':
             raise ValueError('withdrawal unconfirmed')

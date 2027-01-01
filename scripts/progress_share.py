@@ -5,8 +5,8 @@ import secrets
 import re
 
 from scripts.task_grants import Grant
-from server.freehand_sessions import FreehandSessions, _SID
-from scripts.progress_window import ProgressBroker, Window, identity
+from server.freehand_sessions import _SID
+from scripts.progress_window import ProgressBroker, Window
 
 
 @dataclass
@@ -86,8 +86,8 @@ class ShareBroker(ProgressBroker):
         result = super().control(dict(data, op='approve', ttl=45, rights=['sessions']))
         grant = self.authority.entries[key]
         try:
-            FreehandSessions(self.sessions.home, {grant.project}).session_info(grant.sid)
-            self.picked[key] = identity(self.sessions.home/'sessions'/grant.sid)
+            self._progress(grant.project, grant.sid)
+            self.picked[key] = self._source(grant.sid)
         except (ValueError, OSError) as exc:
             self.authority.entries[key] = None
             raise ValueError('task unavailable') from exc
@@ -143,7 +143,7 @@ class ShareBroker(ProgressBroker):
                         return 'declined'
                     grant = row.grant
                     try:
-                        if identity(self.sessions.home/'sessions'/grant.sid) != row.source:
+                        if self._source(grant.sid) != row.source:
                             raise ValueError('source changed')
                         super().control(dict(op='watch', reference=row.phone, member=member,
                                              sid=grant.sid, project=grant.project,
@@ -183,9 +183,9 @@ class ShareBroker(ProgressBroker):
             key = a.identify(packet['proof'], self.generation)
             check = {'op': 'sessions'}
             grant = a.check(key, packet['member'], check)
-            if key not in self.picked or identity(self.sessions.home/'sessions'/grant.sid) != self.picked[key]:
+            if key not in self.picked or self._source(grant.sid) != self.picked[key]:
                 raise ValueError('desktop selection required')
-            info = FreehandSessions(self.sessions.home, {grant.project}).session_info(grant.sid)
+            info = self._progress(grant.project, grant.sid)
             if a.check(key, packet['member'], check) is not grant:
                 raise ValueError('selection changed')
             return {'id': grant.sid, 'updated': info['updated']}
@@ -207,7 +207,7 @@ class ShareBroker(ProgressBroker):
                     self._drop(member)
                     row = None
                 if not row:
-                    source = identity(self.sessions.home/'sessions'/grant.sid)
+                    source = self._source(grant.sid)
                     if key in self.picked and source != self.picked[key]:
                         raise ValueError('source changed')
                     row = Offer(key, selection, grant, source, secrets.token_hex(32))

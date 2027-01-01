@@ -1,4 +1,4 @@
-"""P4-B3: one explicit, ephemeral Freehand reference per member, never a grant."""
+"""P4-B3: one explicit, ephemeral task reference per member, never a grant."""
 from __future__ import annotations
 
 import re
@@ -62,17 +62,27 @@ _RESULT = {
 }
 _RESULT_QUERY = '|'.join(_RESULT.values())
 _PROGRESS = (r'怎么样了?|什么情况|有(?:新)?(?:进展|更新|消息|变化|结果)吗|做到哪(?:一步|儿)?了|'
+             r'需要我(?:回复|确认|做什么)吗|在等我(?:回复|确认)?吗|卡住了吗|'
              rf'到哪一步了|{_RESULT_QUERY}|还有?在(?:运行|跑|做)吗|'
              r'(?:进展|进度|状态)(?:如何)?')
 
 
+def source_matches(text: str, ref: Checkpoint) -> bool:
+    if re.search('codex', text, re.I):
+        return ref.sid.startswith('codex-')
+    return not (ref.sid.startswith('codex-') and re.search('freehand|弗里汉德', text, re.I))
+
+
 def is_followup(text: str) -> bool:
+    if re.fullmatch(rf'(?:小舒)?(?:我关注的)?Codex(?:那[个项])?(?:工作|任务|会话|线程)?(?:现在)?(?:{_PROGRESS})[呢啊呀]?',
+                    _compact(text), re.I):
+        return True
     if re.fullmatch(r'(?:小舒|小树)?那?我关注的任务呢', _compact(text)):
         return True
     match = re.fullmatch(
         r'(?:小舒|小树)?(?:请)?(?:帮我)?(?P<check>看看|查一下|检查一下|再查一下)?'
         r'(?:(?:刚才|刚刚|之前|上次|方才)(?:的)?(?:那[个项])?|(?:我)?(?:关注|跨端关注)的)'
-        r'(?:Freehand|弗里汉德)?(?:任务|会话)(?:现在|目前|最新|的|现在的|的最新)?'
+        r'(?:Freehand|弗里汉德|Codex)?(?:任务|会话|工作)(?:现在|目前|最新|的|现在的|的最新)?'
         rf'(?P<question>{_PROGRESS})?(?:呢|啊|呀)?', _compact(text), re.I)
     return bool(match and (match['check'] or match['question']))
 
@@ -86,12 +96,26 @@ def continues_answer(text: str, last: LastAnswer | None) -> bool:
         rf'(?:小舒|小树)?(?:那|它)?(?:现在呢|再查一下|再看看|(?:现在)?(?:{_PROGRESS})(?:呢|啊|呀)?)', compact))
 
 
+_CODEX = {
+    'approval': 'Codex 正在等你确认，请到电脑上查看请求',
+    'input': 'Codex 正在等你回复，请到电脑上补充信息',
+    'waiting_both': 'Codex 正在等你确认和回复，请到电脑上查看',
+    'running': 'Codex 正在运行，暂未报告需要你操作',
+    'idle': 'Codex 会话现在空闲，但不一定已经做完了',
+    'unloaded': '这个 Codex 服务没有加载该会话，无法确认它是否仍在运行',
+    'error': 'Codex 报告系统错误，无法确认任务结果',
+}
+
+
 def answer(question: str, checkpoint: Checkpoint, info: dict, last: LastAnswer | None) -> tuple[str, dict]:
-    state = {'running': '会话运行中', 'idle': '会话空闲', 'unknown': '运行状态未确认'}[info['activity']]
+    codex = checkpoint.sid.startswith('codex-')
+    states = _CODEX if codex else {'running': '会话运行中', 'idle': '会话空闲', 'unknown': '运行状态未确认'}
+    state = states[info['activity']]
     updated = time.strftime('%m月%d日 %H:%M', time.localtime(info['updated']))
     baseline = last.updated if last else checkpoint.updated
     since = '上次查询后' if last else '自关注后'
-    change = since + ('有新记录' if info['updated'] > baseline else '未见新记录')
+    noun = '线程更新' if codex else '新记录'
+    change = since + ('有' if info['updated'] > baseline else '未见') + noun
     if info['updated'] < baseline:
         change = '记录时间比之前早，无法判断是否有更新'
     compact = _compact(question)
@@ -105,10 +129,14 @@ def answer(question: str, checkpoint: Checkpoint, info: dict, last: LastAnswer |
         text = f'{missing[intent]}。{change}。'
     elif intent == 'result':
         text = f'还不能确认是否做完了。{change}。'
+    elif codex:
+        text = f'{state}。{change}。'
+    elif re.search('需要我|在等我|卡住', compact):
+        text = f'{state}。仅凭活动状态，无法确认是否卡住或需要你操作。'
     elif info['activity'] == 'idle':
         text = f'{change}。会话现在空闲，但不一定已经做完了。'
     else:
         text = f'{change}。{state}。'
-    card = {'kind': 'task_focus', 'title': '我关注的任务',
-            'points': [state, f'最近记录 · {updated}', '最终结果 · 尚未确认']}
+    card = {'kind': 'task_focus', 'title': 'Codex · 我关注的任务' if codex else '我关注的任务',
+            'points': [state, ('线程更新' if codex else '最近记录') + f' · {updated}', '最终结果 · 尚未确认']}
     return text, card

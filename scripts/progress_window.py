@@ -5,7 +5,7 @@ import re
 
 from scripts.task_broker import Broker
 from scripts.task_grants import Grant
-from server.freehand_sessions import FreehandSessions, _SID
+from server.freehand_sessions import FreehandSessions
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,13 @@ def identity(folder: Path):
 
 
 class ProgressBroker(Broker):
+    def _source(self, sid):
+        return identity(self.sessions.home/'sessions'/sid)
+
+    def _progress(self, project, sid):
+        info = FreehandSessions(self.sessions.home, {project}).session_info(sid)
+        return {'activity': info['activity'], 'updated': info['updated']}
+
     def control(self, data):
         if not isinstance(data, dict):
             raise ValueError
@@ -36,7 +43,7 @@ class ProgressBroker(Broker):
         project, sid, seconds = data['project'], data['sid'], data['seconds']
         if (not a.valid(key) or not a.valid(selection) or project not in a.projects
                 or not isinstance(member, str) or not re.fullmatch('[A-Za-z0-9_-]{1,64}', member)
-                or not isinstance(sid, str) or not _SID.fullmatch(sid)
+                or not a.valid_sid(sid)
                 or type(seconds) is not int or not 1 <= seconds <= 300):
             raise ValueError
         # Share the ordinary revocation table, never any ordinary rights. A watch
@@ -45,11 +52,9 @@ class ProgressBroker(Broker):
             a.require_link()
             if key in a.entries or len(a.entries) >= 192:
                 raise ValueError
-            folder = self.sessions.home/'sessions'/sid
-            reader = FreehandSessions(self.sessions.home, {project})
             try:
-                reader.session_info(sid)
-                source = identity(folder)
+                self._progress(project, sid)
+                source = self._source(sid)
             except OSError as exc:
                 raise ValueError('session unavailable') from exc
             a.require_link()
@@ -78,12 +83,11 @@ class ProgressBroker(Broker):
                 return entry
 
         grant = checked()
-        folder = self.sessions.home/'sessions'/sid
-        if isinstance(grant, Window) and identity(folder) != grant.source:
+        if isinstance(grant, Window) and self._source(sid) != grant.source:
             raise ValueError('session replaced')
-        info = FreehandSessions(self.sessions.home, {grant.project}).session_info(sid)
-        if isinstance(grant, Window) and identity(folder) != grant.source:
+        info = self._progress(grant.project, sid)
+        if isinstance(grant, Window) and self._source(sid) != grant.source:
             raise ValueError('session replaced')
         if checked() is not grant:
             raise ValueError('authorization changed')
-        return {'activity': info['activity'], 'updated': info['updated']}
+        return info

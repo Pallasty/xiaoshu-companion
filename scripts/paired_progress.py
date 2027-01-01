@@ -9,6 +9,8 @@ from server.freehand_sessions import _SID
 
 
 class PairedBroker(ShareBroker):
+    pick_operation = 'pick_current'
+
     def __init__(self, root, projects):
         if len(projects) != 1:
             raise ValueError('one approved project required')
@@ -51,7 +53,7 @@ class PairedBroker(ShareBroker):
             if op == 'link_listen' and self.phase == 'new' and set(data) == {'op','member','project','sid'}:
                 member, sid = data['member'], data['sid']
                 if (not isinstance(member,str) or not re.fullmatch('[A-Za-z0-9_-]{1,64}',member)
-                        or not isinstance(sid,str) or not _SID.fullmatch(sid) or data['project'] not in self.projects):
+                        or not self.authority.valid_sid(sid) or data['project'] not in self.projects):
                     raise ValueError
                 self.member, self.sid = member, sid
                 self.phase, self.until = 'waiting', self.authority.clock() + 120
@@ -66,10 +68,11 @@ class PairedBroker(ShareBroker):
                 return self.key  # independent native pipe only
             if self.phase != 'linked':
                 raise ValueError('local confirmation required')
-            if op in ('listen_current','get_current','pick_current','desktop_state'):
+            if op in (self.pick_operation, 'desktop_state') or (
+                    self.pick_operation == 'pick_current' and op in ('listen_current', 'get_current')):
                 if data.get('reference') != self.key or data.get('member', self.member) != self.member:
                     raise ValueError
-                if op == 'pick_current' and (data.get('sid') != self.sid or data.get('project') not in self.projects):
+                if op == self.pick_operation and (data.get('sid') != self.sid or data.get('project') not in self.projects):
                     raise ValueError
             elif op not in ('accept','decline'):
                 raise ValueError
@@ -106,7 +109,7 @@ class PairedBroker(ShareBroker):
                 raise ValueError
             if op in ('suggest','selected') and key != self.key:
                 raise ValueError
-            if op == 'suggest' and packet.get('sid') != self.sid:
+            if op == 'suggest' and (self.pick_operation != 'pick_current' or packet.get('sid') != self.sid):
                 raise ValueError
         return super().dispatch(packet)
 

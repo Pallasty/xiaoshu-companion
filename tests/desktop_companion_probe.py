@@ -19,9 +19,12 @@ def exchange(data):
 
 
 reference = input()
-paired = reference == 'PAIR'
+codex = reference.startswith('codex-')
+paired = codex or reference == 'PAIR'
 handoff = '--handoff' in sys.argv
 chosen = Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')
+if codex:
+    chosen = Choice('Codex · 家庭工作演示', '/demo', reference)
 choices = (chosen,) if paired else (Choice('另一项工作','/demo','20261227-130000-bbbbbb'), chosen)
 a = Assistant(pipe_control(0, 1), 'dad', None if paired else reference, choices, current=handoff)
 w = DesktopWindow(a)
@@ -56,7 +59,7 @@ def drive():
             assert w.begin.get_sensitive() and a.selected is None
         else:
             assert not w.begin.get_sensitive() and w.pick.get_active() == -1
-            w.pick.set_active(1)
+            w.pick.set_active(0 if codex else 1)
         w.begin.clicked()
         assert a.state == 'ready'
         steps.append('selected')

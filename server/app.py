@@ -3936,7 +3936,11 @@ async def _handle_turn(
                 mid = session.member_id
                 ref = fh.focus.get(mid)
                 if not ref:
-                    reply_text = '还没有关注任务。在电脑的 Freehand 窗口选中任务，点“跨端关注”就可以了。'
+                    reply_text = ('还没有关注 Codex 任务，请先在电脑端确认要分享的工作。'
+                                  if re.search('codex', child_text, re.I) else
+                                  '还没有关注任务。在电脑的 Freehand 窗口选中任务，点“跨端关注”就可以了。')
+                elif not task_focus.source_matches(child_text, ref):
+                    reply_text = '当前关注的是另一种工具的任务，没有改选或查询它。'
                 elif continuing and (not previous_focus or ref is not previous_focus.focus):
                     reply_text = '上次的任务已变更或无法接续。请问“我关注的任务怎么样了？”来查当前任务。'
                 else:

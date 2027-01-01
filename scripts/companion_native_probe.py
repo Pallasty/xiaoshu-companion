@@ -9,7 +9,7 @@ from scripts.verify_router_boundary import line
 from scripts.verify_task_boundary import SID
 
 
-def exercise(control, browser, source, reference, *, elapsed=False, handoff=False, paired=False):
+def exercise(control, browser, source, reference, *, elapsed=False, handoff=False, paired=False, alias=None):
     assert control({'op':'pulse'}) == 'alive'
     cmd = ['/usr/bin/bwrap','--die-with-parent','--new-session','--unshare-all','--clearenv',
            '--ro-bind','/usr','/usr','--ro-bind','/etc/fonts','/etc/fonts',
@@ -29,6 +29,9 @@ def exercise(control, browser, source, reference, *, elapsed=False, handoff=Fals
         cmd.append('--elapsed')
     with sp.Popen(cmd, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as desktop:
         try:
+            if alias:
+                assert paired and not handoff and not elapsed and alias.startswith('codex-')
+                reference = alias
             desktop.stdin.write(reference+'\n'); desktop.stdin.flush()
             steps = []
             while True:
@@ -55,9 +58,10 @@ def exercise(control, browser, source, reference, *, elapsed=False, handoff=Fals
                     assert len(code) == 6 and code.isdecimal() and code == request['digits']
                     response = 'match'
                 elif stage == 'confirmed':
-                    journal = source/'sessions'/SID/'log'/'journal.jsonl'
-                    stamp = int(journal.stat().st_mtime) + 1
-                    os.utime(journal, (stamp, stamp))
+                    if not alias:
+                        journal = source/'sessions'/SID/'log'/'journal.jsonl'
+                        stamp = int(journal.stat().st_mtime) + 1
+                        os.utime(journal, (stamp, stamp))
                     browser.stdin.write('approved\n'); browser.stdin.flush()
                     response = 'ok'
                     since = time.monotonic()

@@ -4,9 +4,10 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const current = require('./current_work_fixture.cjs');
-const paired = process.argv[3].startsWith('paired');
-const handoff = paired || process.argv[3].startsWith('handoff');
-const base = process.argv[2], native = handoff || ['native','timed'].includes(process.argv[3]);
+const codex = process.argv[3] === 'codex';
+const paired = codex || process.argv[3].startsWith('paired');
+const handoff = (!codex && paired) || process.argv[3].startsWith('handoff');
+const base = process.argv[2], native = codex || handoff || ['native','timed'].includes(process.argv[3]);
 let historyOrList = 0;
 async function run() {
   const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
@@ -16,15 +17,15 @@ async function run() {
       const page = await browser.newPage({viewport:{width:phone?375:1280,height:740}, hasTouch:true, serviceWorkers:'block'});
       page.on('pageerror', err => errors.push(err.message));
       page.setDefaultTimeout(5500);
-      if (handoff && !phone) await page.addInitScript(({origin,paired}) => {
+      if ((handoff || codex) && !phone) await page.addInitScript(({origin,paired,codex}) => {
         const observer = new MutationObserver(() => {
           if (!document.documentElement) return;
-          document.documentElement.dataset.freehandOrigin = origin;
-          if (paired) document.documentElement.dataset.desktopPair = '1';
+          if (!codex) document.documentElement.dataset.freehandOrigin = origin;
+          if (paired) document.documentElement.dataset.desktopPair = codex ? 'codex' : '1';
           observer.disconnect();
         });
         observer.observe(document, {childList:true});
-      }, {origin:current.origin, paired});
+      }, {origin:current.origin, paired, codex});
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
         if (u.pathname.startsWith('/api/parent/freehand/sessions') || (paired && u.pathname.endsWith('/binding'))) historyOrList++;
@@ -57,6 +58,7 @@ async function run() {
     const {page:phone,token:phoneToken} = await terminal(true);
     assert.ok(token !== phoneToken);
     if (paired) {
+      if (codex) assert.equal(await desk.locator('#openCurrentWork').count(),0);
       console.log('PAIR');
       assert.equal((await input.next()).value,'link');
       await desk.locator('#pairDesktop').tap();
@@ -94,11 +96,11 @@ async function run() {
     assert.doesNotMatch(note,/abcdef|HIDDEN|\/demo|[a-f0-9]{64}/);
     const digits = note.match(/(\d{3}) (\d{3})/);
     assert.ok(digits);
-    const ask = async expected => {
-      await phone.evaluate(()=>{
+    const ask = async (expected, question='我关注的任务怎么样了？') => {
+      await phone.evaluate(q=>{
         const text = document.getElementById('textInput');
-        text.value='我关注的任务怎么样了？'; text.form.requestSubmit();
-      });
+        text.value=q; text.form.requestSubmit();
+      },question);
       await phone.waitForFunction(s=>document.querySelector('#botBubble').textContent.includes(s),expected);
     };
     await ask('不可用');
@@ -106,7 +108,15 @@ async function run() {
     assert.equal((await input.next()).value,'approved');
     await tap(phone,'sharePhonecheck');
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已分享'));
-    await ask('有新记录');
+    if (codex) {
+      await ask('另一种工具','我关注的 Freehand 任务怎么样了？');
+      await ask('正在等你确认','Codex 那项工作怎么样了？');
+      await ask('正在等你回复','需要我回复吗？');
+      await ask('还不能确认是否做完了','做完了吗？');
+      const card = await phone.locator('#visualCard').textContent();
+      assert.match(card, /Codex.*空闲/s);
+      assert.doesNotMatch(card, /HIDDEN|01900000|codex-|\/demo/);
+    } else await ask('有新记录');
     await phone.locator('#visualCard[data-kind=task_focus]').waitFor({state:'attached'});
     if (process.argv[3].endsWith('timed')) {
       console.log('waiting');

@@ -52,6 +52,10 @@ class Authority:
     def valid(value):
         return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
 
+    @staticmethod
+    def valid_sid(sid):
+        return isinstance(sid, str) and _SID.fullmatch(sid)
+
     def decide(self, data):
         """Trusted local input only. Revocation also tombstones unapproved references."""
         if not isinstance(data, dict) or not self.valid(data.get('reference')):
@@ -78,7 +82,7 @@ class Authority:
                 if self.heartbeat_approved or data['node'] != self.heartbeat_node or rights != ['heartbeat']:
                     raise ValueError
                 self.heartbeat_approved = True
-            elif (not isinstance(sid, str) or not _SID.fullmatch(sid)
+            elif (not self.valid_sid(sid)
                   or any(r not in RIGHT.values() for r in rights)):
                 raise ValueError
             self.entries[key] = Grant(member, data['project'], sid, frozenset(rights), self.clock() + data['ttl'])

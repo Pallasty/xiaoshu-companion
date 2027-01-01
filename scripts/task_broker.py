@@ -44,6 +44,8 @@ def read_heartbeat(source: Path, node: str, project: str):
 
 
 class Broker:
+    authority_type = Authority
+
     def __init__(self, root: Path, projects: set[str], ledger=None, *, heartbeat_node=None):
         private_folder(root)
         if not 1 <= len(projects) <= 16 or any(not Path(p).is_absolute() or '..' in Path(p).parts
@@ -59,7 +61,7 @@ class Broker:
         self.db = root / 'tasks.db'
         self.sessions = None if heartbeat_node else FreehandSessions(root, set(projects), allow_send=False)
         self.generation = secrets.token_hex(16)
-        self.authority = Authority(self.projects, lambda: clock(), heartbeat_node)
+        self.authority = self.authority_type(self.projects, lambda: clock(), heartbeat_node)
         self.ledger = None if heartbeat_node else (ledger or Ledger())
         self.pending = {}
         self.used = set()
@@ -273,6 +275,10 @@ def serve(root, projects, evidence=False, heartbeat_node=None, *, progress_windo
     else:
         private_folder(root / 'ledger')
         broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
+    listen(broker, root, progress_window=progress_window, evidence=evidence, heartbeat_node=heartbeat_node)
+
+
+def listen(broker, root, *, progress_window=False, evidence=False, heartbeat_node=None):
     folder = root / 'view'
     private_folder(folder)
     if any(folder.iterdir()):

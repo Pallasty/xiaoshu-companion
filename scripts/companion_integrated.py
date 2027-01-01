@@ -104,6 +104,13 @@ def build_pair():
     upgrade[name] = c.once(center, b'asyncio.to_thread(fh.session_info, ref.sid)',
                            b'member_call(runtime, grant, fh.focus_info, ref)')
     # Only the upgrade receives sharing UI. Keep the protected app untouched.
+    upgrade['server/task_focus.py'] = (c.ROOT/'server/task_focus.py').read_bytes()
+    app = 'server/app.py'
+    start = b'                if not ref:\n'
+    end = b'                elif continuing and (not previous_focus or ref is not previous_focus.focus):'
+    # Use the same no-selection and wrong-tool replies as the development app.
+    upgrade[app] = c.once(upgrade[app], c.section(upgrade[app], start, end),
+                          c.section((c.ROOT/app).read_bytes(), start, end))
     upgrade['server/progress_share.py'] = (c.ROOT/'server/progress_share.py').read_bytes()
     ops = 'server/parent_operations.py'
     upgrade[ops] = c.once(upgrade[ops], b'    return router', b'''    from .progress_share import register_share
@@ -148,7 +155,13 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     presence_view.publish(presence, source/'tasks.db', registry)
     router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
     cmd = c.sandbox(tree, root/'empty', 'broker')
-    if phase == 'paired':
+    if phase == 'codex':
+        staging = root/'codex'
+        (staging/'view').mkdir(parents=True)
+        staging.chmod(0o700)
+        cmd[-2:-2] = ['--ro-bind', staging, '/source', '--bind', source/'view', '/source/view']
+        cmd.extend(['-c', (c.ROOT/'tests/codex_progress_probe.py.in').read_text()])
+    elif phase == 'paired':
         # Only the explicitly selected synthetic session, not its siblings, home or DB.
         staging = root/'single'
         for folder in (staging, staging/'view', staging/'sessions', staging/'sessions'/SID):
@@ -161,7 +174,8 @@ def invoke(tree, state, root, phase, *, elapsed=False):
         cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
                       '--setenv','PYTHONUNBUFFERED','1']
         mode = '--progress-share' if phase in ('share', 'desktop', 'handoff', 'upgrade') else '--progress-window'
-    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
+    if phase != 'codex':
+        cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
                          (receipt,'/run/receipt'),(registry,'/run/registry.json')):
@@ -179,11 +193,12 @@ def invoke(tree, state, root, phase, *, elapsed=False):
                          '-p','UnsetEnvironment=SSH_AUTH_SOCK','--',*args], text=True,stdin=sp.PIPE,stdout=sp.PIPE)
     with start(cmd) as broker:
         try:
+            alias = line(broker) if phase == 'codex' else None
             assert line(broker) == 'ready'
-            if phase in ('share','desktop','handoff','paired'):
+            if phase in ('share','desktop','handoff','paired','codex'):
                 from scripts.companion_share_browser import mobile
                 mobile(reader, broker, root, source, native=phase != 'share', elapsed=elapsed,
-                       handoff=phase in ('handoff', 'paired'), paired=phase == 'paired')
+                       handoff=phase in ('handoff', 'paired'), paired=phase in ('paired', 'codex'), alias=alias)
             else:
                 with start(reader) as web:
                     try:
@@ -237,7 +252,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    if phase in ('share','desktop','handoff','paired'):
+    if phase in ('share','desktop','handoff','paired','codex'):
         return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
@@ -245,14 +260,14 @@ def invoke(tree, state, root, phase, *, elapsed=False):
 
 
 def main():
-    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed'], ['--handoff'], ['--handoff', '--elapsed'], ['--paired'], ['--paired', '--elapsed'], ['--codex']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
     support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
-               for name in ('task_broker.py', 'progress_window.py', 'progress_share.py', 'paired_progress.py')}
-    for name in ('scripts/task_grants.py', 'scripts/task_receipts.py'):
-        support[name] = c.blob(BRIDGE, name)
+               for name in ('task_broker.py', 'progress_window.py', 'progress_share.py', 'paired_progress.py',
+                            'task_grants.py', 'codex_progress.py')}
+    support['scripts/task_receipts.py'] = c.blob(BRIDGE, 'scripts/task_receipts.py')
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
     pair['desktop'] = c.digests({'scripts/desktop_companion.py': (c.ROOT/'scripts/desktop_companion.py').read_bytes()})
     pair['adapter'] = c.digests({'scripts/freehand_current.js': (c.ROOT/'scripts/freehand_current.js').read_bytes()})
@@ -278,8 +293,10 @@ def main():
             phases = ('handoff',)
         if '--paired' in sys.argv:
             phases = ('paired',)
+        if '--codex' in sys.argv:
+            phases = ('codex',)
         for phase in phases:
-            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired') else 'guard']
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop', 'handoff', 'paired', 'codex') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected

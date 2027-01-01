@@ -7,6 +7,9 @@ def test_both_trees_retain_b43a_and_use_only_views():
         for path, content in pinned.items():
             if files is pair[0] and path in ('web/app.js','web/styles.css'):
                 assert b'shareDesk' in files[path]
+            elif files is pair[0] and path == 'server/task_focus.py':
+                assert files[path] == (ic.c.ROOT/path).read_bytes()
+                assert b'source_matches' in files[path] and b'task_focus.source_matches' in files['server/app.py']
             elif path not in ('server/app.py','server/compute_center.py'):
                 assert files[path] == content
         for path, content in files.items():
