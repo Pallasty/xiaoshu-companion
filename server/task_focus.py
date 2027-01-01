@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from . import task_results
 
 
 @dataclass(frozen=True, eq=False)
@@ -11,6 +13,7 @@ class Checkpoint:
     sid: str
     updated: int
     expires: float
+    sample: task_results.Sample | None = field(default=None, repr=False)
 
 
 class TaskFocus:
@@ -20,8 +23,8 @@ class TaskFocus:
     def __init__(self):
         self._entries: dict[str, Checkpoint] = {}
 
-    def set(self, member: str, info: dict) -> None:
-        self._entries[member] = Checkpoint(info['id'], info['updated'], self.now() + self.ttl)
+    def set(self, member: str, info: dict, *, sample: task_results.Sample | None = None) -> None:
+        self._entries[member] = Checkpoint(info['id'], info['updated'], self.now() + self.ttl, sample)
 
     def get(self, member: str) -> Checkpoint | None:
         current = self._entries.get(member)
@@ -50,8 +53,16 @@ def _compact(text: str) -> str:
 
 
 _COMPLETION = r'(?:完成|做好|做完|跑完|结束|好)了(?:吗|没|没有)'
+_RESULT = {
+    'tests': r'测试(?:通过|过|成功)了(?:吗|没|没有)',
+    'acceptance': r'(?:本人)?验收(?:通过)?了(?:吗|没|没有)',
+    'execution': r'执行(?:完|结束)了(?:吗|没|没有)',
+    'deployment': r'(?:发布|部署|上线)了(?:吗|没|没有)',
+    'result': rf'(?:有结果了?吗|结果怎么样|结果如何|办好了吗|{_COMPLETION})',
+}
+_RESULT_QUERY = '|'.join(_RESULT.values())
 _PROGRESS = (r'怎么样了?|什么情况|有(?:新)?(?:进展|更新|消息|变化|结果)吗|做到哪(?:一步|儿)?了|'
-             rf'到哪一步了|{_COMPLETION}|还有?在(?:运行|跑|做)吗|'
+             rf'到哪一步了|{_RESULT_QUERY}|还有?在(?:运行|跑|做)吗|'
              r'(?:进展|进度|状态)(?:如何)?')
 
 
@@ -83,7 +94,16 @@ def answer(question: str, checkpoint: Checkpoint, info: dict, last: LastAnswer |
     change = since + ('有新记录' if info['updated'] > baseline else '未见新记录')
     if info['updated'] < baseline:
         change = '记录时间比之前早，无法判断是否有更新'
-    if re.search(_COMPLETION, _compact(question)):
+    compact = _compact(question)
+    intent = next((kind for kind, pattern in _RESULT.items() if re.search(pattern, compact)), None)
+    if checkpoint.sample is not None:
+        text, details = task_results.explain(checkpoint.sample, info.get('id'), info['updated'], intent or 'result')
+        return text, {'kind': 'task_focus', 'title': '任务结果 · 演示', 'points': [state, change, *details]}
+    if intent and intent != 'result':
+        missing = {'tests': '没有可核对的测试结果', 'acceptance': '没有本人验收记录',
+                   'execution': '没有执行结束的回执', 'deployment': '没有正式部署回执'}
+        text = f'{missing[intent]}。{change}。'
+    elif intent == 'result':
         text = f'还不能确认是否做完了。{change}。'
     elif info['activity'] == 'idle':
         text = f'{change}。会话现在空闲，但不一定已经做完了。'

@@ -53,6 +53,16 @@ api.RUNTIME.ab.get_status = AsyncMock(return_value=AbStatus(True,'demo'))
 api.RUNTIME.router.check_fast_llm_health = AsyncMock(return_value=True)
 from server.freehand_sessions import FreehandSessions
 api.RUNTIME.freehand_sessions = FreehandSessions(pathlib.Path.home(), {'/demo'})
+from server.task_focus import TaskFocus
+from server.task_results import Sample
+class DemoFocus(TaskFocus):
+    def set(self, member, info):
+        sample = None
+        if info['id'] == '20261227-120000-bbbbbb':
+            export = json.loads(pathlib.Path('tests/fixtures/task_result_demo.json').read_text())
+            sample = Sample(info['id'], info['updated'], **export)
+        super().set(member, info, sample=sample)
+api.RUNTIME.freehand_sessions.focus = DemoFocus()
 buffer = io.BytesIO()
 with wave.open(buffer,'wb') as wav:
     wav.setparams((1,2,16000,0,'NONE','NONE'))
@@ -255,6 +265,19 @@ async function main() {
     await pad.locator('#fhFocus').click();
     await pad.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='false');
     await pad.locator('#fhClose').click();
+    await parent.evaluate(()=>document.querySelector('#fhOpen').click());
+    await parent.locator('#fhSession').selectOption('20261227-120000-bbbbbb');
+    await parent.locator('#fhFocus').click();
+    await parent.waitForFunction(()=>document.querySelector('#fhFocus').getAttribute('aria-pressed')==='true');
+    await parent.locator('#fhClose').click();
+    await askComputer('我关注的任务有结果了吗？');
+    await pad.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('实验目标未通过'));
+    const result = await focusCard.textContent();
+    assert.match(result, /演示.*执行结束.*实验目标未通过.*执行方报告已完成/s);
+    assert.doesNotMatch(result, /run-demo|contract-demo|已验收/);
+    await askComputer('验收了吗？');
+    await pad.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('没有本人验收记录'));
+    console.log('Synthetic outcome: executed, target failed, no owner acceptance passed');
     console.log('Desktop focus, phone live follow-up, correct history and clear passed');
     await pad.evaluate(()=>{
       const input=document.querySelector('#textInput');

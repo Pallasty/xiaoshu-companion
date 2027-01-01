@@ -70,15 +70,25 @@ async function main() {
       await page.evaluate(() => machine('windows',4));
       await button.tap();
       assert.equal(await page.evaluate(() => turns.at(-1).text), 'Windows 工作站在线吗？');
-      await page.evaluate(() => machine('action',5));
+      await page.evaluate(() => {
+        socket.onmessage({data:JSON.stringify({type:'assistant_text', decision:'freehand_sessions',
+          route:'local', phase:'direct', turn_id:5, text:'演示：执行结束，实验目标未通过。',
+          card:{kind:'task_focus',title:'任务结果 · 演示',points:['会话空闲','自关注后未见新记录',
+            '执行结束 · 实验目标未通过','执行方报告已完成','没有可核对的测试结果','没有本人验收记录']}})});
+      });
+      assert.ok(await page.locator('#visualCard').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await button.tap();
+      assert.equal(await page.evaluate(() => turns.at(-1).text), '再查这项任务的进度');
+      assert.doesNotMatch(await page.locator('body').textContent(), /实验目标未通过|执行方报告已完成/);
+      await page.evaluate(() => machine('action',6));
       assert.equal(await button.count(),0);
-      await page.evaluate(() => { lock(); reply(6, '迟到的任务回复'); machine('overview',7); });
+      await page.evaluate(() => { lock(); reply(7, '迟到的任务回复'); machine('overview',8); });
       assert.doesNotMatch(await page.locator('body').textContent(), /迟到的任务回复|上次查询后未见新记录|09:21|CPU 占用 18%/);
       assert.equal(await button.count(),0);
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('PASS: focus and compute cards, tap once, no history clone, relock at 320/375/390/430/1280');
+    console.log('PASS: result, focus and compute cards, tap once, no history clone, relock at 320/375/390/430/1280');
   } finally { await browser.close(); }
 }
 main().catch(e => { console.error(e); process.exitCode=1; });

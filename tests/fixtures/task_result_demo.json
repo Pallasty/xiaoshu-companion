@@ -1,0 +1,19 @@
+{
+  "contract_id": "contract-demo", "revision": 2, "outcome_id": "outcome-demo", "run_id": "run-demo",
+  "outcome": {
+    "contract_id": "contract-demo", "revision": 2, "outcome_id": "outcome-demo",
+    "status": "achieved", "provenance": "agent_reported", "verification": "unknown",
+    "verification_method": "none", "evidence_digest_count": 0, "counts": {},
+    "user_acceptance": "unknown", "acceptance_provenance": "unavailable", "rollback_status": "not_needed"
+  },
+  "report": {
+    "run_id": "run-demo", "state": "finished", "passed": false,
+    "spec": {"scenario_id": "devlab-form"},
+    "receipt": {
+      "version": 1, "run_id": "run-demo", "state": "finished", "adapter": "devlab-form",
+      "execution": {"completed": true, "dispatched": true, "receipt_valid": true},
+      "verification": {"passed": false, "replay_matches": true}
+    },
+    "summary": {"verdict": "failed", "next": "review"}
+  }
+}
