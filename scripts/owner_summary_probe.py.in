@@ -1,5 +1,6 @@
-"""Only injected into the B37 sandbox candidate, never into the running service."""
+"""Only injected into the owner-summary sandbox candidate, never into the running service."""
 from tests.test_transition import TASK, api, admin, env, parent_workspace  # noqa: F401
+from dataclasses import replace
 import sqlite3
 import time
 import pytest
@@ -10,19 +11,24 @@ def owner(env, tmp_path, monkeypatch):
     db = tmp_path / 'private.db'
     now = int(time.time())
     with sqlite3.connect(db) as sql:
-        sql.executescript('''CREATE TABLE sessions(id,started_at,cwd,ended_at,proc_pid);
-            CREATE TABLE agent_presence(session_id,cwd,node,project,last_heartbeat_at,name);
-            INSERT INTO sessions VALUES ('other',1,'/secret',NULL,1234);
-            INSERT INTO agent_presence VALUES ('other','/secret','n','p',1,'hidden');''')
+        sql.executescript('''CREATE TABLE sessions(id,started_at,cwd,ended_at,proc_pid,runtime_id);
+            CREATE TABLE agent_presence(session_id,cwd,node,project,last_heartbeat_at,name,started_at);
+            INSERT INTO sessions VALUES ('other',1,'/secret',NULL,1234,'demo');
+            INSERT INTO agent_presence VALUES ('other','/secret','n','p',1,'hidden',2);''')
         for sid, stamp in [('a', now), ('b', now-3600), ('c', now+3600)]:
-            sql.execute("INSERT INTO sessions VALUES (?,1,'/secret',?,888)", (sid, 2 if sid == 'b' else None))
-            sql.execute("INSERT INTO agent_presence VALUES (?,'/secret','n','p',?,'private')", (sid, stamp))
+            sql.execute("INSERT INTO sessions VALUES (?,1,'/secret',?,888,'demo')", (sid, 2 if sid == 'b' else None))
+            sql.execute("INSERT INTO agent_presence VALUES (?,'/secret','n','p',?,'private',2)", ('presence-' + sid, stamp))
+        # Same-name decoy, same project: a runtime ID is not a presence binding.
+        sql.execute("INSERT INTO agent_presence VALUES ('a','/secret','n','p',2,'decoy',2)")
     monkeypatch.setattr(parent_workspace, 'DEFAULT_AB_STATE_DB', db)
     monkeypatch.setattr(api, 'query_node_tasks', lambda **kw: pytest.fail('unscoped read'))
-    entries = tuple((sid, 1, '/secret', 'n', 'p') for sid in 'abc')
-    scope = api._SummaryScope('dad', time.clock_gettime(time.CLOCK_BOOTTIME) + 30, entries)
+    entries = tuple(api._ABBinding(sid, 'demo', 1, '/secret', 'presence-' + sid, 2, 'n', 'p')
+                    for sid in 'abc')
+    token, headers = admin(env)
+    scope = api._SummaryScope('dad', env.rt.advanced_tokens[token],
+                              time.clock_gettime(time.CLOCK_BOOTTIME) + 30, entries)
     monkeypatch.setattr(api, '_summary_scopes', {'dad': scope})
-    return admin(env)[1], scope
+    return headers, scope
 
 
 URL = TASK + '&summary=owner-v1'
@@ -43,9 +49,9 @@ def test_no_access_before_query(env, owner, monkeypatch, reason):
     if reason == 'missing':
         api._summary_scopes.clear()
     elif reason == 'expired':
-        api._summary_scopes['dad'] = api._SummaryScope('dad', 0, scope.entries)
+        api._summary_scopes['dad'] = replace(scope, expires=0)
     elif reason == 'wrong_owner':
-        api._summary_scopes['dad'] = api._SummaryScope('mom', scope.expires, scope.entries)
+        api._summary_scopes['dad'] = replace(scope, owner='mom')
     elif reason == 'other_member':
         url = URL.replace('dad', 'mom')
     elif reason == 'legacy':
@@ -66,7 +72,7 @@ def test_recheck(env, owner, monkeypatch, change):
         if change == 'lock':
             env.store.set_setting('privacy_lock:dad', '1')
         elif change == 'replace':
-            api._summary_scopes['dad'] = api._SummaryScope('dad', scope.expires, scope.entries)
+            api._summary_scopes['dad'] = replace(scope)
         else:
             api._summary_scopes.clear()
         return counts
@@ -81,7 +87,47 @@ def test_no_partial_summary(env, owner, change):
     headers, _ = owner
     with sqlite3.connect(parent_workspace.DEFAULT_AB_STATE_DB) as db:
         db.execute({'incarnation': "UPDATE sessions SET started_at=10 WHERE id='b'",
-                    'duplicate': "INSERT INTO agent_presence SELECT * FROM agent_presence WHERE session_id='a'",
+                    'duplicate': "INSERT INTO agent_presence SELECT * FROM agent_presence WHERE session_id='presence-a'",
                     'no_table': 'DROP TABLE sessions'}[change])
     result = env.client.get(URL, headers=headers)
     assert result.status_code == 503 and result.json() == {'ok': False}
+
+
+def test_new_login_does_not_inherit_scope(env, owner):
+    headers, _ = owner
+    env.rt.revoke_advanced_token(headers['X-Advanced-Token'])
+    assert env.client.get(URL, headers=admin(env)[1]).status_code == 409
+
+
+def test_presence_reannouncement_invalidates_old_binding(env, owner):
+    headers, _ = owner
+    with sqlite3.connect(parent_workspace.DEFAULT_AB_STATE_DB) as db:
+        db.execute('UPDATE agent_presence SET started_at=17')
+    reply = env.client.get(URL, headers=headers)
+    assert reply.status_code == 503 and reply.json() == {'ok': False}
+
+
+@pytest.mark.parametrize('change', ['runtime', 'node', 'project', 'cwd', 'missing', 'reused', 'untyped'])
+def test_no_implicit_correlation(env, owner, change):
+    headers, scope = owner
+    first, *others = scope.entries
+    if change == 'missing':
+        with sqlite3.connect(parent_workspace.DEFAULT_AB_STATE_DB) as db:
+            db.execute("DELETE FROM agent_presence WHERE session_id='presence-a'")
+    elif change == 'untyped':
+        first = ('a', 1, '/secret', 'n', 'p')
+    elif change == 'reused':
+        first = replace(first, presence=others[0].presence)
+    else:
+        first = replace(first, **{change: 'mismatch'})
+    api._summary_scopes['dad'] = replace(scope, entries=(first, *others))
+    reply = env.client.get(URL, headers=headers)
+    assert reply.status_code == 503 and reply.json() == {'ok': False}
+
+
+def test_before_registration_is_unknown(env, owner):
+    headers, _ = owner
+    with sqlite3.connect(parent_workspace.DEFAULT_AB_STATE_DB) as db:
+        db.execute("UPDATE agent_presence SET last_heartbeat_at=1 WHERE session_id='presence-a'")
+    assert env.client.get(URL, headers=headers).json() == dict(
+        ok=True, summary='owner-v1', unclosed=2, recent=0, stale=1, unknown=2)

@@ -3,11 +3,24 @@ from dataclasses import dataclass as _owner_record
 
 
 @_owner_record(frozen=True)
+class _ABBinding:
+    # Supplied by a trusted authority, not inferred from matching names or directories.
+    session: str
+    runtime: str
+    session_start: int
+    cwd: str
+    presence: str
+    presence_start: int
+    node: str
+    project: str
+
+
+@_owner_record(frozen=True)
 class _SummaryScope:
     owner: str
+    login: tuple  # Object identity of this legacy grant record, never the bearer.
     expires: float  # CLOCK_BOOTTIME deadline, never persisted
-    # Trusted exact (session, started_at, cwd, node, project) tuples, not directory grants.
-    entries: tuple
+    entries: tuple[_ABBinding, ...]
 
 
 _summary_scopes: dict[str, _SummaryScope] = {}
@@ -20,7 +33,15 @@ def _owner_counts(entries):
 
     if not isinstance(entries, tuple) or not 1 <= len(entries) <= 8:
         raise ValueError('no unambiguous scope')
-    seen = set()
+    sessions, presences = set(), set()
+    for b in entries:
+        if (type(b) is not _ABBinding or not all(type(s) is str and s.strip() for s in
+                (b.session, b.runtime, b.cwd, b.presence, b.node, b.project))
+                or any(type(t) is not int or t <= 0 for t in (b.session_start, b.presence_start))
+                or b.session in sessions or b.presence in presences):
+            raise ValueError('ambiguous or untyped binding')
+        sessions.add(b.session)
+        presences.add(b.presence)
     open_count = 0
     stamps = []
     with closing(sqlite3.connect(DEFAULT_AB_STATE_DB.as_uri() + '?mode=ro', uri=True, timeout=.4)) as db:
@@ -29,25 +50,25 @@ def _owner_counts(entries):
         db.execute('BEGIN')
         if db.execute("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('sessions','agent_presence')").fetchone() != (2,):
             raise ValueError('unknown schema')
-        for sid, start, cwd, node, project in entries:
-            if (not all(type(s) is str and s.strip() for s in (sid, cwd, node, project))
-                    or type(start) is not int or start <= 0 or sid in seen):
-                raise ValueError('invalid binding')
-            seen.add(sid)
-            # Require one unique session incarnation. Never read names, PID, plans or messages.
-            row, = db.execute('''SELECT started_at = ? AND cwd COLLATE BINARY = ?,
+        for b in entries:
+            # Separate namespaces and clocks. Multiple rows or any mismatch reject the whole page.
+            row, = db.execute('''SELECT typeof(started_at)='integer' AND started_at = ?
+                                        AND runtime_id COLLATE BINARY = ? AND cwd COLLATE BINARY = ?,
                                        ended_at IS NULL OR ended_at = 0 OR ended_at = ''
                                   FROM sessions WHERE id COLLATE BINARY = ? LIMIT 2''',
-                              (start, cwd, sid)).fetchall()
+                              (b.session_start, b.runtime, b.cwd, b.session)).fetchall()
             if row[0] != 1:
-                raise ValueError('stale binding')
+                raise ValueError('stale session')
             open_count += row[1]
-            rows = db.execute('''SELECT last_heartbeat_at FROM agent_presence
-                                 WHERE session_id COLLATE BINARY = ? AND cwd COLLATE BINARY = ?
-                                   AND node COLLATE BINARY = ? AND project COLLATE BINARY = ? LIMIT 2''',
-                              (sid, cwd, node, project)).fetchall()
-            (stamp,), = rows or [(None,)]
-            stamps.append(stamp if type(stamp) is int and stamp >= start else None)
+            # Never fall back to a heartbeat keyed by the runtime session ID.
+            matched, = db.execute('''SELECT last_heartbeat_at FROM agent_presence
+                                     WHERE session_id COLLATE BINARY = ? AND typeof(started_at)='integer'
+                                       AND started_at = ? AND cwd COLLATE BINARY = ?
+                                       AND node COLLATE BINARY = ? AND project COLLATE BINARY = ? LIMIT 2''',
+                                  (b.presence, b.presence_start, b.cwd, b.node, b.project)).fetchall()
+            stamp = matched[0]
+            earliest = max(b.session_start, b.presence_start)
+            stamps.append(stamp if type(stamp) is int and stamp >= earliest else None)
     now = int(time.time())
     recent = sum(t is not None and 0 <= now - t <= 60 for t in stamps)
     stale = sum(t is not None and now - t > 60 for t in stamps)
@@ -65,7 +86,8 @@ async def get_parent_node_tasks(request: Request, member_id: str | None = None, 
 
     def valid(scope):
         return (scope is not None and scope is _summary_scopes.get(member_id) and scope.owner == member_id
-                and time.clock_gettime(time.CLOCK_BOOTTIME) < scope.expires)
+                and scope.login is RUNTIME.advanced_tokens.get(grant.strip())
+                and time.clock_gettime(time.CLOCK_BOOTTIME) < scope.expires < float('inf'))
 
     denied = JSONResponse({'ok': False}, status_code=403, headers={'Cache-Control': 'no-store'})
     if not permitted() or summary != 'owner-v1':

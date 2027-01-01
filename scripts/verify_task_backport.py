@@ -19,7 +19,7 @@ EXPECTED = {
 START = b'@app.get("/api/parent/node_tasks")'
 END = b'@app.get("/api/household/history")'
 OWNER_EXPECTED = {
-    'server/app.py': '635c90a812653ad7ebabb166b02f2c98f592da338e36c5d43877c090f2352df1',
+    'server/app.py': '191821e28be2819931f56dfc2ef540156d3297392e35fca6a6bcd0ff681929ca',
     'web/app.js': 'aeefa06d18a64426b9d4a04269c2b5a1e2ed2b7a6e3b0972e3ec7d2bfb14c714',
 }
 TESTS = ('tests/conftest.py', 'tests/test_daily_readonly_role_workflows.py',
