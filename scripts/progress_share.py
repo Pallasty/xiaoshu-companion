@@ -4,6 +4,7 @@ import json
 import secrets
 
 from scripts.task_grants import Grant
+from server.freehand_sessions import FreehandSessions
 from scripts.progress_window import ProgressBroker, Window, identity
 
 
@@ -23,6 +24,7 @@ class ShareBroker(ProgressBroker):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.offers = {}
+        self.picked = {}
 
     def _drop(self, member):
         row = self.offers.pop(member, None)
@@ -40,11 +42,46 @@ class ShareBroker(ProgressBroker):
                 return None
         return row
 
+    def _desktop_state(self, key):
+        # Local control pipe only. Never scan tasks while waiting for a phone.
+        a = self.authority
+        a.require_link()
+        grant = a.entries.get(key)
+        if not grant or key not in self.picked:
+            return {'state': 'ended'}
+        row = self._current(grant.member)
+        if row is None or row.owner != key:
+            return {'state': 'ready' if a.clock() < grant.deadline else 'ended'}
+        if row.window:
+            return {'state': 'active', 'seconds': max(0, int(row.window.deadline - a.clock()))}
+        if row.phone:
+            return {'state': 'pending', 'ticket': row.ticket, 'digits': row.digits}
+        return {'state': 'offered'}
+
+    def _pick(self, data):
+        if set(data) != {'op', 'member', 'reference', 'sid', 'project'}:
+            raise ValueError('invalid selection')
+        key = data['reference']
+        result = super().control(dict(data, op='approve', ttl=45, rights=['sessions']))
+        grant = self.authority.entries[key]
+        try:
+            FreehandSessions(self.sessions.home, {grant.project}).session_info(grant.sid)
+            self.picked[key] = identity(self.sessions.home/'sessions'/grant.sid)
+        except (ValueError, OSError) as exc:
+            self.authority.entries[key] = None
+            raise ValueError('task unavailable') from exc
+        return result
+
     def control(self, data):
         a = self.authority
         with a.lock:
+            if isinstance(data, dict) and data.get('op') == 'desktop_pick':
+                return self._pick(data)
             if isinstance(data, dict) and data.get('op') == 'watch':
                 raise ValueError('paired review required')
+            if (isinstance(data, dict) and set(data) == {'op','reference'}
+                    and data['op'] == 'desktop_state' and a.valid(data['reference'])):
+                return json.dumps(self._desktop_state(data['reference']))
             if data == {'op': 'pending'}:
                 a.require_link()
                 for member in list(self.offers):
@@ -85,6 +122,18 @@ class ShareBroker(ProgressBroker):
             return result
 
     def dispatch(self, packet):
+        if (isinstance(packet, dict) and packet.get('op') == 'selected'
+                and set(packet) == {'op','proof','member'}):
+            a = self.authority
+            key = a.identify(packet['proof'], self.generation)
+            check = {'op': 'sessions'}
+            grant = a.check(key, packet['member'], check)
+            if key not in self.picked or identity(self.sessions.home/'sessions'/grant.sid) != self.picked[key]:
+                raise ValueError('desktop selection required')
+            info = FreehandSessions(self.sessions.home, {grant.project}).session_info(grant.sid)
+            if a.check(key, packet['member'], check) is not grant:
+                raise ValueError('selection changed')
+            return {'id': grant.sid, 'updated': info['updated']}
         if not isinstance(packet, dict) or packet.get('op') != 'share':
             return super().dispatch(packet)
         a = self.authority
@@ -104,6 +153,8 @@ class ShareBroker(ProgressBroker):
                     row = None
                 if not row:
                     source = identity(self.sessions.home/'sessions'/grant.sid)
+                    if key in self.picked and source != self.picked[key]:
+                        raise ValueError('source changed')
                     row = Offer(key, selection, grant, source, secrets.token_hex(32))
                     self.offers[member] = row
             if not row or row.selection != selection or row.grant.sid != sid:

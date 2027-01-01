@@ -115,7 +115,7 @@ def build_pair():
         '已关注 30 分钟。点“分享进度到手机”，确认后手机最多查看 5 分钟。'.encode())
     js = 'web/app.js'
     hook = b'  let advancedUnlockToken = "";'
-    upgrade[js] = c.once(upgrade[js], hook, hook + b'\n  const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply);')
+    upgrade[js] = c.once(upgrade[js], hook, hook + b'\n  const resetShare = setupProgressShare(() => advancedUnlockToken, clearStatusReply, detectSatelliteKind);')
     upgrade[js] = c.once(upgrade[js], b'    advancedUnlockToken = "";', b'    resetShare();\n    advancedUnlockToken = "";')
     upgrade[js] += b'\n' + (c.ROOT/'web/progress-share.js').read_bytes()
     upgrade['web/styles.css'] += b'\n' + (c.ROOT/'web/progress-share.css').read_bytes()
@@ -147,7 +147,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     cmd = c.sandbox(tree, root/'empty', 'broker')
     cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
                   '--setenv','PYTHONUNBUFFERED','1']
-    mode = '--progress-share' if phase in ('share', 'upgrade') else '--progress-window'
+    mode = '--progress-share' if phase in ('share', 'desktop', 'upgrade') else '--progress-window'
     cmd.extend(['-m','scripts.task_broker','/source','--project','/demo',mode])
     reader = c.sandbox(tree, state, phase)
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
@@ -167,9 +167,9 @@ def invoke(tree, state, root, phase, *, elapsed=False):
     with start(cmd) as broker:
         try:
             assert line(broker) == 'ready'
-            if phase == 'share':
+            if phase in ('share','desktop'):
                 from scripts.companion_share_browser import mobile
-                mobile(reader, broker, root, source)
+                mobile(reader, broker, root, source, native=phase == 'desktop', elapsed=elapsed)
             else:
                 with start(reader) as web:
                     try:
@@ -223,7 +223,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    if phase == 'share':
+    if phase in ('share','desktop'):
         return
     if elapsed:
         print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
@@ -231,7 +231,7 @@ def invoke(tree, state, root, phase, *, elapsed=False):
 
 
 def main():
-    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed'], ['--share'], ['--desktop'], ['--desktop', '--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
@@ -240,6 +240,7 @@ def main():
     for name in ('scripts/task_grants.py', 'scripts/task_receipts.py'):
         support[name] = c.blob(BRIDGE, name)
     pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
+    pair['desktop'] = c.digests({'scripts/desktop_companion.py': (c.ROOT/'scripts/desktop_companion.py').read_bytes()})
     print('pair SHA256:', hashlib.sha256(json.dumps(pair, sort_keys=True).encode()).hexdigest(), flush=True)
     with tempfile.TemporaryDirectory(prefix='xs-readers-',dir='/tmp') as tmp:
         base = Path(tmp)
@@ -256,12 +257,14 @@ def main():
                 (tree/name).write_bytes(content)
             trees[label] = tree,c.manifest(tree)
         phases = ('share',) if '--share' in sys.argv else ('guard','upgrade','fallback')
+        if '--desktop' in sys.argv:
+            phases = ('desktop',)
         for phase in phases:
-            tree, expected = trees['upgrade' if phase in ('upgrade', 'share') else 'guard']
+            tree, expected = trees['upgrade' if phase in ('upgrade', 'share', 'desktop') else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected
-            invoke(tree, state, root, phase, elapsed=phase == 'upgrade' and '--elapsed' in sys.argv)
+            invoke(tree, state, root, phase, elapsed=phase in ('upgrade', 'desktop') and '--elapsed' in sys.argv)
             assert c.manifest(tree)==expected
     print('HOLD: no real Freehand delivery or confirmed router control in this composition')
 

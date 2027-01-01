@@ -1,9 +1,11 @@
 // Installed only in the B45 candidate. No storage, task polling or web approval.
-function setupProgressShare(getToken, clearStatusReply) {
+function setupProgressShare(getToken, clearStatusReply, deviceKind) {
   const el = id => document.getElementById(id);
   const focus = el('fhFocus');
   const sides = [];
-  let sequence = 0, timer, sharing = false;
+  let sequence = 0, timer, sharing = false, localDesktop = false;
+  // The app initializes its device constants later in this same script.
+  Promise.resolve().then(() => { localDesktop = deviceKind() === 'desktop'; reset(); });
   function make(tag, parent, id, text) {
     const item = document.createElement(tag);
     item.id = id;
@@ -23,11 +25,12 @@ function setupProgressShare(getToken, clearStatusReply) {
       return b;
     }
     const start = desktop ? button('offer', '分享进度到手机') : button('join', '接收电脑进度');
+    const selected = desktop ? null : button('start', '分享本机所选进度');
     const check = button('check', '查看分享状态');
     const stop = button('stop', '结束分享');
     const note = make('div', box, id + 'Note');
     note.setAttribute('role', 'status');
-    sides.push({start, check, stop, note});
+    sides.push({start, selected, check, stop, note});
   }
   panel(true); panel(false);
   function desktopReady() {
@@ -36,10 +39,14 @@ function setupProgressShare(getToken, clearStatusReply) {
   new MutationObserver(desktopReady).observe(focus, {attributes: true, attributeFilter: ['disabled', 'aria-pressed']});
   function render(text, active, busy = false) {
     sharing = active;
-    for (const {start, check, stop, note} of sides) {
+    for (const {start, selected, check, stop, note} of sides) {
+      if (selected) {
+        selected.hidden = active || !localDesktop;
+        selected.disabled = busy;
+      }
       start.disabled = check.disabled = stop.disabled = busy;
       stop.hidden = !active;
-      start.hidden = active;
+      start.hidden = active || (selected && !selected.hidden);
       note.textContent = text;
     }
     if (!active) desktopReady();
@@ -86,7 +93,8 @@ function setupProgressShare(getToken, clearStatusReply) {
         render('请点“查看分享状态”核对是否仍可查看。', true);
       }, Math.max(1, data.seconds) * 1000);
     } catch (_) {
-      if (n === sequence && token === getToken()) render(ending ? '未确认结束，请核对分享状态。' :
+      if (n === sequence && token === getToken()) render(action === 'start' ?
+        '请先在本机助手中选定任务。如已关注其他任务，请先取消原关注。' : ending ? '未确认结束，请核对分享状态。' :
         '暂时无法确认分享。请核对电脑上的关注和两端的解锁状态。', ending);
     }
   }

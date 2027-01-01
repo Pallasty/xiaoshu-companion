@@ -1,0 +1,69 @@
+"""Synthetic widget driver. Mounted only in a headless desktop with no real sources."""
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+
+from desktop_companion import Assistant, Choice, DesktopWindow, pipe_control
+
+assert os.environ['WLR_BACKENDS'] == 'headless' and os.environ['HOME'] == '/tmp'
+assert {x for _, x in socket.if_nameindex()} == {'lo'}
+assert not any(Path(x).exists() for x in ('/source', '/home', '/run/user', '/fixture'))
+
+
+def exchange(data):
+    print(json.dumps(data), flush=True)
+    return input()
+
+
+reference = input()
+a = Assistant(pipe_control(0, 1), 'dad', reference, (Choice('另一项工作','/demo','20261227-130000-bbbbbb'),
+                                         Choice('家庭工作进度演示','/demo','20261227-111111-abcdef')))
+w = DesktopWindow(a)
+steps = []
+elapsed = '--elapsed' in sys.argv
+
+
+def drive():
+    if not w.window.get_mapped():
+        return True
+    if not steps:
+        assert not w.begin.get_sensitive() and w.pick.get_active() == -1
+        w.pick.set_active(1)
+        w.begin.clicked()
+        assert a.state == 'ready'
+        steps.append('selected')
+        assert exchange({'test':'selected'}) == 'ok'
+    elif a.state == 'pending' and w.dialog.get_mapped():
+        code = w.dialog.get_property('text').split('：')[-1].replace(' ', '')
+        assert w.dialog.get_default_widget() == w.dialog.get_widget_for_response(w.Gtk.ResponseType.CANCEL)
+        # Only the isolated test checks the synthetic phone code. No auto-accept in GTK itself.
+        if exchange({'test':'verify','digits':code}) != 'match':
+            w.dialog.get_widget_for_response(w.Gtk.ResponseType.CANCEL).clicked()
+            raise AssertionError('unmatched phone')
+        w.dialog.get_widget_for_response(w.Gtk.ResponseType.OK).clicked()
+        assert a.state == 'active'
+        steps.append('confirmed')
+        assert exchange({'test':'confirmed'}) == 'ok'
+        w.started = time.monotonic()
+    elif elapsed and a.state == 'active' and time.monotonic() - w.started >= 130.2:
+        assert exchange({'test':'later'}) == 'stop'
+        w.stop.clicked()
+        assert a.state == 'ended'
+        assert exchange({'test':'stopped'}) == 'ok'
+    elif a.state == 'ended':
+        assert steps == ['selected','confirmed'] and w.dialog is None
+        assert not w.stop.get_sensitive()
+        steps.append('ended')
+        w.window.close()
+        return False
+    return True
+
+
+w.GLib.timeout_add(100, drive)
+w.GLib.timeout_add_seconds(167 if elapsed else 35, w.Gtk.main_quit)
+w.Gtk.main()
+assert steps == ['selected', 'confirmed', 'ended']
+print(json.dumps({'test':'done'}),flush=True)

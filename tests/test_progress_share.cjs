@@ -3,7 +3,8 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-const base = process.argv[2];
+const base = process.argv[2], native = ['native','timed'].includes(process.argv[3]);
+let historyOrList = 0;
 async function run() {
   const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
   const errors = [];
@@ -14,6 +15,7 @@ async function run() {
       page.setDefaultTimeout(5500);
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
+        if (u.pathname.startsWith('/api/parent/freehand/sessions')) historyOrList++;
         const allowed = /^\/(?:$|static\/|api\/household\/members|api\/parent\/(?:advanced\/|freehand\/))/;
         return u.origin===base && allowed.test(u.pathname) ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
@@ -21,7 +23,7 @@ async function run() {
         localStorage.setItem('xiaoshu_member_id','dad');
         if (mobile) { delete HTMLDialogElement.prototype.close; delete HTMLDialogElement.prototype.showModal; }
       }, phone);
-      await page.goto(base + '/?kind='+(phone?'phone':'desktop')+'&room=study');
+      await page.goto(base + (native && !phone ? '/?room=study' : '/?kind='+(phone?'phone':'desktop')+'&room=study'));
       await page.waitForFunction(()=>document.querySelector('#connText').textContent.includes('·'));
       const response = page.waitForResponse(r => r.url().endsWith(phone?'/unlock':'/setup_passcode'));
       await page.evaluate(mobile => {
@@ -48,10 +50,15 @@ async function run() {
     console.log(reference);
     assert.equal((await input.next()).value,'desktop');
     const tap = (page,id) => page.locator('#'+id).tap();
-    await tap(desk,'fhOpen');
-    await tap(desk,'fhFocus');
-    await tap(desk,'shareDeskoffer');
-    await desk.getByText('请用自己的手机',{exact:false}).first().waitFor();
+    if (native) {
+      await tap(desk,'sharePhonestart');
+      await desk.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('请用自己的手机'));
+    } else {
+      await tap(desk,'fhOpen');
+      await tap(desk,'fhFocus');
+      await tap(desk,'shareDeskoffer');
+      await desk.getByText('请用自己的手机',{exact:false}).first().waitFor();
+    }
     await tap(phone,'sharePhonejoin');
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('核对码'));
     const note = await phone.locator('#sharePhoneNote').textContent();
@@ -72,12 +79,24 @@ async function run() {
     await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已分享'));
     await ask('有新记录');
     await phone.locator('#visualCard[data-kind=task_focus]').waitFor({state:'attached'});
-    await tap(phone,'sharePhonestop');
-    await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已结束'));
+    if (process.argv[3] === 'timed') {
+      console.log('waiting');
+      assert.equal((await input.next()).value,'changed');
+      await ask('上次查询后有新记录');
+      console.log('updated');
+      assert.equal((await input.next()).value,'stopped');
+      await tap(phone,'sharePhonecheck');
+      await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('没有可用'));
+    } else {
+      await tap(phone,'sharePhonestop');
+      await phone.waitForFunction(()=>document.querySelector('#sharePhoneNote').textContent.includes('已结束'));
+    }
     assert.equal(await phone.locator('#visualCard[data-kind=task_focus]').count(),0);
     await ask('不可用');
-    await tap(desk,'shareDeskcheck');
-    await desk.waitForFunction(()=>document.querySelector('#shareDeskNote').textContent.includes('没有可用'));
+    const prefix = native ? 'sharePhone' : 'shareDesk';
+    await tap(desk,prefix+'check');
+    await desk.waitForFunction(p=>document.getElementById(p+'Note').textContent.includes('没有可用'), prefix);
+    if (native) assert.equal(historyOrList, 0);
     assert.deepEqual(errors, []);
     console.log('complete');
   } finally { await browser.close(); process.stdin.destroy(); }

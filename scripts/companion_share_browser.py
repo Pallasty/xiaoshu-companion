@@ -19,7 +19,7 @@ def synthetic_confirmation(control, digits):
         local.assert_called_once_with('dad', digits)
 
 
-def mobile(reader, broker, root, source):
+def mobile(reader, broker, root, source, *, native=False, elapsed=False):
     def control(packet):
         broker.stdin.write(json.dumps(packet)+'\n')
         broker.stdin.flush()
@@ -37,20 +37,25 @@ uvicorn.Server(uvicorn.Config(api.app, lifespan='on', log_level='error')).run(so
         app = sp.Popen(reader, stdin=listener)
     try:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(root), 'NODE_PATH':os.environ.get('NODE_PATH','')}
-        with sp.Popen(['/usr/bin/node', ROOT/'tests/test_progress_share.cjs', url], env=env,
+        mode = 'timed' if elapsed else 'native' if native else 'web'
+        with sp.Popen(['/usr/bin/node', ROOT/'tests/test_progress_share.cjs', url, mode], env=env,
                       text=True, stdin=sp.PIPE, stdout=sp.PIPE) as browser:
             try:
                 ref = line(browser)
                 assert len(ref) == 64 and ref.isalnum()
-                assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
-                                    reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
-                browser.stdin.write('desktop\n'); browser.stdin.flush()
-                digits = line(browser)
-                synthetic_confirmation(control, digits)
-                journal = source/'sessions'/SID/'log'/'journal.jsonl'
-                stamp = int(journal.stat().st_mtime) + 1
-                os.utime(journal, (stamp, stamp))
-                browser.stdin.write('approved\n'); browser.stdin.flush()
+                if native:
+                    from scripts.companion_native_probe import exercise
+                    exercise(control, browser, source, ref, elapsed=elapsed)
+                else:
+                    assert control(dict(op='approve', member='dad', project='/demo', sid=SID,
+                                        reference=ref, ttl=45, rights=['sessions','history'])) == 'approved'
+                    browser.stdin.write('desktop\n'); browser.stdin.flush()
+                    digits = line(browser)
+                    synthetic_confirmation(control, digits)
+                    journal = source/'sessions'/SID/'log'/'journal.jsonl'
+                    stamp = int(journal.stat().st_mtime) + 1
+                    os.utime(journal, (stamp, stamp))
+                    browser.stdin.write('approved\n'); browser.stdin.flush()
                 assert line(browser) == 'complete'
                 assert browser.wait(timeout=10) == 0
             finally:

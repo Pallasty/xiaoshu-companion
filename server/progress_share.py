@@ -11,11 +11,26 @@ def register_share(router, runtime, authorize):
         grant = authorize(request, node=True)
         owner = runtime.verify_advanced_token(grant)
         action = data.get('action')
-        if action not in ('offer', 'join', 'check', 'stop') or set(data) != (
+        if action not in ('start', 'offer', 'join', 'check', 'stop') or set(data) != (
                 {'action', 'sid'} if action == 'offer' else {'action'}):
             raise HTTPException(400, 'invalid_request')
         client = runtime.freehand_sessions
         ref = client.focus.get(owner)
+        if action == 'start' and owner:
+            # Only the exact desktop choice; no list, title or history read.
+            try:
+                picked = await member_call(runtime, grant, call, client.path, 'selected')
+            except (ValueError, OSError):
+                raise HTTPException(409, 'desktop_selection_required') from None
+            authorize(request, node=True)
+            if (runtime.verify_advanced_token(grant) != owner or runtime.freehand_sessions is not client
+                    or client.focus.get(owner) is not ref or (ref and ref.sid != picked['id'])):
+                raise HTTPException(409, 'focus_changed')
+            if not ref:
+                client.focus.set(owner, picked)
+                ref = client.focus.get(owner)
+            data = {'sid': picked['id']}
+            action = 'offer'
         if not owner or not ref or (action == 'offer' and data['sid'] != ref.sid):
             raise HTTPException(409, 'focus_changed')
         selection = client.selection(owner)
