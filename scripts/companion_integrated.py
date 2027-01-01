@@ -8,6 +8,7 @@ import sqlite3
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,6 +18,12 @@ from scripts.companion_unit_rehearsal import MANIFEST
 
 # The pre-B39 version already contains the bounded clients and revocation plumbing.
 BRIDGE = c.PARENT
+
+
+def use_progress_client(code):
+    return c.once(code, b'from .task_broker import HeartbeatClient, TaskClient, member_call',
+                  b'from .task_broker import HeartbeatClient, member_call\n'
+                  b'from .progress_client import ProgressClient as TaskClient')
 
 
 def adapter(server, ref):
@@ -50,7 +57,8 @@ RUNTIME = CompanionRuntime()''')
                             reply_text = '原会话已不可用，请在 Freehand 窗口重新选择。'"""
     retry = """                            reply_text = '这次查询暂时不可用，已保留关注。恢复查看权限后，可以再问“我关注的任务怎么样了？”'"""
     app = c.once(app, old.encode(), retry.encode())
-    return app
+    app = c.once(app, b'fh.session_info, ref.sid', b'fh.focus_info, ref')
+    return use_progress_client(app)
 
 
 def common():
@@ -73,9 +81,10 @@ def common():
 ''')
     files = {f'server/{key}.py': c.blob(BRIDGE, f'server/{key}.py') for key in (
         'task_broker', 'internet_router', 'router_executor', 'router_receipt', 'presence_view')}
-    # Rebinding must not expose the broker's synthetic rehearsal mode either.
-    files['server/task_broker.py'] = c.once(files['server/task_broker.py'],
-        b'self.rehearsal = not self.heartbeat_only', b'self.rehearsal = False')
+    files['server/progress_client.py'] = (c.ROOT/'server/progress_client.py').read_bytes()
+    ops = use_progress_client(ops)
+    ops = c.once(ops, b"'heartbeat_only': client.heartbeat_only}",
+                 b"'heartbeat_only': client.heartbeat_only, 'selection': client.selection(owner)}")
     return files | {parent: ops, 'server/node_directory.py': nodes}
 
 
@@ -93,7 +102,7 @@ def build_pair():
     center = c.once(center, b'from . import node_directory as nodes',
                     b'from . import node_directory as nodes\nfrom .task_broker import member_call')
     upgrade[name] = c.once(center, b'asyncio.to_thread(fh.session_info, ref.sid)',
-                           b'member_call(runtime, grant, fh.session_info, ref.sid)')
+                           b'member_call(runtime, grant, fh.focus_info, ref)')
     return upgrade, guard
 
 
@@ -104,12 +113,12 @@ def exchange(proc, data, expected):
     assert line(proc) == expected
 
 
-def invoke(tree, state, root, phase):
+def invoke(tree, state, root, phase, *, elapsed=False):
     from scripts.verify_router_boundary import line
     from scripts.verify_task_boundary import SID, seed
     from server import presence_view, router_receipt
     source, presence, receipt = root/'source', root/'projection', root/'receipt'
-    for folder in (source, source/'view', source/'ledger', presence, presence/'view', receipt):
+    for folder in (source, source/'view', presence, presence/'view', receipt):
         folder.mkdir(mode=0o700)
     seed(source)
     with closing(sqlite3.connect(source/'tasks.db')) as db, db:
@@ -121,13 +130,13 @@ def invoke(tree, state, root, phase):
     router_receipt.write(receipt/router_receipt.NAME, dict(reachable=True, uptime_s=1234, default_route=True))
     cmd = c.sandbox(tree, root/'empty', 'broker')
     cmd[-2:-2] = ['--ro-bind', source, '/source', '--bind', source/'view', '/source/view',
-                  '--bind', source/'ledger', '/source/ledger', '--setenv','PYTHONUNBUFFERED','1']
-    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo'])
+                  '--setenv','PYTHONUNBUFFERED','1']
+    cmd.extend(['-m','scripts.task_broker','/source','--project','/demo','--progress-window'])
     reader = c.sandbox(tree, state, phase)
     for folder, view in ((source/'view','/run/tasks'),(presence/'view','/run/presence'),
                          (receipt,'/run/receipt'),(registry,'/run/registry.json')):
         reader[-2:-2] = ['--ro-bind',folder,view]
-    for key, value in {'TASK_VIEW':'/run/tasks','PRESENCE_VIEW':'/run/presence',
+    for key, value in {'TEST_ELAPSED':str(int(elapsed)), 'TASK_VIEW':'/run/tasks','PRESENCE_VIEW':'/run/presence',
                        'ROUTER_RECEIPT':'/run/receipt/'+router_receipt.NAME,
                        'NODE_REGISTRY':'/run/registry.json','RUNTIME_DIR':'/fixture',
                        'HOUSEHOLD_DB':'/fixture/demo.db','AB_DB':'/fixture/family/state.db',
@@ -136,7 +145,7 @@ def invoke(tree, state, root, phase):
     reader.extend(['-c', (c.ROOT/'scripts/companion_reader.py.in').read_text()])
     def start(args):
         return sp.Popen(['/usr/bin/systemd-run','--user','--quiet','--wait','--pipe','--collect',
-                         '-p','NoNewPrivileges=yes','-p','Restart=no','-p','RuntimeMaxSec=50',
+                         '-p','NoNewPrivileges=yes','-p','Restart=no','-p','RuntimeMaxSec=185' if elapsed else 'RuntimeMaxSec=50',
                          '-p','UnsetEnvironment=SSH_AUTH_SOCK','--',*args], text=True,stdin=sp.PIPE,stdout=sp.PIPE)
     with start(cmd) as broker:
         try:
@@ -148,15 +157,25 @@ def invoke(tree, state, root, phase):
                     exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
                                          ttl=40,rights=['sessions','history'],reference=ref),'approved')
                     web.stdin.write('approved\n'); web.stdin.flush()
-                    phone_ref = line(web)
+                    phone_ref, selection = line(web).split()
                     assert len(phone_ref) == 64 and phone_ref.isalnum() and phone_ref != ref
                     journal = source/'sessions'/SID/'log'/'journal.jsonl'
                     # Only the synthetic fixture changes, never an external session.
                     stamp = int(journal.stat().st_mtime) + 1
                     os.utime(journal, (stamp, stamp))
-                    exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
-                                         ttl=40,rights=['sessions'],reference=phone_ref),'approved')
+                    exchange(broker, dict(op='watch', member='dad', project='/demo', sid=SID,
+                                          seconds=180, selection=selection, reference=phone_ref), 'watching')
                     web.stdin.write('phone-approved\n'); web.stdin.flush()
+                    if elapsed:
+                        assert line(web) == 'waiting'
+                        start_wait = time.monotonic()
+                        # Maintain only the control link. No grant renewal, no task polling.
+                        for _ in range(13):
+                            time.sleep(10)
+                            exchange(broker, {'op': 'pulse'}, 'alive')
+                        assert time.monotonic() - start_wait >= 130
+                        os.utime(journal, None)
+                        web.stdin.write('changed\n'); web.stdin.flush()
                     assert line(web) == 'withdraw-phone'
                     exchange(broker,dict(op='revoke',reference=phone_ref),'revoked')
                     web.stdin.write('phone-revoked\n'); web.stdin.flush()
@@ -173,15 +192,21 @@ def invoke(tree, state, root, phase):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
+    if elapsed:
+        print('PASS 130s elapsed: desktop expired, independent phone saw later change', flush=True)
     print('PASS',phase,'desktop focus, phone progress only, separate revocation, router receipt, single heartbeat, closed aggregate',flush=True)
 
 
 def main():
-    if (len(sys.argv)!=1 or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
+    if (sys.argv[1:] not in ([], ['--elapsed']) or os.geteuid()==0 or sys.prefix==sys.base_prefix or not sys.flags.isolated
             or not sys.dont_write_bytecode or not __debug__):
         raise SystemExit('Use the non-root project venv with -IB')
     upgrade, guard = build_pair()
-    pair = {'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
+    support = {'scripts/'+name: (c.ROOT/'scripts'/name).read_bytes()
+               for name in ('task_broker.py', 'progress_window.py')}
+    for name in ('scripts/task_grants.py', 'scripts/task_receipts.py'):
+        support[name] = c.blob(BRIDGE, name)
+    pair = {'broker': c.digests(support), 'upgrade': c.digests(upgrade), 'guard': c.digests(guard)}
     print('pair SHA256:', hashlib.sha256(json.dumps(pair, sort_keys=True).encode()).hexdigest(), flush=True)
     with tempfile.TemporaryDirectory(prefix='xs-readers-',dir='/tmp') as tmp:
         base = Path(tmp)
@@ -194,15 +219,15 @@ def main():
             for name, content in files.items():
                 (tree/name).write_bytes(content)
             (tree/'scripts').mkdir()
-            for name in ('task_broker.py','task_grants.py','task_receipts.py'):
-                (tree/'scripts'/name).write_bytes(c.blob(BRIDGE,'scripts/'+name))
+            for name, content in support.items():
+                (tree/name).write_bytes(content)
             trees[label] = tree,c.manifest(tree)
         for phase in ('guard','upgrade','fallback'):
             tree, expected = trees['upgrade' if phase=='upgrade' else 'guard']
             root = base/phase
             (root/'empty').mkdir(parents=True)
             assert c.manifest(tree)==expected
-            invoke(tree,state,root,phase)
+            invoke(tree, state, root, phase, elapsed=phase == 'upgrade' and '--elapsed' in sys.argv)
             assert c.manifest(tree)==expected
     print('HOLD: no real Freehand delivery or confirmed router control in this composition')
 

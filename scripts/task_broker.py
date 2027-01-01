@@ -251,12 +251,17 @@ def check_heartbeat_root(root: Path):
             raise ValueError('private read-only source required')
 
 
-def serve(root, projects, evidence=False, heartbeat_node=None):
+def serve(root, projects, evidence=False, heartbeat_node=None, *, progress_window=False):
+    if progress_window and (evidence or heartbeat_node is not None):
+        raise ValueError('progress mode cannot accept other sources')
     if heartbeat_node is not None:
         if evidence:
             raise ValueError('heartbeat cannot accept synthetic evidence')
         broker = Broker(root, projects, heartbeat_node=heartbeat_node)
         check_heartbeat_root(root)
+    elif progress_window:
+        from scripts.progress_window import ProgressBroker
+        broker = ProgressBroker(root, projects)
     else:
         private_folder(root / 'ledger')
         broker = Broker(root, projects, Ledger(root / 'ledger/simulations.db'))
@@ -271,7 +276,7 @@ def serve(root, projects, evidence=False, heartbeat_node=None):
         try:
             path.chmod(0o600)
             listener.listen(4)
-            deadline = clock() + 90
+            deadline = clock() + (1800 if progress_window else 90)
             with selectors.DefaultSelector() as selector, ThreadPoolExecutor(max_workers=4) as pool, ExitStack() as cleanup:
                 if evidence:
                     register_sources(root / 'evidence', selector, cleanup)
@@ -279,9 +284,10 @@ def serve(root, projects, evidence=False, heartbeat_node=None):
                 selector.register(listener, selectors.EVENT_READ)
                 selector.register(sys.stdin, selectors.EVENT_READ)
                 print('ready', flush=True)
-                for _ in range(128):
-                    ready = selector.select(max(0, deadline - clock()))
-                    if not ready or clock() >= deadline:
+                for _ in range(2048 if progress_window else 128):
+                    until = min(deadline, broker.authority.until) if progress_window else deadline
+                    ready = selector.select(max(0, until - clock()))
+                    if not ready or clock() >= until:
                         break
                     for event, _ in ready:
                         if event.data in ROLES:
@@ -310,7 +316,8 @@ if __name__ == '__main__':
     parser.add_argument('--project', action='append', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--synthetic-evidence', action='store_true')
+    mode.add_argument('--progress-window', action='store_true', help='bounded status-only phone windows; no simulation')
     mode.add_argument('--heartbeat-node', help='one authorized heartbeat read only; no tasks, history or messages')
     args = parser.parse_args()
     os.umask(0o077)
-    serve(args.root, set(args.project), args.synthetic_evidence, args.heartbeat_node)
+    serve(args.root, set(args.project), args.synthetic_evidence, args.heartbeat_node, progress_window=args.progress_window)
