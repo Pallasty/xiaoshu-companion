@@ -54,17 +54,47 @@ with TestClient(api.app) as client:
     assert status['reachable'] is True and status['uptime_s'] == 1234
     directory = get('device-directory?scope=nodes')
     assert directory.status_code == 200 and '心跳有效' in directory.text
+    # The desktop selects a session once. The phone has an independent login.
+    selected = rt.freehand_sessions.focus.get('dad')
+    assert selected and selected.sid == sid
+    with connection(SimpleNamespace(client=client)) as phone:
+        def progress(question):
+            events = text_turn(phone, question, advanced_token=other['X-Advanced-Token'])
+            return next(event for event in events if event.get('decision') == 'freehand_sessions')
+
+        denied = progress('刚才那个任务怎么样了？')
+        assert denied['card'] is None and sid not in denied['text'] and '新记录' not in denied['text']
+        assert '已保留关注' in denied['text']
+        assert rt.freehand_sessions.focus.get('dad') is selected, 'phone read failure erased desktop focus'
+        phone_ref = client.get(path+'binding', headers=other).json()['reference']
+        assert phone_ref != bound['reference']
+        print(phone_ref, flush=True)
+        assert input() == 'phone-approved'
+        # The phone can see activity without reading even the synthetic journal body.
+        assert client.get(path+'sessions/'+sid, headers=other).status_code == 404
+        first = progress('我关注的任务怎么样了？')
+        assert '有新记录' in first['text'] and sid not in str(first)
+        if stage == 'upgrade':
+            assert first['card']['kind'] == 'task_focus'
+            assert '上次查询后未见新记录' in progress('那现在呢？')['text']
+        print('withdraw-phone', flush=True)
+        assert input() == 'phone-revoked'
+        revoked = progress('刚才那个任务怎么样了？')
+        assert revoked['card'] is None and '新记录' not in revoked['text']
+        assert rt.freehand_sessions.focus.get('dad') is selected
     with connection(SimpleNamespace(client=client)) as ws:
         def ask(text, intent):
             events = text_turn(ws,text,advanced_token=headers['X-Advanced-Token'])
             return next(e['text'] for e in events if e.get('decision')==intent)
-        assert '未见新记录' in ask('刚才那个任务怎么样了？','freehand_sessions')
+        assert '有新记录' in ask('刚才那个任务怎么样了？','freehand_sessions')
         if stage == 'upgrade':
             overview = ask('家庭计算中心','compute_center')
-            assert '仅有近期 AB 心跳' in overview and '关注后未见新记录' in overview
+            assert '仅有近期 AB 心跳' in overview and '关注后有新记录' in overview
             assert '没有本人验收记录' in ask('我关注的任务验收了吗？','freehand_sessions')
         print('withdraw',flush=True)
         assert input() == 'revoked'
         assert '不可用' in ask('刚才那个任务怎么样了？','freehand_sessions')
         assert get('freehand/sessions').status_code == 503
         assert get('node_tasks').status_code == 410
+        assert client.post(path+'focus', json={'clear':sid}, headers=headers).status_code == 200
+        assert rt.freehand_sessions.focus.get('dad') is None

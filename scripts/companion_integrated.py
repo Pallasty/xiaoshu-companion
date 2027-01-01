@@ -44,6 +44,12 @@ _require_views()
 RUNTIME = CompanionRuntime()''')
     app = c.once(app, b'    node_directory.check_windows_boundary()', b'    _require_views()')
     app = c.once(app, b"    if allow_presence:\n        await node_directory.recheck_windows(entries if scope == 'nodes' else nodes)\n", b'')
+    # A scoped read can fail for one login while another device can still read.
+    # Do not interpret that as the member cancelling their shared selection.
+    old = """                            fh.focus.clear(mid)
+                            reply_text = '原会话已不可用，请在 Freehand 窗口重新选择。'"""
+    retry = """                            reply_text = '这次查询暂时不可用，已保留关注。恢复查看权限后，可以再问“我关注的任务怎么样了？”'"""
+    app = c.once(app, old.encode(), retry.encode())
     return app
 
 
@@ -142,6 +148,18 @@ def invoke(tree, state, root, phase):
                     exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
                                          ttl=40,rights=['sessions','history'],reference=ref),'approved')
                     web.stdin.write('approved\n'); web.stdin.flush()
+                    phone_ref = line(web)
+                    assert len(phone_ref) == 64 and phone_ref.isalnum() and phone_ref != ref
+                    journal = source/'sessions'/SID/'log'/'journal.jsonl'
+                    # Only the synthetic fixture changes, never an external session.
+                    stamp = int(journal.stat().st_mtime) + 1
+                    os.utime(journal, (stamp, stamp))
+                    exchange(broker,dict(op='approve',member='dad',project='/demo',sid=SID,
+                                         ttl=40,rights=['sessions'],reference=phone_ref),'approved')
+                    web.stdin.write('phone-approved\n'); web.stdin.flush()
+                    assert line(web) == 'withdraw-phone'
+                    exchange(broker,dict(op='revoke',reference=phone_ref),'revoked')
+                    web.stdin.write('phone-revoked\n'); web.stdin.flush()
                     assert line(web) == 'withdraw'
                     exchange(broker,dict(op='revoke',reference=ref),'revoked')
                     web.stdin.write('revoked\n'); web.stdin.flush()
@@ -155,7 +173,7 @@ def invoke(tree, state, root, phase):
             if broker.poll() is None:
                 broker.terminate()
     assert not any((source/'view').iterdir())
-    print('PASS',phase,'restricted task, revoke, router receipt, single heartbeat, closed aggregate',flush=True)
+    print('PASS',phase,'desktop focus, phone progress only, separate revocation, router receipt, single heartbeat, closed aggregate',flush=True)
 
 
 def main():
