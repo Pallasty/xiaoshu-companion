@@ -10,13 +10,27 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, sys.argv[2])
-from trial import show
+import trial
 from scripts.verify_task_boundary import SID
 
 
 def run(tmp, origin):
-    assert re.fullmatch('http://127[.]0[.]0[.]1:[0-9]+', origin)
-    win, web = show(origin, tmp)
+    assert re.fullmatch('https?://127[.]0[.]0[.]1:[0-9]+', origin)
+    local = origin.startswith('https:')
+    if local:
+        trial.LOCAL_PORT = int(origin.rsplit(':', 1)[1])
+        assert trial.local_origin() == origin
+        sys.argv[0] = sys.argv[2]
+        dialog, entry = trial.address_dialog(Gtk)
+        Gtk.Widget.set_opacity(dialog, 0)
+        dialog.set_accept_focus(False)
+        dialog.show_all()
+        button, = [w for w in dialog.get_content_area().get_children()
+                   if isinstance(w, Gtk.Button) and w.get_label() == '打开本机小舒']
+        GLib.idle_add(button.clicked)
+        assert dialog.run() == trial.LOCAL_RESPONSE and not entry.get_text()
+        dialog.destroy()
+    win, web = trial.show(origin, tmp, local=local)
     Gtk.Widget.set_opacity(win, 0)
     win.set_accept_focus(False)
     assert web.is_ephemeral()
@@ -50,7 +64,8 @@ def run(tmp, origin):
             # Do not evaluate in a document about to be replaced by the initial navigation.
             if web.get_sensitive() and js(f'return !!({expr})') == 'true':
                 return
-        raise AssertionError(expr)
+        panel = next(w for w in win.get_child().get_children()[1].get_children() if w != web)
+        raise AssertionError((expr, panel.get_children()[2].get_text()[:4]))
 
     def press():
         js("document.querySelector('#singleWork button').focus()")
@@ -64,6 +79,8 @@ def run(tmp, origin):
     assert web.get_visible() and web.get_sensitive()
     header, overlay = win.get_child().get_children()
     assert header.get_visible() and '关窗不取消' in header.get_text()
+    if local:
+        assert '证书已核对' in header.get_text() and origin not in header.get_text()
     assert not any(child.get_visible() for child in overlay.get_children() if child != web)
     assert js("return !el('fhOpen').offsetWidth && !el('refreshNodeTasksBtn').offsetWidth") == 'true'
     js("const m=el('memberSelect');m.value='dad';m.dispatchEvent(new Event('change'))")

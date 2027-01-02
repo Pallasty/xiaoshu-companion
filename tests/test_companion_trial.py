@@ -57,3 +57,29 @@ def test_failure_labels_no_raw_error_or_page_text():
         assert ('HTTP 403' in message) == (code in ('H1', 'H3'))
     assert failure_text('https://example.invalid/private') == failure_text('L3')
     assert 'HTTP 999' not in failure_text('H3', 999)
+
+
+def test_local_branch_cannot_accept_typed_origin(tmp_path):
+    from scripts.companion_trial import local_origin, show
+    for url in ('https://example.invalid', local_origin() + '/other', 'http://127.0.0.1', 'https://localhost'):
+        with pytest.raises(ValueError):
+            show(url, str(tmp_path), local=True)
+
+
+def test_local_pin_requires_single_owner_only_regular_file(tmp_path):
+    from scripts.companion_trial import public_pin
+    pin = tmp_path/'demo.local.crt'
+    fixture = '-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n'
+    pin.write_text(fixture)
+    pin.chmod(0o644)
+    with pytest.raises(ValueError):
+        public_pin(pin)
+    pin.chmod(0o600)
+    link = tmp_path/'link'
+    link.symlink_to(pin)
+    with pytest.raises(OSError):
+        public_pin(link)
+    for invalid in ('', fixture * 2, 'x' * 8193, fixture + 'unexpected'):
+        pin.write_text(invalid)
+        with pytest.raises(ValueError):
+            public_pin(pin)

@@ -73,7 +73,22 @@ async def check_scope(request, call_next):
         Path('/fixture/unexpected').touch()
         raise AssertionError('unexpected synthetic API: ' + path)
     return await call_next(request)
-uvicorn.Server(uvicorn.Config(app.app, lifespan='on', log_level='error')).run(sockets=[socket.socket(fileno=0)])
+# One synthetic app, with a second TLS listener for the Linux window only.
+class Fixture(uvicorn.Server):
+    async def startup(self, sockets=None):
+        await super().startup(sockets)
+        if 'TLS_FD' not in os.environ:
+            return
+        import asyncio, ssl
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain('/fixture/demo.crt', '/fixture/demo.key')
+        loop = asyncio.get_running_loop()
+        def protocol():
+            return self.config.http_protocol_class(config=self.config, server_state=self.server_state,
+                                                  app_state=self.lifespan.state, _loop=loop)
+        self.servers.append(await loop.create_server(protocol, ssl=tls,
+                            sock=socket.socket(fileno=int(os.environ['TLS_FD']))))
+Fixture(uvicorn.Config(app.app, lifespan='on', log_level='error')).run(sockets=[socket.socket(fileno=0)])
 '''
 
 
@@ -81,7 +96,8 @@ def main():
     if sys.argv[1:] == ['--pack']:
         pack(Path('xiaoshu-focus.pyz'))
         return
-    linux = sys.argv[1:] == ['--linux']
+    tls = sys.argv[1:] == ['--linux-tls']
+    linux = tls or sys.argv[1:] == ['--linux']
     if ((sys.argv[1:] and not linux) or os.geteuid() == 0 or not sys.flags.isolated or not sys.dont_write_bytecode
             or sys.prefix == sys.base_prefix or not __debug__):
         raise SystemExit('Use project venv with -IB')
@@ -104,11 +120,24 @@ def main():
                            'XIAOSHU_AB_DB':'/fixture/family/state.db','XIAOSHU_AB_CLI_BIN':'/bin/false',
                            'XIAOSHU_DEFAULT_MEMBER_ID':'dad'}.items():
             cmd[-2:-2] = ['--setenv', key, value]
-        with socket.socket() as listener:
+        with socket.socket() as listener, socket.socket() as secure:
+            fds = ()
+            if tls:
+                secure.bind(('127.0.0.1', 0))
+                secure.listen()
+                fds = (secure.fileno(),)
+                cmd[-2:-2] = ['--setenv', 'TLS_FD', str(secure.fileno())]
+                sp.run(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                        '-nodes', '-days', '1', '-subj', '/CN=fixture.invalid', '-addext', 'subjectAltName=IP:127.0.0.1',
+                        '-keyout', 'demo.key', '-out', 'demo.crt'], check=True, cwd=state, stderr=sp.DEVNULL)
+                pin = root/'trial.pyz.local.crt'
+                pin.write_bytes((state/'demo.crt').read_bytes())
+                pin.chmod(0o600)
+                desktop_url = f'https://127.0.0.1:{secure.getsockname()[1]}'
             listener.bind(('127.0.0.1', 0))
             listener.listen()
             url = f'http://127.0.0.1:{listener.getsockname()[1]}'
-            app = sp.Popen([*cmd, '-c', PROBE], stdin=listener)
+            app = sp.Popen([*cmd, '-c', PROBE], stdin=listener, pass_fds=fds)
         try:
             env = {'PATH':'/usr/bin:/bin', 'HOME':tmp, 'NODE_PATH':os.environ.get('NODE_PATH','')}
             with sp.Popen(['/usr/bin/node', c.ROOT/'tests/test_legacy_phone.cjs', url, asset, SID, 'linux' if linux else 'desktop'],
@@ -122,7 +151,7 @@ def main():
                         pack(root/'trial.pyz')
                         with (root/'gtk.stderr').open('xb') as errors:
                             desktop = sp.Popen(['/usr/bin/python3', '-IB', c.ROOT/'tests/companion_trial_gtk.py',
-                                                url, root/'trial.pyz'], env=env, text=True, stderr=errors,
+                                                desktop_url if tls else url, root/'trial.pyz'], env=env, text=True, stderr=errors,
                                                stdin=sp.PIPE, stdout=sp.PIPE)
                         assert line(desktop) == 'selected'
                         print('focused', file=browser.stdin, flush=True)
@@ -155,6 +184,8 @@ def main():
                 app.kill(); app.wait()
         assert not (state/'unexpected').exists()
         assert original == c.manifest(tree)
+    if tls:
+        print('PASS TLS preflight and WebKit HTTPS/WSS with dedicated loopback leaf')
     if linux:
         print('PASS ephemeral WebKit desktop, original unlock, trusted confirmation, cancel and lock')
     print('PASS original phone: locked denial, both permission controls, unlocked without focus, no settings writes')
