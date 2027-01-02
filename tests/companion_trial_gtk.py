@@ -47,7 +47,8 @@ def run(tmp, origin):
             loop = GLib.MainLoop()
             GLib.timeout_add(65, loop.quit)
             loop.run()
-            if js(f'return !!({expr})') == 'true':
+            # Do not evaluate in a document about to be replaced by the initial navigation.
+            if web.get_sensitive() and js(f'return !!({expr})') == 'true':
                 return
         raise AssertionError(expr)
 
@@ -83,6 +84,13 @@ def run(tmp, origin):
     assert confirmations == [True, True]
     js("el('advancedLockNowBtn').click()")
     wait("!el('singleWork').offsetWidth && !document.querySelector('#singleWork input').value")
+    # Close the WebView while GTK can still dispatch its pending teardown events.
+    # Do not leave a mapped renderer alive until interpreter shutdown.
+    win.destroy()
+    loop = GLib.MainLoop()
+    GLib.timeout_add(400, loop.quit)
+    loop.run()
+    assert not win.get_visible()
     print('cancelled', flush=True)
 
 

@@ -120,8 +120,10 @@ def main():
                         env.update({key:os.environ[key] for key in ('DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY',
                                     'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'LANG') if key in os.environ})
                         pack(root/'trial.pyz')
-                        desktop = sp.Popen(['/usr/bin/python3', '-IB', c.ROOT/'tests/companion_trial_gtk.py', url, root/'trial.pyz'],
-                                           env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE)
+                        with (root/'gtk.stderr').open('xb') as errors:
+                            desktop = sp.Popen(['/usr/bin/python3', '-IB', c.ROOT/'tests/companion_trial_gtk.py',
+                                                url, root/'trial.pyz'], env=env, text=True, stderr=errors,
+                                               stdin=sp.PIPE, stdout=sp.PIPE)
                         assert line(desktop) == 'selected'
                         print('focused', file=browser.stdin, flush=True)
                     assert line(browser) == 'selected'
@@ -139,6 +141,12 @@ def main():
                         desktop.kill(); desktop.wait()
                     if browser.poll() is None:
                         browser.terminate()
+                    if desktop:
+                        log = (root/'gtk.stderr').read_text(errors='replace')
+                        if log:
+                            print('GTK:', log, file=sys.stderr)
+                        assert not any(tag in log for tag in ('free()', 'malloc', 'corrupt', 'CRITICAL', 'Traceback')), \
+                            'desktop subprocess reported a runtime failure'
         finally:
             app.terminate()
             try:
