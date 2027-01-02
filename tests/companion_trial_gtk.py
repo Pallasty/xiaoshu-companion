@@ -61,6 +61,9 @@ def run(tmp, origin):
             web.event(ev)
     wait("el('singleWork') && el('memberSelect').options.length")
     assert web.get_visible() and web.get_sensitive()
+    header, overlay = win.get_child().get_children()
+    assert header.get_visible() and '关窗不取消' in header.get_text()
+    assert not any(child.get_visible() for child in overlay.get_children() if child != web)
     assert js("return !el('fhOpen').offsetWidth && !el('refreshNodeTasksBtn').offsetWidth") == 'true'
     js("const m=el('memberSelect');m.value='dad';m.dispatchEvent(new Event('change'))")
     wait("el('advancedConfigToggleBtn').offsetWidth && !el('singleWork').offsetWidth")

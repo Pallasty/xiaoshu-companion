@@ -34,12 +34,15 @@ def rules(origin):
         {'trigger':{'url-filter':url}, 'action':{'type':'ignore-previous-rules'}} for url in allow]).encode()
 
 
+WAIT_MS = 15_000
+
+
 # Fixed messages only. Never show a native error string, headers, URL or page content on failure.
 ISSUES = {
     'N1': '未能加载首页。请核对电脑能否访问同一个 HTTPS 首页和端口。',
     'N2': '这台电脑未能解析主机名。请核对首页中的主机名。',
-    'N3': '等待首页超时。请稍后再试。',
-    'T1': '此窗口不信任首页的证书签发方。请勿跳过证书验证。',
+    'N3': '等待首页超时，已停止加载。没有自动重试。',
+    'T1': '这台电脑的临时窗口不信任首页证书的签发方，已停止加载。尚未进入家长登录。\n\niPhone 能打开首页，不代表这里也已信任。无需反复输入地址或更改任务权限。请勿跳过证书验证。',
     'T2': '证书与首页主机名不匹配。请核对原首页，不要换用其他地址绕过验证。',
     'T3': '证书不在有效期内。请核对电脑时间。',
     'T4': '首页证书未通过验证，已停止。请勿跳过验证。',
@@ -61,7 +64,7 @@ def failure_text(code, status=0):
     if code not in ISSUES:
         code = 'L3'
     suffix = f' · HTTP {status}' if code in ('H1', 'H3') and 100 <= status <= 599 else ''
-    return f'【{code}{suffix}】{ISSUES[code]}\n只需反馈【】中的代码，不用发送地址或截图。'
+    return f'【{code}{suffix}】{ISSUES[code]}\n\n如需反馈，只说代码即可，不用发送地址或截图。'
 
 
 def load_issue(error, gio):
@@ -99,29 +102,97 @@ def show(origin, tmp):
     window = Gtk.Window(title='小舒 · 电脑单项关注（临时）')
     window.set_default_size(680, 610)
     column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    banner = Gtk.Label(label='正在核对小舒页面…')
-    banner.set_line_wrap(True)
-    column.pack_start(banner, False, False, 8)
-    column.pack_start(view, True, True, 0)
+    header = Gtk.Label()
+    header.set_line_wrap(True)
+    column.pack_start(header, False, False, 8)
+    stack = Gtk.Overlay()
+    stack.add(view)
+    column.pack_start(stack, True, True, 0)
     window.add(column)
-    window.connect('destroy', lambda *_: Gtk.main_quit())
-    # Keep the renderer mapped during startup. An unmapped WebView may defer page events.
+
+    # A separate native panel remains visible even when WebKit cannot draw a page.
+    panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    panel.set_valign(Gtk.Align.CENTER)
+    panel.set_halign(Gtk.Align.CENTER)
+    panel.set_margin_start(24)
+    panel.set_margin_end(24)
+    spinner = Gtk.Spinner()
+    spinner.set_size_request(32, 32)
+    spinner.set_halign(Gtk.Align.CENTER)
+    title = Gtk.Label()
+    banner = Gtk.Label()
+    banner.set_max_width_chars(44)
+    banner.set_line_wrap(True)
+    banner.set_justify(Gtk.Justification.CENTER)
+    close = Gtk.Button.new_with_label('取消并关闭')
+    close.set_halign(Gtk.Align.CENTER)
+    close.connect('clicked', lambda *_: window.destroy())
+    for widget in (spinner, title, banner, close):
+        panel.add(widget)
+    stack.add_overlay(panel)
+    # Leave the renderer mapped while waiting: WebKit can defer events if unmapped.
     view.set_sensitive(False)
     view.set_opacity(0)
     window.show_all()
+    header.hide()
 
-    # A failed load still emits FINISHED. Neither that nor a stale JS callback may
-    # overwrite the original failure or re-enable the page.
+    # FINISHED can follow a load failure. Late signals must not replace a specific
+    # error, show an old document or start navigation after timeout/close.
     failed = False
     generation = 0
+    timer = None
+
+    def stop_wait():
+        nonlocal timer
+        if timer is not None:
+            GLib.source_remove(timer)
+            timer = None
+        spinner.stop()
+        spinner.hide()
+
+    def destroyed(*_):
+        nonlocal failed
+        failed = True
+        stop_wait()
+        if Gtk.main_level():
+            Gtk.main_quit()
+
+    window.connect('destroy', destroyed)
 
     def fail(code, status=0):
         nonlocal failed
         if not failed:
             failed = True
+            stop_wait()
+            header.hide()
+            view.set_sensitive(False)
             view.hide()
+            title.set_markup('<span size="x-large" weight="bold">' + (
+                '证书验证未通过' if code == 'T1' else '未能打开小舒首页') + '</span>')
             banner.set_text(failure_text(code, status))
+            close.set_label('关闭窗口')
+            panel.show()
         return True
+
+    def timed_out():
+        nonlocal timer
+        timer = None
+        fail('N3')
+        view.stop_loading()
+        return GLib.SOURCE_REMOVE
+
+    def waiting(message):
+        nonlocal timer
+        if timer is None:
+            timer = GLib.timeout_add(WAIT_MS, timed_out)
+        header.hide()
+        title.set_markup('<span size="x-large" weight="bold">正在打开小舒</span>')
+        banner.set_text(message + '\n最多等待 15 秒，不会自动重试。')
+        panel.show()
+        spinner.show()
+        spinner.start()
+
+    waiting('地址已提交，正在准备临时窗口。')
 
     def tls_failed(_, uri, certificate, flags):
         f = Gio.TlsCertificateFlags
@@ -132,6 +203,9 @@ def show(origin, tmp):
         return fail('T1' if flags & f.UNKNOWN_CA else 'T4')
 
     def navigation(_, decision, kind):
+        if failed:
+            decision.ignore()
+            return True
         if kind == W.PolicyDecisionType.RESPONSE:
             if not decision.is_main_frame_main_resource():
                 return False
@@ -158,8 +232,11 @@ def show(origin, tmp):
             return
         if event == W.LoadEvent.STARTED:
             generation += 1
+            waiting('正在连接并验证首页。')
             view.set_sensitive(False)
             view.set_opacity(0)
+        if event == W.LoadEvent.COMMITTED:
+            waiting('已收到首页，正在核对任务面板。')
         if event != W.LoadEvent.FINISHED:
             return
         if view.get_uri() != origin + '/':
@@ -176,7 +253,10 @@ def show(origin, tmp):
                 return fail('L3')
             if state != 'ready':
                 return fail(state if state in ('P1', 'P2', 'P3') else 'L3')
-            banner.set_text(origin + '   ·   仅本窗口。关窗不取消已建立的关注。')
+            stop_wait()
+            panel.hide()
+            header.set_text(origin + '   ·   仅本窗口。关窗不取消已建立的关注。')
+            header.show()
             web.set_opacity(1)
             web.set_sensitive(True)
 
@@ -194,6 +274,8 @@ def show(origin, tmp):
     view.connect('web-process-terminated', lambda *_: fail('L2'))
     store = W.UserContentFilterStore.new(tmp)
     def compiled(obj, result):
+        if failed:
+            return
         try:
             content.add_filter(obj.save_finish(result))
         except GLib.Error:
@@ -203,12 +285,7 @@ def show(origin, tmp):
     return window, view
 
 
-def main():
-    if len(sys.argv) != 1 or os.geteuid() == 0 or not sys.flags.isolated:
-        raise SystemExit('Use the packaged xiaoshu-focus.pyz')
-    import gi
-    gi.require_version('Gtk', '3.0')
-    from gi.repository import Gtk
+def address_dialog(Gtk):
     dialog = Gtk.Dialog(title='小舒 · 打开临时关注窗口')
     dialog.add_buttons('取消', Gtk.ResponseType.CANCEL, '打开', Gtk.ResponseType.OK)
     box = dialog.get_content_area()
@@ -218,8 +295,21 @@ def main():
                             '打开后由小舒原页面解锁。旧版选定和查询会读取该项元数据（含标题）、运行锁与记录时间。\n'
                             '不会打开工作历史。关注最长 30 分钟，退出前请先取消关注并立即锁定。'))
     entry = Gtk.Entry()
-    entry.set_placeholder_text('https://…')
+    entry.set_placeholder_text('https://…　按回车或点击“打开”')
     box.add(entry)
+    dialog.set_default_response(Gtk.ResponseType.OK)
+    entry.set_activates_default(True)
+    entry.grab_focus()
+    return dialog, entry
+
+
+def main():
+    if len(sys.argv) != 1 or os.geteuid() == 0 or not sys.flags.isolated:
+        raise SystemExit('Use the packaged xiaoshu-focus.pyz')
+    import gi
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import Gtk
+    dialog, entry = address_dialog(Gtk)
     dialog.show_all()
     while dialog.run() == Gtk.ResponseType.OK:
         try:
