@@ -1,0 +1,42 @@
+// The pinned desktop asset, installed in this one ephemeral top document only.
+(() => {
+  'use strict';
+  if (window.top !== window || location.href !== /*ORIGIN*/ + '/') return;
+  Object.defineProperty(window, 'setupHomeOperations', {configurable:true, set(original) {
+    delete window.setupHomeOperations;
+    if (typeof original !== 'function' || Function.prototype.toString.call(original) !== /*OLD*/ ||
+        !document.currentScript?.src.startsWith(location.origin + '/static/home-operations.js?v=')) return;
+    /*DESKTOP*/
+  }});
+  addEventListener('DOMContentLoaded', () => {
+    const el = id => document.getElementById(id);
+    const focus = el('singleWork'), panel = el('advancedConfigPanel');
+    if (!focus || !panel) return;
+    const card = document.createElement('main');
+    const title = document.createElement('h2');
+    title.textContent = '在手机上问这项工作的进度';
+    const help = document.createElement('p');
+    help.textContent = '选择自己的家长身份，解锁后确认一项工作。旧版读取含标题的元数据，不打开历史。';
+    const stop = document.createElement('p');
+    stop.textContent = '结束时先取消这次关注，再立即锁定。重锁或关窗不等于撤回；未取消时最长保留 30 分钟。';
+    card.append(title, help, el('memberSelect'), el('advancedGateBar'), focus, stop);
+    const style = document.createElement('style');
+    style.textContent = `body > :not(#xsTrial):not(#advancedUnlockModal), #advancedSetupForm,
+      #xsTrial .advanced-gate-info, #xsTrial [hidden] { display:none!important }
+      #xsTrial {position:fixed; inset:0; overflow:auto; padding:28px; background:#f3f7fa; color:#152d41; line-height:1.6}
+      #xsTrial :is(input,select,button) {min-height:44px; max-width:100%; font-size:16px; margin:6px 0}
+      #xsTrial input {width:100%; color:#142c42; background:white; padding:8px}
+      #xsTrial details {margin:12px 0; padding:16px; background:white; border-radius:16px}
+      #xsTrial summary {font-weight:bold; cursor:pointer}
+      #xsTrial [role=status] {font-weight:bold; color:#155a4b}`;
+    document.head.append(style);
+    function sync() {
+      focus.hidden = panel.classList.contains('hidden');
+      focus.open = !focus.hidden;
+    }
+    new MutationObserver(sync).observe(panel, {attributes:true, attributeFilter:['class']});
+    sync();
+    card.id = 'xsTrial';
+    document.body.append(card);
+  }, {once:true});
+})();

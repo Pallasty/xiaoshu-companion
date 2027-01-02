@@ -24,7 +24,7 @@ async function run() {
           changes.push(route.request().postDataJSON()); return route.continue();
         }
         if (/^\/api\/parent\/(freehand|node_tasks)/.test(p)) errors.push('unexpected task request');
-        return /^\/(?:$|static\/|api\/household\/members|api\/parent\/advanced\/)/.test(p)
+        return /^\/(?:$|static\/|api\/household\/members$|api\/parent\/advanced\/(?:status|unlock|lock|setup_passcode)$)/.test(p)
           ? route.continue() : route.fulfill({status:404,body:'{}'});
       });
       await page.goto(base+'/');
@@ -42,19 +42,26 @@ async function run() {
     }
     const desk=await terminal(false), phone=await terminal(true);
     assert.equal(await phone.locator('#singleWork').count(),0);
-    await desk.evaluate(()=>{
-      for (const id of ['parentToggle','advancedTabBtn']) document.getElementById(id).click();
-      document.querySelector('#advancedCategories [data-select=tasks]').click();
-    });
+    const linux = process.argv[5] === 'linux';
+    if (linux) {
+      await desk.close();
+      console.log('ready'); assert.equal((await input.next()).value,'focused');
+    }
     const box=desk.locator('#singleWork'), field=box.locator('input'), button=box.locator('button');
-    await box.locator('summary').tap();
-    await field.fill('https://fixture.invalid/#'+sid); await button.tap();
-    assert.deepEqual(changes,[]);
-    await field.fill(sid);
-    desk.once('dialog',d=>d.dismiss()); await button.tap();
-    assert.deepEqual(changes,[]);
-    desk.once('dialog',d=>d.accept()); await button.tap();
-    await box.getByText(/已关注。/).waitFor();
+    if (!linux) {
+      await desk.evaluate(()=>{
+        for (const id of ['parentToggle','advancedTabBtn']) document.getElementById(id).click();
+        document.querySelector('#advancedCategories [data-select=tasks]').click();
+      });
+      await box.locator('summary').tap();
+      await field.fill('https://fixture.invalid/#'+sid); await button.tap();
+      assert.deepEqual(changes,[]);
+      await field.fill(sid);
+      desk.once('dialog',d=>d.dismiss()); await button.tap();
+      assert.deepEqual(changes,[]);
+      desk.once('dialog',d=>d.accept()); await button.tap();
+      await box.getByText(/已关注。/).waitFor();
+    }
     const ask = async expected => {
       await phone.evaluate(()=>{
         const text=document.getElementById('textInput');
@@ -66,10 +73,14 @@ async function run() {
     await ask('自关注后未见新记录');
     console.log('selected'); assert.equal((await input.next()).value,'changed');
     await ask('自关注后有新记录');
-    desk.once('dialog',d=>d.accept()); await button.tap();
-    await box.getByText(/已取消这次关注/).waitFor();
+    if (linux) {
+      console.log('stop'); assert.equal((await input.next()).value,'cancelled');
+    } else {
+      desk.once('dialog',d=>d.accept()); await button.tap();
+      await box.getByText(/已取消这次关注/).waitFor();
+    }
     await ask('没有有效的关注任务');
-    assert.deepEqual(changes,[{sid},{clear:sid}]);
+    assert.deepEqual(changes,linux?[]:[{sid},{clear:sid}]);
     assert.deepEqual(errors,[]);
     console.log('complete');
   } finally { await browser.close(); process.stdin.destroy(); }

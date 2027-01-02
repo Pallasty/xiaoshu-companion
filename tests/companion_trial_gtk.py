@@ -1,0 +1,88 @@
+"""GTK interaction on the synthetic loopback fixture only. No global keyboard or pointer events."""
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, Gdk, GLib
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, sys.argv[2])
+from trial import show
+from scripts.verify_task_boundary import SID
+
+
+def run(tmp, origin):
+    assert re.fullmatch('http://127[.]0[.]0[.]1:[0-9]+', origin)
+    win, web = show(origin, tmp)
+    Gtk.Widget.set_opacity(win, 0)
+    win.set_accept_focus(False)
+    assert web.is_ephemeral()
+    confirmations = []
+
+    def confirm(_, dialog):
+        confirmations.append(dialog.get_message().endswith(SID))
+        dialog.confirm_set_confirmed(True)
+        return True
+    web.connect('script-dialog', confirm)
+
+    def js(code):
+        loop = GLib.MainLoop()
+        result = []
+        def done(view, reply):
+            try:
+                result.append(view.evaluate_javascript_finish(reply).to_string())
+            finally:
+                loop.quit()
+        web.evaluate_javascript('(()=>{const el=id=>document.getElementById(id);'+code+'})()',
+                                -1, None, None, None, done)
+        loop.run()
+        return result[0]
+
+    def wait(expr):
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            loop = GLib.MainLoop()
+            GLib.timeout_add(65, loop.quit)
+            loop.run()
+            if js(f'return !!({expr})') == 'true':
+                return
+        raise AssertionError(expr)
+
+    def press():
+        js("document.querySelector('#singleWork button').focus()")
+        for kind in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+            ev = Gdk.Event.new(kind)
+            ev.window = web.get_window()
+            ev.keyval, ev.hardware_keycode = Gdk.KEY_Return, 36
+            ev.set_device(web.get_display().get_default_seat().get_keyboard())
+            web.event(ev)
+    wait("el('singleWork') && el('memberSelect').options.length")
+    assert web.get_visible() and web.get_sensitive()
+    assert js("return !el('fhOpen').offsetWidth && !el('refreshNodeTasksBtn').offsetWidth") == 'true'
+    js("const m=el('memberSelect');m.value='dad';m.dispatchEvent(new Event('change'))")
+    wait("el('advancedConfigToggleBtn').offsetWidth && !el('singleWork').offsetWidth")
+    js("el('advancedConfigToggleBtn').click()")
+    wait("el('advancedPasscodeInput').offsetWidth")
+    js("el('advancedPasscodeInput').value='128456';el('advancedPasscodeForm').requestSubmit()")
+    wait("el('singleWork').open && document.querySelector('#singleWork input').offsetWidth")
+    js(f"document.querySelector('#singleWork input').value='{SID}';document.querySelector('#singleWork button').click()")
+    assert not confirmations
+    press()
+    wait("el('singleWork').textContent.includes('已关注。')")
+    assert confirmations == [True]
+    print('selected', flush=True)
+    assert input() == 'stop'
+    press()
+    wait("el('singleWork').textContent.includes('已取消这次关注')")
+    assert confirmations == [True, True]
+    js("el('advancedLockNowBtn').click()")
+    wait("!el('singleWork').offsetWidth && !document.querySelector('#singleWork input').value")
+    print('cancelled', flush=True)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        run(tmp, sys.argv[1])

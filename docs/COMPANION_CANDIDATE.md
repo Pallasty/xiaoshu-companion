@@ -186,3 +186,11 @@ python -IB scripts/verify_companion_candidate.py --keep-candidate
 - 升级树装入新交互和诊断，保护树仍保留原行为。旧版仅电脑端的 B51 兼容资产摘要不变，**单独安装此资产也不会让旧服务具备新版状态与诊断**。不以开发主线替换正式服务。
 
 `tests/test_focus_status.py` 使用合成时钟和登录验证原因、到期、权限、文字和语音；`scripts/companion_integrated.py --live` 使用合成三次限额验证额外状态查询不占读取次数，并在手机网页展开诊断核对结果；`--share` 先完成单项关注、状态、取消且不访问历史，再验证原分享路径。`scripts/companion_legacy_phone.py` 验证旧端兼容。以上 B52 复测不使用私人真实任务，不复用以前的限次授权，不代表 iPhone 本人验收。
+
+## B53 · Linux 前台单项关注包（不安装到服务）
+
+[本人使用步骤](TASK_CONTINUITY.md#b53--linux-电脑临时窗口--现有-iphone本人试用)。用项目虚拟环境 `python -IB scripts/companion_legacy_phone.py --pack` 在当前目录独占创建 `xiaoshu-focus.pyz`。使用固定时间戳，包内仅含 Python 入口、GTK 窗口及嵌入固定资产的模板。运行用系统 `/usr/bin/python3 -IB`，依赖 GTK 3、WebKit2GTK 4.1 和 PyGObject，无需 Git、开发环境或管理员权限。不会探测服务、打开工作页、修改浏览器配置或安装系统服务。
+
+- 由本人输入原 HTTPS 首页，WebKit 使用临时浏览上下文及正常证书验证。只匹配本窗口顶层首页与原版 `setupHomeOperations` 完整函数；在原应用初始化前使用 B51 固定资产，不把解锁回调、密码或令牌传给 Python。保留原成员选择和解锁表单，禁止首次设密。仅提供单项选定和取消，旧服务、其他浏览器及手机代码不变。
+- 原站点仍有正常首页加载、成员与对话连接。内容过滤限同源首页、静态资源、原对话连接、解锁状态、解锁、重锁和单项关注。该窗口不是新的服务端权限边界，不关闭原服务的旧汇总。只应使用已信任的小舒站点。旧端读取范围、原服务权限、30 分钟关注与同编号取消限制全部保留。
+- `tests/test_companion_trial.py` 验证输入、请求范围、可复现打包与拒绝覆盖。`python -IB scripts/companion_legacy_phone.py --linux` 从实际打包文件导入窗口，连接仅隔离测试允许的回环 HTTP 夹具；通过合成家长解锁、GTK 控件事件及模拟确认，验证单项关注、独立手机 Chrome 两问、记录前进、撤销后不可读和立即锁定。未传参数仍验证原双 Chrome 路径。上述测试不连接正式站点，不证明实际 TLS、家庭授权、桌面启动器或 iPhone Safari 已由本人验收。正式迁移仍为 HOLD。

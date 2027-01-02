@@ -1,0 +1,49 @@
+"""No real origins, desktop or browser required."""
+import json
+import re
+import zipfile
+
+import pytest
+
+from scripts.companion_legacy_phone import pack
+from scripts.companion_trial import address, rules
+
+
+def test_root_only():
+    assert address('https://Example.invalid:443/') == 'https://example.invalid'
+    assert address('https://example.invalid:1234') == 'https://example.invalid:1234'
+    for bad in ('http://example.invalid', 'https://a@b', 'https://a?key', 'https://a/#work',
+                'file:///tmp', 'https://a:0', 'https://a:65536', 'https://a/folder', 'https://a\\b'):
+        with pytest.raises(ValueError):
+            address(bad)
+
+
+def test_only_original_entry_and_focus():
+    origin = 'https://example.invalid:1234'
+    config = json.loads(rules(origin))
+    assert config[0]['action']['type'] == 'block'
+
+    def allowed(url):
+        return any(re.fullmatch(item['trigger']['url-filter'], url) for item in config[1:])
+
+    for path in ('/', '/static/app.js?v=1', '/api/parent/advanced/unlock', '/api/parent/advanced/lock',
+                 '/api/parent/advanced/status?member_id=demo', '/api/parent/freehand/focus'):
+        assert allowed(origin + path)
+    assert allowed('wss://example.invalid:1234/ws/companion')
+    for path in ('/api/parent/freehand/sessions', '/api/parent/freehand/focus?x', '/api/parent/node_tasks',
+                 '/api/household/history', '/api/parent/advanced/setup_passcode', '/api/parent/freehand/send'):
+        assert not allowed(origin + path)
+    assert not allowed('https://exampleXinvalid:1234/api/parent/freehand/focus')
+
+
+def test_pack_reproducible_no_clobber(tmp_path):
+    first, second = tmp_path/'a', tmp_path/'b'
+    pack(first)
+    pack(second)
+    with pytest.raises(FileExistsError):
+        pack(first)
+    assert first.read_bytes() == second.read_bytes()
+    with zipfile.ZipFile(first) as archive:
+        assert set(archive.namelist()) == {'__main__.py', 'trial.py', 'companion_trial.js.in'}
+        js = archive.read('companion_trial.js.in')
+        assert b'/*OLD*/' not in js and b'/*DESKTOP*/' not in js and b'/*ORIGIN*/' in js

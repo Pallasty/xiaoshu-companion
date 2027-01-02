@@ -1,10 +1,13 @@
 """Exercise the old phone and server with one optional desktop-only asset. No installation."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import socket
 import subprocess as sp
 import sys
 import tempfile
+import zipfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +22,23 @@ def desktop_asset():
                        b'  // Desktop-only compatibility candidate', b'    return direct;')
     hook = b'  function clear() {\n'
     return c.once(old, hook, insert + hook + b'    direct();\n')
+
+
+def pack(target):
+    """Build the single-file desktop application with no dependency on a checkout at runtime."""
+    old = c.blob(c.BASE, 'web/home-operations.js').decode().split('window.setupHomeOperations = ', 1)[1].rstrip(';\n')
+    asset = desktop_asset()
+    if hashlib.sha256(asset).hexdigest() != '343c4ad9bdc8a089e74afb8562e820c2468e51a4d9a53853b36ad9f1e92aacf7':
+        raise ValueError('unexpected desktop build')
+    template = Path(__file__).with_name('companion_trial.js.in').read_text()
+    script = template.replace('/*OLD*/', json.dumps(old)).replace('/*DESKTOP*/', asset.decode())
+    with target.open('xb') as f:
+        f.write(b'#!/usr/bin/python3 -IB\n')
+        with zipfile.ZipFile(f, 'w') as pkg:
+            pkg.writestr(zipfile.ZipInfo('__main__.py'), 'from trial import main\nmain()\n')
+            pkg.writestr(zipfile.ZipInfo('trial.py'), Path(__file__).with_name('companion_trial.py').read_bytes())
+            pkg.writestr(zipfile.ZipInfo('companion_trial.js.in'), script)
+    target.chmod(0o700)
 
 
 PROBE = '''
@@ -37,12 +57,27 @@ r.router.check_fast_llm_health = AsyncMock(return_value=True)
 app._stream_tts_reply = AsyncMock()
 app.record_and_sync_op_logs = AsyncMock()
 assert not r.freehand_sessions.can_send()
+@app.app.middleware('http')
+async def check_scope(request, call_next):
+    path = request.url.path
+    if path.startswith('/api/') and path not in {
+        '/api/parent/advanced/setup_passcode', '/api/parent/advanced/status', '/api/parent/advanced/unlock',
+        '/api/parent/advanced/lock', '/api/parent/freehand/focus', '/api/household/members',
+    }:
+        # Never let an unexpected endpoint run in this fixture, even if the page ignores a 403.
+        Path('/fixture/unexpected').touch()
+        raise AssertionError('unexpected synthetic API: ' + path)
+    return await call_next(request)
 uvicorn.Server(uvicorn.Config(app.app, lifespan='on', log_level='error')).run(sockets=[socket.socket(fileno=0)])
 '''
 
 
 def main():
-    if (sys.argv[1:] or os.geteuid() == 0 or not sys.flags.isolated or not sys.dont_write_bytecode
+    if sys.argv[1:] == ['--pack']:
+        pack(Path('xiaoshu-focus.pyz'))
+        return
+    linux = sys.argv[1:] == ['--linux']
+    if ((sys.argv[1:] and not linux) or os.geteuid() == 0 or not sys.flags.isolated or not sys.dont_write_bytecode
             or sys.prefix == sys.base_prefix or not __debug__):
         raise SystemExit('Use project venv with -IB')
     with tempfile.TemporaryDirectory(prefix='xs-stock-', dir='/tmp') as tmp:
@@ -71,15 +106,32 @@ def main():
             app = sp.Popen([*cmd, '-c', PROBE], stdin=listener)
         try:
             env = {'PATH':'/usr/bin:/bin', 'HOME':tmp, 'NODE_PATH':os.environ.get('NODE_PATH','')}
-            with sp.Popen(['/usr/bin/node', c.ROOT/'tests/test_legacy_phone.cjs', url, asset, SID],
+            with sp.Popen(['/usr/bin/node', c.ROOT/'tests/test_legacy_phone.cjs', url, asset, SID, 'linux' if linux else 'desktop'],
                           env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as browser:
+                desktop = None
                 try:
+                    if linux:
+                        assert line(browser) == 'ready'
+                        env.update({key:os.environ[key] for key in ('DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY',
+                                    'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'LANG') if key in os.environ})
+                        pack(root/'trial.pyz')
+                        desktop = sp.Popen(['/usr/bin/python3', '-IB', c.ROOT/'tests/companion_trial_gtk.py', url, root/'trial.pyz'],
+                                           env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE)
+                        assert line(desktop) == 'selected'
+                        print('focused', file=browser.stdin, flush=True)
                     assert line(browser) == 'selected'
                     os.utime(journal, (1780000060, 1780000060))
                     browser.stdin.write('changed\n'); browser.stdin.flush()
+                    if desktop:
+                        assert line(browser) == 'stop'
+                        print('stop', file=desktop.stdin, flush=True)
+                        assert line(desktop) == 'cancelled' and desktop.wait(timeout=5) == 0
+                        print('cancelled', file=browser.stdin, flush=True)
                     assert line(browser) == 'complete'
                     assert browser.wait(timeout=8) == 0
                 finally:
+                    if desktop and desktop.poll() is None:
+                        desktop.kill(); desktop.wait()
                     if browser.poll() is None:
                         browser.terminate()
         finally:
@@ -88,7 +140,10 @@ def main():
                 app.wait(timeout=6)
             except sp.TimeoutExpired:
                 app.kill(); app.wait()
+        assert not (state/'unexpected').exists()
         assert original == c.manifest(tree)
+    if linux:
+        print('PASS ephemeral WebKit desktop, original unlock, trusted confirmation, cancel and lock')
     print('PASS original phone assets and server, optional desktop selection, two reads, change and cancel')
 
 
