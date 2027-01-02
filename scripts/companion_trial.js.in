@@ -4,8 +4,10 @@
   if (window.top !== window || location.href !== /*ORIGIN*/ + '/') return;
   Object.defineProperty(window, 'setupHomeOperations', {configurable:true, set(original) {
     delete window.setupHomeOperations;
+    document.documentElement.dataset.xsTrialStage = 'P2';
     if (typeof original !== 'function' || Function.prototype.toString.call(original) !== /*OLD*/ ||
         !document.currentScript?.src.startsWith(location.origin + '/static/home-operations.js?v=')) return;
+    document.documentElement.dataset.xsTrialStage = 'P3';
     /*DESKTOP*/
   }});
   addEventListener('DOMContentLoaded', () => {

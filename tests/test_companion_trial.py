@@ -47,3 +47,13 @@ def test_pack_reproducible_no_clobber(tmp_path):
         assert set(archive.namelist()) == {'__main__.py', 'trial.py', 'companion_trial.js.in'}
         js = archive.read('companion_trial.js.in')
         assert b'/*OLD*/' not in js and b'/*DESKTOP*/' not in js and b'/*ORIGIN*/' in js
+
+
+def test_failure_labels_no_raw_error_or_page_text():
+    from scripts.companion_trial import ISSUES, failure_text
+    for code in ISSUES:
+        message = failure_text(code, 403)
+        assert message.startswith('【' + code)
+        assert ('HTTP 403' in message) == (code in ('H1', 'H3'))
+    assert failure_text('https://example.invalid/private') == failure_text('L3')
+    assert 'HTTP 999' not in failure_text('H3', 999)

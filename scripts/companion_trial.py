@@ -34,11 +34,54 @@ def rules(origin):
         {'trigger':{'url-filter':url}, 'action':{'type':'ignore-previous-rules'}} for url in allow]).encode()
 
 
+# Fixed messages only. Never show a native error string, headers, URL or page content on failure.
+ISSUES = {
+    'N1': '未能加载首页。请核对电脑能否访问同一个 HTTPS 首页和端口。',
+    'N2': '这台电脑未能解析主机名。请核对首页中的主机名。',
+    'N3': '等待首页超时。请稍后再试。',
+    'T1': '此窗口不信任首页的证书签发方。请勿跳过证书验证。',
+    'T2': '证书与首页主机名不匹配。请核对原首页，不要换用其他地址绕过验证。',
+    'T3': '证书不在有效期内。请核对电脑时间。',
+    'T4': '首页证书未通过验证，已停止。请勿跳过验证。',
+    'T5': '此入口要求客户端证书。临时窗口没有完成该验证。',
+    'T6': '未能建立 HTTPS 连接。请核对是否为原 HTTPS 入口和端口。',
+    'H1': '入口拒绝访问。这不是小舒的家长权限提示。',
+    'H2': '页面要跳到其他位置，临时窗口没有继续。请使用原小舒首页。',
+    'H3': '入口未返回可用的首页。请核对小舒首页和端口。',
+    'P1': '页面已返回，未检测到预期的小舒脚本。请核对是否为小舒首页。',
+    'P2': '小舒任务脚本与试用包版本不匹配。未启用单项关注。',
+    'P3': '任务脚本已匹配，但关注面板未能初始化。',
+    'L1': '临时窗口的加载规则未能启用，没有打开首页。',
+    'L2': '临时浏览器意外退出。请关闭窗口。',
+    'L3': '临时窗口无法核对页面，未启用单项关注。',
+}
+
+
+def failure_text(code, status=0):
+    if code not in ISSUES:
+        code = 'L3'
+    suffix = f' · HTTP {status}' if code in ('H1', 'H3') and 100 <= status <= 599 else ''
+    return f'【{code}{suffix}】{ISSUES[code]}\n只需反馈【】中的代码，不用发送地址或截图。'
+
+
+def load_issue(error, gio):
+    if error.matches(gio.tls_error_quark(), gio.TlsError.CERTIFICATE_REQUIRED):
+        return 'T5'
+    if error.matches(gio.tls_error_quark(), error.code):
+        return 'T6'
+    if error.matches(gio.io_error_quark(), gio.IOErrorEnum.TIMED_OUT):
+        return 'N3'
+    if (error.matches(gio.resolver_error_quark(), error.code) or
+            error.matches(gio.io_error_quark(), gio.IOErrorEnum.HOST_NOT_FOUND)):
+        return 'N2'
+    return 'N1'
+
+
 def show(origin, tmp):
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('WebKit2', '4.1')
-    from gi.repository import GLib, Gtk, WebKit2 as W
+    from gi.repository import Gio, GLib, Gtk, WebKit2 as W
     ctx = W.WebContext.new_ephemeral()
     ctx.set_tls_errors_policy(W.TLSErrorsPolicy.FAIL)
     ctx.set_sandbox_enabled(True)
@@ -67,49 +110,94 @@ def show(origin, tmp):
     view.set_opacity(0)
     window.show_all()
 
-    def failed(*_):
-        view.hide()
-        banner.set_text('无法打开匹配的页面。请核对小舒首页、受信证书和版本。没有更改服务。')
+    # A failed load still emits FINISHED. Neither that nor a stale JS callback may
+    # overwrite the original failure or re-enable the page.
+    failed = False
+    generation = 0
+
+    def fail(code, status=0):
+        nonlocal failed
+        if not failed:
+            failed = True
+            view.hide()
+            banner.set_text(failure_text(code, status))
         return True
+
+    def tls_failed(_, uri, certificate, flags):
+        f = Gio.TlsCertificateFlags
+        if flags & f.BAD_IDENTITY:
+            return fail('T2')
+        if flags & (f.EXPIRED | f.NOT_ACTIVATED):
+            return fail('T3')
+        return fail('T1' if flags & f.UNKNOWN_CA else 'T4')
 
     def navigation(_, decision, kind):
         if kind == W.PolicyDecisionType.RESPONSE:
-            return False
-        if (kind == W.PolicyDecisionType.NAVIGATION_ACTION and
-                decision.get_navigation_action().get_request().get_uri() == origin + '/'):
-            return False
+            if not decision.is_main_frame_main_resource():
+                return False
+            response = decision.get_response()
+            status = response.get_status_code()
+            if response.get_uri() != origin + '/':
+                fail('H2')
+            elif status in (401, 403, 407):
+                fail('H1', status)
+            elif status != 200 or response.get_mime_type() != 'text/html':
+                fail('H3', status)
+            else:
+                return False
+        elif kind == W.PolicyDecisionType.NAVIGATION_ACTION:
+            if decision.get_navigation_action().get_request().get_uri() == origin + '/':
+                return False
+            fail('H2')
         decision.ignore()
         return True
 
     def loaded(_, event):
+        nonlocal generation
+        if failed:
+            return
         if event == W.LoadEvent.STARTED:
+            generation += 1
             view.set_sensitive(False)
             view.set_opacity(0)
-        if event != W.LoadEvent.FINISHED or view.get_uri() != origin + '/':
+        if event != W.LoadEvent.FINISHED:
             return
+        if view.get_uri() != origin + '/':
+            fail('H2')
+            return
+        current = generation
+
         def checked(web, result):
+            if failed or current != generation:
+                return
             try:
-                if web.evaluate_javascript_finish(result).to_boolean():
-                    banner.set_text(origin + '   ·   仅本窗口。关窗不取消已建立的关注。')
-                    web.set_opacity(1)
-                    web.set_sensitive(True)
-                    return
+                state = web.evaluate_javascript_finish(result).to_string()
             except GLib.Error:
-                pass
-            failed()
-        view.evaluate_javascript("!!document.querySelector('#xsTrial #singleWork')", -1, None, None, None, checked)
+                return fail('L3')
+            if state != 'ready':
+                return fail(state if state in ('P1', 'P2', 'P3') else 'L3')
+            banner.set_text(origin + '   ·   仅本窗口。关窗不取消已建立的关注。')
+            web.set_opacity(1)
+            web.set_sensitive(True)
+
+        probe = """(() => {
+          if (document.querySelector('#xsTrial #singleWork')) return 'ready';
+          const stage = document.documentElement.dataset.xsTrialStage;
+          return stage === 'P2' || stage === 'P3' ? stage : 'P1';
+        })()"""
+        view.evaluate_javascript(probe, -1, None, None, None, checked)
 
     view.connect('decide-policy', navigation)
     view.connect('load-changed', loaded)
-    view.connect('load-failed', failed)
-    view.connect('load-failed-with-tls-errors', failed)
-    view.connect('web-process-terminated', failed)
+    view.connect('load-failed', lambda _, stage, uri, error: fail(load_issue(error, Gio)))
+    view.connect('load-failed-with-tls-errors', tls_failed)
+    view.connect('web-process-terminated', lambda *_: fail('L2'))
     store = W.UserContentFilterStore.new(tmp)
     def compiled(obj, result):
         try:
             content.add_filter(obj.save_finish(result))
         except GLib.Error:
-            return failed()
+            return fail('L1')
         view.load_uri(origin + '/')
     store.save('only-focus', GLib.Bytes.new(rules(origin)), None, compiled)
     return window, view
@@ -138,7 +226,7 @@ def main():
             origin = address(entry.get_text().strip())
         except ValueError:
             entry.set_text('')
-            entry.set_placeholder_text('只接受 https://主机名 或 https://主机名:端口')
+            entry.set_placeholder_text('【A1】请填 https://主机名 或 https://主机名:端口，不带路径和参数')
             continue
         dialog.destroy()
         with tempfile.TemporaryDirectory(prefix='xs-focus-') as tmp:
