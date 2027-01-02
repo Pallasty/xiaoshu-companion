@@ -60,6 +60,11 @@ assert not r.freehand_sessions.can_send()
 @app.app.middleware('http')
 async def check_scope(request, call_next):
     path = request.url.path
+    if request.method == 'GET' and path in {
+        '/api/household/members/dad/agent_policy', '/api/parent/advanced/role_workflows',
+        '/api/parent/advanced/terminal_access',
+    }:
+        return await call_next(request)
     if path.startswith('/api/') and path not in {
         '/api/parent/advanced/setup_passcode', '/api/parent/advanced/status', '/api/parent/advanced/unlock',
         '/api/parent/advanced/lock', '/api/parent/freehand/focus', '/api/household/members',
@@ -144,6 +149,7 @@ def main():
         assert original == c.manifest(tree)
     if linux:
         print('PASS ephemeral WebKit desktop, original unlock, trusted confirmation, cancel and lock')
+    print('PASS original phone: locked denial, both permission controls, unlocked without focus, no settings writes')
     print('PASS original phone assets and server, optional desktop selection, two reads, change and cancel')
 
 

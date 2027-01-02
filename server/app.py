@@ -2276,11 +2276,21 @@ def _resolve_admin_member(member_id: str | None):
     return member
 
 
-def _can_access_freehand(member) -> bool:
-    if not member or _privacy_locked(member.member_id) or not member.effective_agent_policy()["allow_node_tasks"]:
-        return False
+def _freehand_denial(member) -> str:
+    if not member:
+        return 'unlock'
+    if _privacy_locked(member.member_id):
+        return 'privacy'
+    if not member.effective_agent_policy()["allow_node_tasks"]:
+        return 'member_tasks'
     workflow = load_role_workflow(member.role)
-    return "parent_node_tasks" in role_workflows.effective_tools(workflow)
+    if "parent_node_tasks" not in role_workflows.effective_tools(workflow):
+        return 'role_tasks'
+    return ''
+
+
+def _can_access_freehand(member) -> bool:
+    return not _freehand_denial(member)
 
 
 app.include_router(build_operations(
@@ -3929,10 +3939,9 @@ async def _handle_turn(
                 member = _resolve_admin_member(RUNTIME.verify_advanced_token(grant))
                 if not member or member.member_id != session.member_id:
                     return 'unlock'
-                if not _can_access_freehand(member) or not session.daily_access(
-                        family_daily_mode=RUNTIME.controls.family_daily_mode):
-                    return 'denied'
-                return ''
+                if not session.daily_access(family_daily_mode=RUNTIME.controls.family_daily_mode):
+                    return 'personal'
+                return _freehand_denial(member)
 
             def allowed() -> bool:
                 return not denial()
@@ -3941,9 +3950,12 @@ async def _handle_turn(
                 'identity': '这次没能确认说话人。请在自己的手机上解锁后改用文字查询。',
                 'terminal': '请在个人手机或个人电脑上独立解锁后查询，不能在共享终端查看。',
                 'unlock': '请在这台设备选择与电脑相同的家长，解锁高级配置后再问。',
-                'denied': '请核对成员隐私锁、节点任务权限和家长角色工作流。',
+                'personal': '当前不能查看个人内容。请先在这台设备解锁个人对话，再确认高级配置已解锁。',
+                'privacy': '当前成员的安全锁已开启，不能查看工作进度。请先核对个人解锁状态。',
+                'member_tasks': '当前成员未获准查询电脑任务。请到“高级 → 模型与工具权限”，选自己，在“Agent 目录白名单”下查看“允许通过对话查询电脑端正在推进的任务”。不用改目录或开启编程 Agent。',
+                'role_tasks': '家长工作流未开放电脑任务。请到“高级 → 角色与技能 → 家长”查看“电脑节点任务”。“本地只读”和“纯对话”不支持此查询。',
             }
-            reply_text = "请管理员先解锁高级配置，并在成员权限和角色工作流中允许节点任务。"
+            reply_text = "请先在这台设备解锁高级配置，再核对“模型与工具权限”和“角色与技能”中的任务查看权限。"
             rows = None
             focus_card = None
             if followup:

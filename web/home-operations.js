@@ -221,6 +221,28 @@ window.setupHomeOperations = function setupHomeOperations(getGrant, askStatus, d
   const focusNote = node('div'); focusNote.setAttribute('role', 'status');
   if (askStatus) {
     el('fhOpen').parentElement.append(checkFocus, focusNote);
+    // Navigate to the existing controls. Never change the target member, role or settings.
+    const help = node('details');
+    help.id = 'taskPermissionHelp';
+    help.append(node('summary', '找不到任务查看权限？'),
+      node('p', '先确认是同一家长、本机已解锁。只需核对两处，不用改目录或开启编程 Agent。'));
+    for (const [category, label, target] of [
+      ['models', '查看成员权限', 'policyAllowNodeTasksCheck'],
+      ['roles', '查看角色工作流', 'roleWorkflowRole'],
+    ]) {
+      const link = node('button', label);
+      link.className = 'mini-btn'; link.type = 'button';
+      link.onclick = event => {
+        if (!event.isTrusted || document.hidden || !getGrant()) return;
+        el('advancedCategories').querySelector(`[data-select="${category}"]`).click();
+        const control = el(target);
+        const destination = control.getClientRects().length ? control : el('advTargetMemberSelect');
+        destination?.scrollIntoView({block:'center'});
+      };
+      help.append(link);
+    }
+    help.append(node('p', '成员：选择自己，在 Agent 目录白名单下核对对话查询。角色：核对家长工作流的“电脑节点任务”。'));
+    el('fhOpen').closest('.advanced-section').append(help);
     checkFocus.onclick = event => {
       if (!event.isTrusted || document.hidden || !getGrant()) return;
       focusNote.textContent = askStatus() ? '' : '请等连接恢复或录音结束，再查看关注状态。';
@@ -293,6 +315,8 @@ window.setupHomeOperations = function setupHomeOperations(getGrant, askStatus, d
   // End B52 focus controls.
   function clear() {
     clearDirect();
+    const help = el('taskPermissionHelp');
+    if (help) help.open = false;
     focusNote.textContent = '';
     closePanel();
     resetHeartbeat();

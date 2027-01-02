@@ -176,6 +176,9 @@
     changed: '关注对象已变更或无法接续', unavailable: '原会话不可用', mismatch: '工作或工具不匹配',
     read_unavailable: '本次读取不可用，关注保留', read_ok: '已读取进度，不代表任务完成',
     unlock: '需同一家长重新解锁', terminal: '非个人终端', identity: '本轮身份未确认',
+    personal: '未取得个人对话权限', privacy: '当前成员的安全锁已开启',
+    member_tasks: '模型与工具权限 → 本人 → Agent 目录白名单 → 对话查询任务',
+    role_tasks: '角色与技能 → 家长 → 电脑节点任务',
     denied: '成员或工作流不允许查看', interrupted: '未取得查询结果',
   };
   function renderDiagnostics(result) {

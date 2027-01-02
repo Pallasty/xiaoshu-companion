@@ -116,3 +116,24 @@ def test_unavailable_is_not_mislabeled_as_cancellation(env, local):
         assert '原会话已不可用' in ask(ws, token)
         assert '原会话已不可用' in ask(ws, token, STATUS)
         assert latest(env)['focus_result'] == 'unavailable'
+
+
+@pytest.mark.parametrize('block, hint', [
+    ('member_tasks', '模型与工具权限'), ('role_tasks', '角色与技能'), ('personal', '个人对话'),
+])
+def test_denial_points_to_actual_control_without_checking_focus(env, local, monkeypatch, block, hint):
+    token, headers = admin(env)
+    if block == 'member_tasks':
+        env.store.set_member_agent_policy('dad', allow_node_tasks=False)
+    elif block == 'role_tasks':
+        path = '/api/parent/advanced/role_workflows/parent'
+        assert env.client.post(path, headers=headers, json={'workflow':'local_readonly'}).status_code == 200
+    else:
+        monkeypatch.setattr(env.rt.controls, 'family_daily_mode', False)
+    block_reads(local.fh, monkeypatch)
+    monkeypatch.setattr(local.fh.focus, 'get', lambda *_: pytest.fail('looked at focus'))
+    with connection(env) as ws:
+        assert hint in ask(ws, token, '我关注的任务进度如何？')
+        assert latest(env)['focus_result'] == block
+        assert hint not in ask(ws, '', STATUS)
+        assert latest(env)['focus_result'] == 'unlock'

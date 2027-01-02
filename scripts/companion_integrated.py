@@ -106,8 +106,11 @@ def build_pair():
     # Only the upgrade receives sharing UI. Keep the protected app untouched.
     upgrade['server/task_focus.py'] = (c.ROOT/'server/task_focus.py').read_bytes()
     app = 'server/app.py'
-    # Only the task conversation and its text/voice diagnostic branch move forward.
+    # Move the task decision, conversation and diagnostics together, only on the upgrade.
     current = (c.ROOT/app).read_bytes()
+    end = b'app.include_router(build_operations('
+    upgrade[app] = c.once(upgrade[app], c.section(upgrade[app], b'def _can_access_freehand(member)', end),
+                          c.section(current, b'def _freehand_denial(member)', end))
     start = b'        # Keep desktop session information out of ordinary model prompts'
     end = b'        if not frames and incomplete_utterance(child_text):'
     section = c.once(c.section(current, start, end), b'fh.session_info, ref.sid', b'fh.focus_info, ref')

@@ -68,6 +68,20 @@ async function run() {
     if (live) {
       assert.equal(await desk.locator('#singleWork').count(),0);
       assert.equal(await phone.locator('#singleWork').count(),0);
+      const changes = [];
+      phone.on('request', req=>{
+        if (req.method() !== 'GET' && /agent_policy|role_workflows|member_policies/.test(req.url())) changes.push('write');
+      });
+      const help = phone.locator('#taskPermissionHelp');
+      await help.locator('summary').tap();
+      for (const [category, target] of [['models','#policyAllowNodeTasksCheck'],['roles','#roleWorkflowRole']]) {
+        await help.locator('button').nth(category==='models'?0:1).tap();
+        await phone.locator(`#advancedCategories [data-select=${category}][aria-pressed=true]`).waitFor();
+        assert.ok(await phone.locator(target).isVisible());
+        await phone.locator('#advancedCategories [data-select=tasks]').tap();
+      }
+      assert.deepEqual(changes,[]);
+      assert.equal(historyOrList,0);
       await phone.locator('#checkWorkFocus').tap();
       await phone.waitForFunction(()=>document.querySelector('#botBubble').textContent.includes('刷新列表不会自动关注'));
       await phone.locator('#parentToggle').tap();
